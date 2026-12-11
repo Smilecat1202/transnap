@@ -1,6 +1,7 @@
 mod capture;
 mod config;
 mod ocr;
+mod pin;
 mod secrets;
 mod translate;
 mod tray;
@@ -156,6 +157,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(shortcut_plugin)
+        .manage(pin::PinStore::default())
         .setup(|app| {
             let settings = config::load(app.handle());
             match settings.capture_shortcut.parse::<Shortcut>() {
@@ -192,6 +194,16 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
+
+            // Drop the in-memory image when a pin window is destroyed, even if
+            // it was not closed through the `close_pin` command.
+            let label = window.label();
+            if label.starts_with("pin-") {
+                if let tauri::WindowEvent::Destroyed = event {
+                    let store = window.state::<pin::PinStore>();
+                    store.remove(label);
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             capture_region,
@@ -203,7 +215,10 @@ pub fn run() {
             get_api_key,
             save_api_key,
             update_shortcut,
-            close_capture_window
+            close_capture_window,
+            pin::pin_capture,
+            pin::get_pin_image,
+            pin::close_pin
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

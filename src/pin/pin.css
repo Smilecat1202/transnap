@@ -1,0 +1,88 @@
+.pin-root {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent;
+}
+
+.pin-image {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: fill;
+  user-select: none;
+  -webkit-user-drag: none;
+  cursor: move;
+}
+
+.pin-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 13px;
+  color: #ffffff;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 8px;
+}
+
+.pin-toolbar {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  background: rgba(28, 28, 30, 0.82);
+  backdrop-filter: blur(12px);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+  white-space: nowrap;
+}
+
+.pin-toolbar.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pin-toolbar button {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #f2f2f7;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pin-toolbar button:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.pin-toolbar button.active {
+  background: #3b82f6;
+  color: #ffffff;
+}
+
+.pin-zoom-label {
+  min-width: 42px;
+  text-align: center;
+  font-size: 12px;
+  color: #d1d1d6;
+}
+
+.pin-toolbar-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: rgba(255, 255, 255, 0.18);
+}

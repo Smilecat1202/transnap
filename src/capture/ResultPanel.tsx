@@ -6,6 +6,7 @@ interface ResultPanelProps {
   blocks: OcrBlock[];
   translations: string[];
   onRetry: () => void;
+  onPin: () => void;
   onClose: () => void;
 }
 
@@ -13,6 +14,7 @@ export default function ResultPanel({
   blocks,
   translations,
   onRetry,
+  onPin,
   onClose,
 }: ResultPanelProps) {
   const [languages, setLanguages] = useState<[string, string][]>([]);
@@ -58,6 +60,9 @@ export default function ResultPanel({
         </select>
         <button type="button" onClick={copyTranslations}>
           {copied ? "已复制" : "复制译文"}
+        </button>
+        <button type="button" onClick={onPin}>
+          贴到屏幕
         </button>
         <button type="button" onClick={onRetry}>
           重新翻译

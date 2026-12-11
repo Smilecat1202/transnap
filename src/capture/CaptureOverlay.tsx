@@ -142,6 +142,23 @@ export default function CaptureOverlay() {
   const physicalWidth = rect ? Math.round(rect.width * scale) : 0;
   const physicalHeight = rect ? Math.round(rect.height * scale) : 0;
 
+  const pinToScreen = async () => {
+    const bytes = pngBytes.current;
+    if (!bytes || !rect) return;
+    try {
+      await invoke("pin_capture", {
+        png: Array.from(bytes),
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+      });
+      closeWindow();
+    } catch {
+      // Keep the overlay open if pinning fails.
+    }
+  };
+
   return (
     <div
       className="capture-root"
@@ -189,6 +206,7 @@ export default function CaptureOverlay() {
             blocks={translation.blocks}
             translations={translation.translations}
             onRetry={() => pngBytes.current && runTranslation(pngBytes.current)}
+            onPin={pinToScreen}
             onClose={closeWindow}
           />
         </div>
