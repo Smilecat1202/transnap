@@ -176,10 +176,13 @@ src-tauri/src/
 方案 A 已落地并通过真机回归，当前状态：
 
 - **常驻 daemon + 窗口预热**：capture 窗口在 setup 阶段预建并隐藏，热键时仅 show/hide，不再每次冷启动 webview。
-- **先反馈后抓帧**：热键回调先立即 show 遮罩（前端绘制不透明 loading 蒙版），后台线程抓帧，完成后经 `capture-ready` 事件无缝替换。实测热键→遮罩从 **1282ms 降至 198ms**（含 osascript 自身开销，实际 show 近乎即时）。
+- **先反馈后抓帧**：热键回调先立即 show 遮罩（前端绘制不透明 loading 蒙版），后台线程抓帧，完成后经 `capture-ready` 事件无缝替换。用 CGEvent 直接按键（排除 osascript 冷启动开销）实测**热键→遮罩仅 58ms**，Esc→退出约 310ms；早期含 osascript 开销的端到端测量为 198ms（基线 1282ms）。
 - **原始 RGBA 不编码**：帧经 `transnap-frame` 自定义协议直传，单屏 3840×2160×4 字节，无 PNG 编码，协议响应带 CORS 头。
 - **每屏一窗口 + 高层级**：窗口设 `NSScreenSaverWindowLevel(1000)` 盖住菜单栏/Dock，配合 presentationOptions 与十字光标。
 - **可靠性加固**：框选/标注改 Pointer Events + setPointerCapture（拖出窗口松开不丢事件）、坐标 clamp、编码代际防竞态、代际看门狗（10s 无帧 / 120s 超时强制退出）。
+- **单实例保护**：`tauri-plugin-single-instance` 最先注册，重复启动的新进程立即退出并把现有主窗口置前，杜绝多进程抢占同一全局快捷键。
+- **AI 后置、不自动打扰**：框选后只静默落盘 PNG 并显示工具条，不再同步跑 OCR、不再自动弹出置物架；OCR/翻译/解释命令与置物架、托盘入口均保留，待基础截图稳定后按需触发。
+- **复制路径统一**：标注编辑器、置物架、历史窗口的图片复制全部走 Rust 后端 `copy_png_to_clipboard`（arboard），不再依赖 `navigator.clipboard` 图片写入在 WKWebView 异步回调里可能脱离手势、支持不稳的问题。
 - **macOS 抓帧升级 ScreenCaptureKit**：用 `SCScreenshotManager.capture_image` 一次性截图（macOS 14+），按 CGDirectDisplayID 精确匹配显示器；`SCShareableContent` 进程级缓存（约 65ms 的查询只在首跑与显示器热插拔时执行，匹配不到 display id 自动重查），xcap/CGWindowList 路径保留为自动回退。实测双 4K 抓帧从 xcap 的 **540ms 降至约 140ms**（缓存命中，约 3.8 倍）；单屏 `capture_image` 约 32–40ms、CGImage→RGBA 渲染约 22ms（33MB 底层搬运，接近极限）。
 - **Swift 构建兼容**：screencapturekit 含 Swift bridge，在仅装 Command Line Tools（无 Xcode.app）的环境下，其 build.rs 硬编码的 Xcode Toolchains 路径会失效，导致链接期缺兼容库、运行期缺 `libswift_Concurrency`。由 transnap 的 `build.rs` 动态检测开发者目录，在 CLT 与 Xcode 两套布局中选实际存在者，补链 Swift 兼容静态库并写入 rpath。
 - **待办**：Windows 端 Graphics Capture 抓帧与双端真机回归。
