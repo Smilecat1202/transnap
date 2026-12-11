@@ -12,9 +12,11 @@
   "app": {
     "windows": [
       {
-        "title": "transnap",
-        "width": 800,
-        "height": 600
+        "title": "Transnap",
+        "width": 860,
+        "height": 620,
+        "minWidth": 760,
+        "minHeight": 560
       }
     ],
     "macOSPrivateApi": true,

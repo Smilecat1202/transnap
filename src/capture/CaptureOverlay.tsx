@@ -40,7 +40,6 @@ export default function CaptureOverlay() {
   const [copied, setCopied] = useState(false);
 
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const cutCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameData = useRef<ImageData | null>(null);
   const pngBytes = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const dragging = useRef(false);
@@ -108,15 +107,13 @@ export default function CaptureOverlay() {
     };
   }, []);
 
-  // Paint the cached frame once the canvases are mounted and sized. They do not
-  // exist during the loading phase, and sizing a canvas clears it, so drawing
-  // happens after React has committed the selecting UI.
+  // Paint the cached frame once the canvas is mounted and sized. It does not
+  // exist during the loading phase, so drawing happens after React commits.
   useEffect(() => {
     if (phase !== "selecting" && phase !== "selected") return;
     const data = frameData.current;
     if (!data) return;
     bgCanvasRef.current?.getContext("2d")?.putImageData(data, 0, 0);
-    cutCanvasRef.current?.getContext("2d")?.putImageData(data, 0, 0);
   }, [phase, meta]);
 
   const finish = useCallback(() => {
@@ -240,6 +237,22 @@ export default function CaptureOverlay() {
     setPhase("annotate");
   };
 
+  // Four dim blocks around the selection so the inside stays bright (cut-out),
+  // with no second canvas that has to be re-painted at the right moment.
+  const dimBlocks = useMemo(() => {
+    if (!rect || !meta) return [];
+    const W = meta.logicalWidth;
+    const H = meta.logicalHeight;
+    const right = rect.x + rect.width;
+    const bottom = rect.y + rect.height;
+    return [
+      { left: 0, top: 0, width: W, height: rect.y },
+      { left: 0, top: bottom, width: W, height: H - bottom },
+      { left: 0, top: rect.y, width: rect.x, height: rect.height },
+      { left: right, top: rect.y, width: W - right, height: rect.height },
+    ];
+  }, [rect, meta]);
+
   const toolbarPlacement = useMemo(() => {
     if (!rect || !meta) return null;
     const placeBelow =
@@ -279,7 +292,7 @@ export default function CaptureOverlay() {
       });
       finish();
     } catch {
-      // Keep the overlay open if pinning failed.
+      // Keep the overlay if pinning failed.
     }
   }, [rect, meta, finish]);
 
@@ -297,7 +310,7 @@ export default function CaptureOverlay() {
         defaultName: `transnap-${stamp}.png`,
       });
     } catch {
-      // Keep the overlay open if saving failed.
+      // Keep the overlay if saving failed.
     }
   }, []);
 
@@ -345,13 +358,15 @@ export default function CaptureOverlay() {
         height={meta?.physicalHeight}
       />
 
-      {/* Whole-screen dim mask */}
-      <div className="dim-mask" />
+      {/* Four dim blocks leave the selection bright (cut-out) */}
+      {dimBlocks.map((block, index) => (
+        <div key={index} className="dim-block" style={block} />
+      ))}
 
-      {/* Clear cut-out over the selection */}
-      {rect && (phase === "selecting" || phase === "selected") && meta && (
+      {/* Selection border + size bubble */}
+      {rect && meta && (
         <div
-          className="selection-clear"
+          className="selection-border"
           style={{
             left: rect.x,
             top: rect.y,
@@ -359,18 +374,6 @@ export default function CaptureOverlay() {
             height: rect.height,
           }}
         >
-          <canvas
-            ref={cutCanvasRef}
-            className="selection-canvas"
-            width={meta.physicalWidth}
-            height={meta.physicalHeight}
-            style={{
-              left: -rect.x,
-              top: -rect.y,
-              width: meta.logicalWidth,
-              height: meta.logicalHeight,
-            }}
-          />
           <div className="capture-size">
             {Math.round(rect.width * meta.scaleFactor)} ×{" "}
             {Math.round(rect.height * meta.scaleFactor)}

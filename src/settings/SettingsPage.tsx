@@ -1,16 +1,72 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import type { AppSettings } from "../capture/types";
 import ShortcutRecorder from "./ShortcutRecorder";
 import "./settings.css";
 
+type TabKey = "capture" | "clipboard" | "ai" | "about";
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 
+function Icon({ name }: { name: TabKey }) {
+  const common = {
+    width: 17,
+    height: 17,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
+  if (name === "capture") {
+    return (
+      <svg {...common}>
+        <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+    );
+  }
+  if (name === "clipboard") {
+    return (
+      <svg {...common}>
+        <rect x="8" y="3" width="8" height="4" rx="1" />
+        <path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+        <path d="M9 12h6M9 16h4" />
+      </svg>
+    );
+  }
+  if (name === "ai") {
+    return (
+      <svg {...common}>
+        <path d="M12 3l1.8 4.6L18.5 9.5 13.8 11.3 12 16l-1.8-4.7L5.5 9.5l4.7-1.9z" />
+        <path d="M18 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8h.01" />
+    </svg>
+  );
+}
+
+const TABS: { key: TabKey; label: string }[] = [
+  { key: "capture", label: "截图" },
+  { key: "clipboard", label: "剪贴板" },
+  { key: "ai", label: "AI" },
+  { key: "about", label: "关于" },
+];
+
 export default function SettingsPage() {
+  const [tab, setTab] = useState<TabKey>("capture");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [autostart, setAutostart] = useState(false);
   const [watching, setWatching] = useState(false);
+  const [version, setVersion] = useState("");
   const [status, setStatus] = useState<SaveStatus>("idle");
   const firstRun = useRef(true);
 
@@ -20,6 +76,7 @@ export default function SettingsPage() {
     invoke<boolean>("is_clipboard_watching")
       .then(setWatching)
       .catch(() => {});
+    getVersion().then(setVersion).catch(() => {});
   }, []);
 
   // Persist settings with a short debounce.
@@ -75,62 +132,140 @@ export default function SettingsPage() {
     action.catch(() => setWatching(!checked));
   };
 
-  if (!settings) {
-    return <div className="settings-loading">加载中…</div>;
-  }
+  const saveStateText: ReactNode = (
+    <span className="content-save-state">
+      {status === "saving" && "保存中…"}
+      {status === "saved" && "已保存"}
+      {status === "error" && "保存失败"}
+    </span>
+  );
 
   return (
-    <div className="settings-page">
-      <header className="settings-header">
-        <span className="settings-logo">Transnap</span>
-        <span className="settings-save-state">
-          {status === "saving" && "保存中…"}
-          {status === "saved" && "已保存"}
-          {status === "error" && "保存失败"}
-        </span>
-      </header>
+    <div className="settings-shell">
+      <aside className="settings-nav">
+        <div className="settings-brand">Transnap</div>
+        <nav>
+          {TABS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={
+                tab === item.key ? "nav-item active" : "nav-item"
+              }
+              onClick={() => setTab(item.key)}
+            >
+              <Icon name={item.key} />
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </aside>
 
-      <div className="settings-body">
-        <section className="hero-card">
-          <h1>截屏快捷键</h1>
-          <p>按下后框选屏幕，松手即可复制、标注或保存</p>
-          <ShortcutRecorder
-            current={settings.captureShortcut}
-            onChange={changeCaptureShortcut}
-          />
-        </section>
+      <main className="settings-content">
+        {!settings ? (
+          <div className="settings-loading">加载中…</div>
+        ) : (
+          <>
+            <div className="content-topbar">{saveStateText}</div>
 
-        <section className="form-card">
-          <h2>历史搜索快捷键</h2>
-          <p className="card-desc">按下后唤起历史，查找复制过的内容</p>
-          <ShortcutRecorder
-            current={settings.historyShortcut}
-            onChange={changeHistoryShortcut}
-          />
-        </section>
+            {tab === "capture" && (
+              <div className="card-stack">
+                <section className="form-card">
+                  <h2>截屏快捷键</h2>
+                  <p className="card-desc">
+                    按下后框选屏幕，松手即可复制、标注或保存
+                  </p>
+                  <ShortcutRecorder
+                    current={settings.captureShortcut}
+                    onChange={changeCaptureShortcut}
+                  />
+                </section>
 
-        <section className="form-card">
-          <h2>启动与剪贴板</h2>
+                <section className="form-card">
+                  <h2>启动方式</h2>
+                  <label className="toggle-row">
+                    <span>开机自动启动 Transnap</span>
+                    <input
+                      type="checkbox"
+                      checked={autostart}
+                      onChange={(event) =>
+                        toggleAutostart(event.target.checked)
+                      }
+                    />
+                  </label>
+                </section>
+              </div>
+            )}
 
-          <label className="toggle-row">
-            <span>开机自动启动 Transnap</span>
-            <input
-              type="checkbox"
-              checked={autostart}
-              onChange={(event) => toggleAutostart(event.target.checked)}
-            />
-          </label>
+            {tab === "clipboard" && (
+              <div className="card-stack">
+                <section className="form-card">
+                  <h2>历史搜索快捷键</h2>
+                  <p className="card-desc">
+                    按下后唤起历史，查找复制过的内容
+                  </p>
+                  <ShortcutRecorder
+                    current={settings.historyShortcut}
+                    onChange={changeHistoryShortcut}
+                  />
+                </section>
 
-          <label className="toggle-row">
-            <span>自动保存剪贴板历史（密码类应用自动忽略）</span>
-            <input
-              type="checkbox"
-              checked={watching}
-              onChange={(event) => toggleWatching(event.target.checked)}
-            />
-          </label>
-        </section>
-      </div>
+                <section className="form-card">
+                  <h2>剪贴板历史</h2>
+                  <label className="toggle-row">
+                    <span>自动保存剪贴板历史（密码类应用自动忽略）</span>
+                    <input
+                      type="checkbox"
+                      checked={watching}
+                      onChange={(event) =>
+                        toggleWatching(event.target.checked)
+                      }
+                    />
+                  </label>
+                </section>
+              </div>
+            )}
+
+            {tab === "ai" && (
+              <div className="placeholder-card">
+                <span className="placeholder-badge">即将推出</span>
+                <h2>AI 能力</h2>
+                <p>
+                  截图 OCR、翻译与解释功能正在规划中。当前先把基础截图做扎实，
+                  AI 能力会在后续版本加入。
+                </p>
+              </div>
+            )}
+
+            {tab === "about" && (
+              <section className="form-card about-card">
+                <h2>关于 Transnap</h2>
+                <dl className="about-list">
+                  <div>
+                    <dt>版本</dt>
+                    <dd>{version || "0.1.0"}</dd>
+                  </div>
+                  <div>
+                    <dt>定位</dt>
+                    <dd>跨平台开源截屏工具</dd>
+                  </div>
+                  <div>
+                    <dt>开源协议</dt>
+                    <dd>MIT License</dd>
+                  </div>
+                  <div>
+                    <dt>支持平台</dt>
+                    <dd>macOS / Windows</dd>
+                  </div>
+                </dl>
+                <p className="about-note">
+                  Transnap 先做可靠的截图、标注与剪贴板能力，AI 翻译等功能后续迭代。
+                </p>
+              </section>
+            )}
+          </>
+        )}
+      </main>
     </div>
   );
 }

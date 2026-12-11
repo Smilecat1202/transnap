@@ -12,7 +12,7 @@ mod tray;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// Bring the app to the foreground so a native panel can attach to a real key
 /// window. The full-screen overlays are always-on-top and the main window is
@@ -61,6 +61,17 @@ fn set_crosshair_cursor(app: &AppHandle) {
         let _ = app.run_on_main_thread(|| {
             use objc2_app_kit::NSCursor;
             NSCursor::crosshairCursor().set();
+        });
+    }
+}
+
+/// Restore the normal arrow cursor when the overlays go away.
+fn set_arrow_cursor(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.run_on_main_thread(|| {
+            use objc2_app_kit::NSCursor;
+            NSCursor::arrowCursor().set();
         });
     }
 }
@@ -545,38 +556,12 @@ fn register_accelerator(app: &AppHandle, accelerator: &str) {
     }
 }
 
-/// Register a global Esc for the duration of a capture session. Unlike a
-/// webview keydown listener, this fires regardless of which window has focus.
-fn register_escape(app: &AppHandle) {
-    let escape = Shortcut::new(None, Code::Escape);
-    // Clear any stale registration first so a leftover never blocks this one.
-    let _ = app.global_shortcut().unregister(escape.clone());
-    if let Err(error) = app.global_shortcut().register(escape) {
-        eprintln!("[transnap] failed to register Esc: {error}");
-    }
-}
-
-/// Release the session-scoped global Esc so normal Esc behavior is restored.
-fn unregister_escape(app: &AppHandle) {
-    let escape = Shortcut::new(None, Code::Escape);
-    let _ = app.global_shortcut().unregister(escape);
-}
-
 fn handle_shortcut(
     app: &AppHandle,
     shortcut: &Shortcut,
     event: tauri_plugin_global_shortcut::ShortcutEvent,
 ) {
     if event.state() != ShortcutState::Pressed {
-        return;
-    }
-
-    // Session-scoped Esc cancels the capture regardless of window focus.
-    if shortcut == &Shortcut::new(None, Code::Escape) {
-        let state = app.state::<capture::CaptureState>();
-        if state.active.lock().map(|active| *active).unwrap_or(false) {
-            dismiss_capture(app);
-        }
         return;
     }
 
@@ -681,8 +666,6 @@ fn precreate_capture_windows(
 
 /// Hide every overlay window and release the current frames.
 pub(crate) fn dismiss_capture(app: &AppHandle) {
-    unregister_escape(app);
-
     for (label, window) in app.webview_windows() {
         if label.starts_with("capture-") {
             let _ = window.hide();
@@ -691,6 +674,7 @@ pub(crate) fn dismiss_capture(app: &AppHandle) {
 
     // Restore the real menu bar and Dock now that the overlays are gone.
     set_capture_presentation(app, false);
+    set_arrow_cursor(app);
 
     // Return the reused overlays to their neutral loading state for next time.
     let _ = app.emit("capture-dismiss", ());
@@ -795,7 +779,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
                     *stored = screens;
                 }
 
-                                for (label, window) in handle.webview_windows() {
+                for (label, window) in handle.webview_windows() {
                     if label.starts_with("capture-") {
                         let _ = window.show();
                         let _ = window.set_focus();
@@ -806,15 +790,20 @@ pub(crate) fn start_capture(app: &AppHandle) {
                 // frozen (their images are already captured in the frames).
                 set_capture_presentation(&handle, true);
 
-                // Push the crosshair cursor immediately on entry.
+                // Push the crosshair cursor immediately, then again shortly after
+                // the windows finish becoming key (WKWebView resets NSCursor to
+                // the arrow during that transition, which is why it previously
+                // only turned into a crosshair after the first click).
                 set_crosshair_cursor(&handle);
+                let delayed = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    set_crosshair_cursor(&delayed);
+                });
 
                 // Tell every pre-created overlay that fresh frames are available so
                 // they (re)load instead of staying in their initial frame-less state.
                 let _ = handle.emit("capture-ready", ());
-
-                // Session-scoped global Esc: cancels even if no overlay has focus.
-                register_escape(&handle);
             }
             Err(error) => {
                 eprintln!("[transnap] capture failed: {error}");

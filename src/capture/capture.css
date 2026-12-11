@@ -74,25 +74,19 @@ body {
   pointer-events: none;
 }
 
-/* Whole-screen grey mask laid over the frozen background. */
-.dim-mask {
+/* Grey dim blocks around the selection. Position/size come from inline style;
+   the selection itself has no block, so the frozen frame stays bright there. */
+.dim-block {
   position: absolute;
-  inset: 0;
   background: rgba(15, 23, 42, 0.55);
   pointer-events: none;
 }
 
-/* Clear cut-out: the frozen image inside the selection stays bright. */
-.selection-clear {
+/* Selection outline (the inside is the bright cut-out). */
+.selection-border {
   position: absolute;
-  overflow: hidden;
   border: 1px solid #3b82f6;
   box-sizing: border-box;
-}
-
-.selection-canvas {
-  position: absolute;
-  display: block;
   pointer-events: none;
 }
 
