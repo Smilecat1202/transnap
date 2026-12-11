@@ -23,12 +23,13 @@ body {
   background: transparent;
 }
 
-/* Shown while the frozen frames are being consumed, so the transparent window
-   never flashes the live desktop. */
+/* Shown the instant the overlays order in, while the frozen frames are being
+   grabbed. Must be opaque so the live desktop never shows through; the real
+   frame replaces it on capture-ready. */
 .capture-loading {
   position: fixed;
   inset: 0;
-  background: #1f2937;
+  background: #1b2027;
 }
 
 .capture-load-error {

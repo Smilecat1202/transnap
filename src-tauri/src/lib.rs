@@ -763,10 +763,22 @@ pub(crate) fn start_capture(app: &AppHandle) {
     // Safety net: never leave the full-screen overlays (and input lock) stuck.
     spawn_watchdog(app.clone(), generation);
 
+    // Immediate feedback: order the pre-created overlays in now (showing a hidden
+    // window is sub-millisecond), so the capture state appears without waiting
+    // for the grab. Each overlay paints a neutral loading mask, then reloads on
+    // `capture-ready` once real frames exist.
+    for (label, window) in app.webview_windows() {
+        if label.starts_with("capture-") {
+            let _ = window.show();
+        }
+    }
+    set_capture_presentation(app, true);
+    set_crosshair_cursor(app);
+
     let handle = app.clone();
     std::thread::spawn(move || {
-        // Hide our own settings window first so it never appears inside the
-        // frozen frame (the grab happens after the window has ordered out).
+        // Hide our own settings window so it never appears inside the frozen
+        // frame (the grab happens after the window has ordered out).
         if let Some(main) = handle.get_webview_window("main") {
             let _ = main.hide();
         }
@@ -779,22 +791,16 @@ pub(crate) fn start_capture(app: &AppHandle) {
                     *stored = screens;
                 }
 
+                // Overlays are already on screen; just make each one key so its
+                // webview receives mouse and keyboard events.
                 for (label, window) in handle.webview_windows() {
                     if label.starts_with("capture-") {
-                        let _ = window.show();
                         let _ = window.set_focus();
                     }
                 }
 
-                // Hide the real menu bar and Dock so every screen reads as fully
-                // frozen (their images are already captured in the frames).
-                set_capture_presentation(&handle, true);
-
-                // Push the crosshair cursor immediately, then again shortly after
-                // the windows finish becoming key (WKWebView resets NSCursor to
-                // the arrow during that transition, which is why it previously
-                // only turned into a crosshair after the first click).
-                set_crosshair_cursor(&handle);
+                // Re-push the crosshair once the windows finish becoming key
+                // (WKWebView resets NSCursor during that transition).
                 let delayed = handle.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -807,13 +813,11 @@ pub(crate) fn start_capture(app: &AppHandle) {
             }
             Err(error) => {
                 eprintln!("[transnap] capture failed: {error}");
-                // Bring the settings window back and release the session lock.
+                // Tear down the already-visible overlays and restore the system
+                // UI, then bring the settings window back.
+                dismiss_capture(&handle);
                 if let Some(main) = handle.get_webview_window("main") {
                     let _ = main.show();
-                }
-                let current = handle.state::<capture::CaptureState>();
-                if let Ok(mut active) = current.active.lock() {
-                    *active = false;
                 }
             }
         }
