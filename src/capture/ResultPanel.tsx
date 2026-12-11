@@ -8,6 +8,7 @@ interface ResultPanelProps {
   onRetry: () => void;
   onPin: () => void;
   onAnnotate: () => void;
+  onExplain: () => void;
   onClose: () => void;
 }
 
@@ -17,6 +18,7 @@ export default function ResultPanel({
   onRetry,
   onPin,
   onAnnotate,
+  onExplain,
   onClose,
 }: ResultPanelProps) {
   const [languages, setLanguages] = useState<[string, string][]>([]);
@@ -68,6 +70,9 @@ export default function ResultPanel({
         </button>
         <button type="button" onClick={onAnnotate}>
           标注
+        </button>
+        <button type="button" onClick={onExplain}>
+          AI 解释
         </button>
         <button type="button" onClick={onRetry}>
           重新翻译

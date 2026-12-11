@@ -1,6 +1,7 @@
 mod capture;
 mod clipboard_watch;
 mod config;
+mod explain;
 mod ocr;
 mod pin;
 mod secrets;
@@ -274,6 +275,7 @@ pub fn run() {
         .plugin(shortcut_plugin)
         .manage(pin::PinStore::default())
         .manage(clipboard_watch::ClipboardWatcher::default())
+        .manage(explain::ExplainState::default())
         .setup(|app| {
             let settings = config::load(app.handle());
             register_accelerator(app.handle(), &settings.capture_shortcut);
@@ -341,7 +343,8 @@ pub fn run() {
             stop_clipboard_watch,
             is_clipboard_watching,
             copy_as_plain_text,
-            update_history_shortcut
+            update_history_shortcut,
+            explain::explain_capture
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

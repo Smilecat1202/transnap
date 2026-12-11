@@ -7,6 +7,7 @@ import ProcessingIndicator from "./ProcessingIndicator";
 import TranslationView from "./TranslationView";
 import ResultPanel from "./ResultPanel";
 import AnnotationEditor from "./AnnotationEditor";
+import ExplainView from "./ExplainView";
 import type {
   ProgressPayload,
   TranslationResponse,
@@ -20,7 +21,13 @@ interface LogicalRect {
   height: number;
 }
 
-type Phase = "selecting" | "processing" | "result" | "annotate" | "error";
+type Phase =
+  | "selecting"
+  | "processing"
+  | "result"
+  | "annotate"
+  | "explain"
+  | "error";
 
 const MIN_SIZE = 3;
 
@@ -169,6 +176,10 @@ export default function CaptureOverlay() {
     setPhase("annotate");
   };
 
+  const enterExplain = () => {
+    setPhase("explain");
+  };
+
   return (
     <div
       className="capture-root"
@@ -218,8 +229,20 @@ export default function CaptureOverlay() {
             onRetry={() => pngBytes.current && runTranslation(pngBytes.current)}
             onPin={pinToScreen}
             onAnnotate={enterAnnotation}
+            onExplain={enterExplain}
             onClose={closeWindow}
           />
+        </div>
+      )}
+
+      {phase === "explain" && pngBytes.current && (
+        <div
+          className="capture-explain"
+          onMouseDown={(event) => event.stopPropagation()}
+          onMouseMove={(event) => event.stopPropagation()}
+          onMouseUp={(event) => event.stopPropagation()}
+        >
+          <ExplainView png={pngBytes.current} onClose={closeWindow} />
         </div>
       )}
 

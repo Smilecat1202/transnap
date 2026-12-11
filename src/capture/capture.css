@@ -281,3 +281,19 @@ body {
   background: rgba(20, 20, 22, 0.96);
   z-index: 30;
 }
+
+.capture-explain {
+  position: fixed;
+  inset: 0;
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.capture-explain .explain-root {
+  width: min(680px, 92vw);
+  height: min(720px, 88vh);
+}

@@ -36,12 +36,15 @@ reqwest = { version = "0.13", default-features = false, features = [
     "json",
     "http2",
     "charset",
+    "stream",
 ] }
 rustls = { version = "0.23", default-features = false, features = [
     "ring",
     "std",
     "tls12",
 ] }
+base64 = "0.22"
+futures-util = "0.3.34"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
