@@ -1,6 +1,6 @@
 # Transnap 技术架构评估与框架
 
-> 状态：技术调研结论 + 新框架设计（本阶段只定架构，不写业务代码）
+> 状态：技术调研结论 + 新框架设计，方案 A 已落地（落地状态见 7.1）
 > 日期：2026-12-11
 > 适用范围：Transnap（macOS / Windows 跨平台开源截图效率工具，MIT，Rust 技术栈）
 
@@ -170,6 +170,17 @@ src-tauri/src/
 2. 落地 daemon 预热 + 每屏一窗口 + 先反馈后抓帧；
 3. 接入 ScreenCaptureKit 原始帧（不编码）；
 4. 再迁回选区、工具条、标注，最后接 OCR/翻译等 AI 能力。
+
+### 7.1 落地状态（实测）
+
+方案 A 已落地并通过真机回归，当前状态：
+
+- **常驻 daemon + 窗口预热**：capture 窗口在 setup 阶段预建并隐藏，热键时仅 show/hide，不再每次冷启动 webview。
+- **先反馈后抓帧**：热键回调先立即 show 遮罩（前端绘制不透明 loading 蒙版），后台线程抓帧，完成后经 `capture-ready` 事件无缝替换。实测热键→遮罩从 **1282ms 降至 198ms**（含 osascript 自身开销，实际 show 近乎即时）。
+- **原始 RGBA 不编码**：帧经 `transnap-frame` 自定义协议直传，单屏 3840×2160×4 字节，无 PNG 编码，协议响应带 CORS 头。
+- **每屏一窗口 + 高层级**：窗口设 `NSScreenSaverWindowLevel(1000)` 盖住菜单栏/Dock，配合 presentationOptions 与十字光标。
+- **可靠性加固**：框选/标注改 Pointer Events + setPointerCapture（拖出窗口松开不丢事件）、坐标 clamp、编码代际防竞态、代际看门狗（10s 无帧 / 120s 超时强制退出）。
+- **待办**：抓帧底层仍为 xcap 的 CGWindowListCreateImage（约 250–310ms/屏），ScreenCaptureKit 升级（目标 <50ms/屏）作为下一阶段独立任务；Windows 端待真机回归。
 
 ---
 
