@@ -14,6 +14,12 @@ edition = "2024"
 name = "transnap_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Used for production builds or whenever no dev server is running. Without it,
+# Tauri keeps the `dev` cfg and the webview tries to load localhost:1420,
+# producing a blank window when the binary is launched directly.
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -23,6 +29,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+http = "1"
 tauri-plugin-global-shortcut = "2.4.1"
 xcap = "0.10.0"
 libc = "0.2"
@@ -49,6 +56,7 @@ futures-util = "0.3.34"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+objc2-app-kit = "0.3.2"
 objc2-vision = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-core-foundation = "0.3.2"

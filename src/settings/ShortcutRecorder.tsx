@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 
 interface ShortcutRecorderProps {
   current: string;
   onChange: (shortcut: string) => void;
 }
 
-const isMac =
-  typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
+const isMac = /mac/i.test(
+  typeof navigator !== "undefined"
+    ? navigator.platform || navigator.userAgent
+    : "",
+);
 
 /// Convert an accelerator string into friendly key symbols.
 function formatAccelerator(accelerator: string): string {
@@ -41,16 +43,9 @@ function acceleratorFromEvent(event: KeyboardEvent): string | null {
   if (event.shiftKey) parts.push("Shift");
 
   const code = event.code;
-  let key = "";
-  if (code.startsWith("Key")) key = code;
-  else if (code.startsWith("Digit")) key = code;
-  else if (code.startsWith("Arrow")) key = code;
-  else if (/^F\d{1,2}$/.test(code)) key = code;
-  else key = code;
-
-  // A modifier pressed alone is not a valid finished shortcut.
-  if (!key || parts.length === 0) return null;
-  parts.push(key);
+  // A modifier pressed alone is not a finished shortcut.
+  if (!code || parts.length === 0) return null;
+  parts.push(code);
   return parts.join("+");
 }
 
@@ -59,7 +54,6 @@ export default function ShortcutRecorder({
   onChange,
 }: ShortcutRecorderProps) {
   const [recording, setRecording] = useState(false);
-  const [error, setError] = useState("");
 
   useEffect(() => {
     if (!recording) return;
@@ -72,20 +66,12 @@ export default function ShortcutRecorder({
       }
       const accelerator = acceleratorFromEvent(event);
       if (!accelerator) return;
-
-      invoke("update_shortcut", { shortcut: accelerator })
-        .then(() => {
-          onChange(accelerator);
-          setError("");
-          setRecording(false);
-        })
-        .catch((problem) => {
-          setError(String(problem));
-        });
+      onChange(accelerator);
+      setRecording(false);
     };
 
     window.addEventListener("keydown", onKeyDown, true);
-    return window.removeEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [recording, onChange]);
 
   return (
@@ -93,16 +79,11 @@ export default function ShortcutRecorder({
       <button
         type="button"
         className={recording ? "shortcut-box recording" : "shortcut-box"}
-        onClick={() => {
-          setError("");
-          setRecording((value) => !value);
-        }}
+        onClick={() => setRecording((value) => !value)}
       >
         {recording ? "请按下快捷键…" : formatAccelerator(current)}
       </button>
-      <div className="shortcut-hint">
-        {error ? <span className="shortcut-error">{error}</span> : "点击后按下组合键，Esc 取消"}
-      </div>
+      <div className="shortcut-hint">点击后按下组合键，Esc 取消</div>
     </div>
   );
 }

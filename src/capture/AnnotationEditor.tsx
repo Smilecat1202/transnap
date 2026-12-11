@@ -50,6 +50,7 @@ interface EditorProps {
   imageUrl: string;
   logicalWidth: number;
   logicalHeight: number;
+  initialTool?: Tool;
   onClose: () => void;
 }
 
@@ -151,6 +152,7 @@ export default function AnnotationEditor({
   imageUrl,
   logicalWidth,
   logicalHeight,
+  initialTool = "rect",
   onClose,
 }: EditorProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -161,7 +163,7 @@ export default function AnnotationEditor({
   const startPoint = useRef({ x: 0, y: 0 });
   const scaleRef = useRef(1);
 
-  const [tool, setTool] = useState<Tool>("rect");
+  const [tool, setTool] = useState<Tool>(initialTool);
   const [color, setColor] = useState(COLORS[0]);
   const [shapeCount, setShapeCount] = useState(0);
   const [canRedo, setCanRedo] = useState(false);

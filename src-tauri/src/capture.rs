@@ -1,8 +1,7 @@
-use std::io::Cursor;
 use std::sync::Mutex;
 
-use image::ImageFormat;
 use serde::Serialize;
+use tauri::Manager;
 use xcap::Monitor;
 
 /// Check (and on macOS explicitly request) screen capture permission.
@@ -40,185 +39,149 @@ pub fn ensure_screen_capture_access() -> bool {
     true
 }
 
-/// Logical-coordinate description of one monitor for the overlay frontend.
+/// Metadata for one screen. Geometry is in global logical coordinates (side
+/// displays may have negative coordinates). The frame itself is fetched
+/// separately as raw RGBA through a custom URI scheme and is never PNG-encoded.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MonitorInfo {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
+pub struct ScreenMeta {
+    pub index: usize,
+    pub x: i32,
+    pub y: i32,
+    pub logical_width: u32,
+    pub logical_height: u32,
+    pub physical_width: u32,
+    pub physical_height: u32,
     pub scale_factor: f64,
     pub is_primary: bool,
-    pub name: String,
+    pub frame_url: String,
 }
 
-impl MonitorInfo {
-    fn from_monitor(monitor: &Monitor) -> Result<Self, String> {
-        Ok(Self {
-            x: monitor.x().map_err(|e| e.to_string())? as f64,
-            y: monitor.y().map_err(|e| e.to_string())? as f64,
-            width: monitor.width().map_err(|e| e.to_string())? as f64,
-            height: monitor.height().map_err(|e| e.to_string())? as f64,
-            scale_factor: monitor.scale_factor().map_err(|e| e.to_string())? as f64,
-            is_primary: monitor.is_primary().unwrap_or(false),
-            name: monitor.name().unwrap_or_default(),
-        })
-    }
-
-    #[allow(dead_code)]
-    pub fn contains(&self, x: f64, y: f64) -> bool {
-        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
-    }
+/// One captured screen: metadata plus the full-resolution raw RGBA frame.
+#[derive(Debug)]
+pub struct RawScreen {
+    pub meta: ScreenMeta,
+    pub rgba: Vec<u8>,
 }
 
-/// Logical rectangle.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LogicalRect {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-/// One frozen monitor: its global logical geometry plus a full-screen PNG at
-/// physical resolution (Retina/HiDPI already scaled by the OS).
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FrozenMonitor {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-    pub scale_factor: f64,
-    pub is_primary: bool,
-    pub png: Vec<u8>,
-}
-
-/// The frozen virtual desktop: every monitor image plus the union bounds.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FrozenScreen {
-    pub bounds: LogicalRect,
-    pub monitors: Vec<FrozenMonitor>,
-}
-
-/// Holds the most recent frozen capture between the shortcut handler and the
-/// overlay window that consumes it.
+/// Process-wide capture state. The pre-created overlay windows stay alive for
+/// the whole app lifetime; only the frames are swapped per session.
 #[derive(Default)]
-pub struct FrozenCaptureState(pub Mutex<Option<FrozenScreen>>);
+pub struct CaptureState {
+    pub screens: Mutex<Vec<RawScreen>>,
+    pub active: Mutex<bool>,
+    /// Monotonic session id; incremented on every start so a stale watchdog can
+    /// tell a finished/replaced session apart from the one it is guarding.
+    pub generation: Mutex<u64>,
+}
 
-/// Compute the union bounds across a set of monitors.
-fn union_bounds(monitors: &[FrozenMonitor]) -> Option<LogicalRect> {
-    let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
-    let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for monitor in monitors {
-        min_x = min_x.min(monitor.x);
-        min_y = min_y.min(monitor.y);
-        max_x = max_x.max(monitor.x + monitor.width);
-        max_y = max_y.max(monitor.y + monitor.height);
-    }
+/// Custom scheme used to stream raw frames to the webview without JSON.
+const FRAME_SCHEME: &str = "transnap-frame";
 
-    if monitors.is_empty() {
-        return None;
+/// Build the platform-specific URL the webview can fetch to obtain this frame.
+fn frame_url(index: usize) -> String {
+    // Windows/Android expose custom schemes over http://<scheme>.localhost,
+    // while macOS/Linux use <scheme>://localhost directly.
+    #[cfg(target_os = "windows")]
+    {
+        format!("http://{FRAME_SCHEME}.localhost/frame/{index}")
     }
-    Some(LogicalRect {
-        x: min_x,
-        y: min_y,
-        width: max_x - min_x,
-        height: max_y - min_y,
+    #[cfg(not(target_os = "windows"))]
+    {
+        format!("{FRAME_SCHEME}://localhost/frame/{index}")
+    }
+}
+
+/// Read the metadata for every monitor without capturing pixels.
+fn monitor_meta(monitor: &Monitor, index: usize) -> Result<ScreenMeta, String> {
+    let logical_width = monitor.width().map_err(|e| e.to_string())?;
+    let logical_height = monitor.height().map_err(|e| e.to_string())?;
+    let scale_factor = monitor.scale_factor().map_err(|e| e.to_string())? as f64;
+
+    Ok(ScreenMeta {
+        index,
+        x: monitor.x().map_err(|e| e.to_string())?,
+        y: monitor.y().map_err(|e| e.to_string())?,
+        logical_width,
+        logical_height,
+        physical_width: (logical_width as f64 * scale_factor).round() as u32,
+        physical_height: (logical_height as f64 * scale_factor).round() as u32,
+        scale_factor,
+        is_primary: monitor.is_primary().unwrap_or(false),
+        frame_url: frame_url(index),
     })
 }
 
-/// Freeze every monitor *before* the overlay window appears, so the screenshots
-/// never contain the overlay itself. This is the "screen freeze" step.
-pub fn prepare_frozen_capture() -> Result<FrozenScreen, String> {
-    let xcap_monitors = Monitor::all().map_err(|e| e.to_string())?;
-    let mut frozen: Vec<FrozenMonitor> = Vec::with_capacity(xcap_monitors.len());
+/// Capture every screen as a raw RGBA frame. No PNG/JPEG encoding happens here,
+/// so a dual 4K setup stays in the sub-second range. Run this off the main
+/// thread so the hotkey callback never blocks the UI.
+pub fn capture_all_screens() -> Result<Vec<RawScreen>, String> {
+    let monitors = Monitor::all().map_err(|e| e.to_string())?;
+    let mut screens = Vec::with_capacity(monitors.len());
 
-    for monitor in &xcap_monitors {
-        let info = MonitorInfo::from_monitor(monitor)?;
+    for (index, monitor) in monitors.iter().enumerate() {
+        let meta = monitor_meta(monitor, index)?;
         println!(
-            "[transnap] freezing monitor '{}' at ({}, {}) size {}x{}",
-            info.name, info.x, info.y, info.width, info.height
+            "[transnap] capturing screen {index} '{}' ({}, {}) {}x{} @{:.2}x",
+            monitor.name().unwrap_or_default(),
+            meta.x,
+            meta.y,
+            meta.logical_width,
+            meta.logical_height,
+            meta.scale_factor
         );
 
         let image = monitor.capture_image().map_err(|e| e.to_string())?;
-        let mut buffer = Cursor::new(Vec::new());
-        image
-            .write_to(&mut buffer, ImageFormat::Png)
-            .map_err(|e| e.to_string())?;
-
-        frozen.push(FrozenMonitor {
-            x: info.x,
-            y: info.y,
-            width: info.width,
-            height: info.height,
-            scale_factor: info.scale_factor,
-            is_primary: info.is_primary,
-            png: buffer.into_inner(),
-        });
+        let rgba = image.into_raw();
+        screens.push(RawScreen { meta, rgba });
     }
 
-    let bounds = union_bounds(&frozen).ok_or("no monitor found")?;
-    println!("[transnap] frozen bounds {:?}", bounds);
-    Ok(FrozenScreen {
-        bounds,
-        monitors: frozen,
-    })
+    Ok(screens)
 }
 
-/// The overlay reads the frozen desktop on mount. This clones rather than takes,
-/// so repeated reads (e.g. React StrictMode mounting twice) both succeed; the
-/// frames are released when the capture window is destroyed.
+/// Parse a frame request path such as `/frame/2` into its screen index.
+pub fn parse_frame_index(path: &str) -> Option<usize> {
+    path.strip_prefix("/frame/")
+        .and_then(|raw| raw.split('/').next())
+        .and_then(|raw| raw.parse::<usize>().ok())
+}
+
+/// The overlay window calls this on mount to learn its own screen geometry.
+/// The screen index is derived from the window label (`capture-{index}`).
 #[tauri::command]
-pub fn get_frozen_capture(
-    state: tauri::State<'_, FrozenCaptureState>,
-) -> Result<FrozenScreen, String> {
-    let guard = state.0.lock().map_err(|e| e.to_string())?;
-    guard
-        .clone()
-        .ok_or_else(|| "frozen capture missing; invoke the screenshot shortcut again".to_string())
-}
+pub fn get_capture_meta(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<ScreenMeta, String> {
+    let index = window
+        .label()
+        .strip_prefix("capture-")
+        .and_then(|raw| raw.parse::<usize>().ok())
+        .ok_or_else(|| format!("invalid capture window label: {}", window.label()))?;
 
-/// Drop the stored frozen frames once the capture window goes away.
-pub fn clear_frozen_capture(state: &FrozenCaptureState) {
-    if let Ok(mut guard) = state.0.lock() {
-        *guard = None;
-    }
+    let state = app.state::<CaptureState>();
+    let screens = state.screens.lock().map_err(|e| e.to_string())?;
+    screens
+        .get(index)
+        .map(|screen| screen.meta.clone())
+        .ok_or_else(|| "capture frame is not ready; invoke the shortcut again".to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::MonitorInfo;
+    use super::parse_frame_index;
 
-    fn monitor(x: f64, y: f64, width: f64, height: f64) -> MonitorInfo {
-        MonitorInfo {
-            x,
-            y,
-            width,
-            height,
-            scale_factor: 2.0,
-            is_primary: false,
-            name: "test".to_string(),
-        }
+    #[test]
+    fn parses_frame_path() {
+        assert_eq!(parse_frame_index("/frame/0"), Some(0));
+        assert_eq!(parse_frame_index("/frame/12"), Some(12));
+        assert_eq!(parse_frame_index("/frame/3/extra"), Some(3));
     }
 
     #[test]
-    fn contains_uses_global_coordinates() {
-        let left = monitor(-1920.0, 0.0, 1920.0, 1080.0);
-        let primary = monitor(0.0, 0.0, 1920.0, 1080.0);
-
-        assert!(left.contains(-100.0, 500.0));
-        assert!(!left.contains(100.0, 500.0));
-        assert!(primary.contains(100.0, 500.0));
-        assert!(!primary.contains(-100.0, 500.0));
-    }
-
-    #[test]
-    fn edges_are_exclusive() {
-        let primary = monitor(0.0, 0.0, 1920.0, 1080.0);
-        assert!(!primary.contains(1920.0, 500.0));
+    fn rejects_unknown_path() {
+        assert_eq!(parse_frame_index("/other/1"), None);
+        assert_eq!(parse_frame_index("/frame/"), None);
+        assert_eq!(parse_frame_index("/frame/abc"), None);
     }
 }

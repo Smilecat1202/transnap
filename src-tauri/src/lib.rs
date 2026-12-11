@@ -12,13 +12,86 @@ mod tray;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
-/// Save PNG bytes through a native save dialog. Runs as a synchronous command
-/// (Tauri executes it off the async runtime) so the blocking dialog is safe.
+/// Bring the app to the foreground so a native panel can attach to a real key
+/// window. The full-screen overlays are always-on-top and the main window is
+/// hidden during a capture, which otherwise leaves a file dialog with no valid
+/// host window and makes AppKit fall back to a blocking, invisible panel.
+fn activate_app() {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+        let mtm = MainThreadMarker::new().expect("activate on main thread");
+        let app = NSApplication::sharedApplication(mtm);
+        // A background daemon may still be an accessory app; make it regular.
+        let _ = app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        app.activate();
+    }
+}
+
+/// Default directory for quick saves: `<Pictures>/Transnap`, created on demand.
+fn quick_save_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let pictures = app.path().picture_dir().map_err(|e| e.to_string())?;
+    let dir = pictures.join("Transnap");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// Pick a non-clashing path by appending `-1`, `-2`, ... before the extension.
+fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let candidate = dir.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let stem = std::path::Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("transnap");
+    let ext = std::path::Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("png");
+    for n in 1..10_000 {
+        let candidate = dir.join(format!("{stem}-{n}.{ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(name)
+}
+
+/// Quick save: tear down the capture overlays first, then write straight to the
+/// default directory without any modal dialog. This is the reliable path that
+/// can never block the main thread. Returns the saved file name.
+#[tauri::command]
+fn quick_save_capture(
+    app: AppHandle,
+    png: Vec<u8>,
+    default_name: String,
+) -> Result<String, String> {
+    dismiss_capture(&app);
+    activate_app();
+
+    let dir = quick_save_dir(&app)?;
+    let path = unique_path(&dir, &default_name);
+    std::fs::write(&path, &png).map_err(|e| e.to_string())?;
+    Ok(path.file_name().and_then(|s| s.to_str()).unwrap_or_default().to_string())
+}
+
+/// Save through a native save dialog. The overlays are dismissed and the app is
+/// activated before the panel is shown, guaranteeing a visible, responsive
+/// dialog instead of an invisible modal that locks the screen.
 #[tauri::command]
 fn save_capture_png(app: AppHandle, png: Vec<u8>, default_name: String) -> Result<(), String> {
     use tauri_plugin_dialog::DialogExt;
+
+    dismiss_capture(&app);
+    activate_app();
+    // Give the window server a beat to finish ordering the overlays out and
+    // activating the app before the panel requests a host window.
+    std::thread::sleep(Duration::from_millis(180));
 
     let Some(file_path) = app
         .dialog()
@@ -104,12 +177,11 @@ async fn translate_capture(app: AppHandle, png: Vec<u8>) -> Result<TranslationRe
     })
 }
 
-/// Close the capture overlay window (e.g. on Esc).
+/// Cancel the capture session (Esc or toolbar close): hide every overlay
+/// window without destroying them and drop the current frames.
 #[tauri::command]
-fn close_capture_window(app: AppHandle) {
-    if let Some(window) = app.get_webview_window("capture") {
-        let _ = window.close();
-    }
+fn cancel_capture(app: AppHandle) {
+    dismiss_capture(&app);
 }
 
 /// Toggle the edge shelf: show it when hidden, hide it when visible.
@@ -291,8 +363,32 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(shortcut_plugin)
+        // Serve raw RGBA frames to each overlay window without JSON encoding.
+        .register_uri_scheme_protocol("transnap-frame", |ctx, request| {
+            let app = ctx.app_handle();
+            let builder = http::Response::builder()
+                .header("Content-Type", "application/octet-stream")
+                .header("Access-Control-Allow-Origin", "*");
+
+            let Some(index) = capture::parse_frame_index(request.uri().path()) else {
+                return builder.status(404).body(Vec::new()).unwrap();
+            };
+
+            let state = app.state::<capture::CaptureState>();
+            let screens = state.screens.lock().unwrap_or_else(|e| e.into_inner());
+            match screens.get(index) {
+                Some(screen) => {
+                    builder
+                        .header("X-Frame-Width", screen.meta.physical_width.to_string())
+                        .header("X-Frame-Height", screen.meta.physical_height.to_string())
+                        .body(screen.rgba.clone())
+                        .unwrap()
+                }
+                None => builder.status(404).body(Vec::new()).unwrap(),
+            }
+        })
         .manage(pin::PinStore::default())
-        .manage(capture::FrozenCaptureState::default())
+        .manage(capture::CaptureState::default())
         .manage(clipboard_watch::ClipboardWatcher::default())
         .manage(explain::ExplainState::default())
         .setup(|app| {
@@ -313,6 +409,10 @@ pub fn run() {
             ))?;
 
             ensure_window_on_primary(app.handle());
+
+            // Pre-create one hidden overlay window per screen. They stay alive
+            // for the whole app lifetime and are shown/hidden on each session.
+            precreate_capture_windows(app.handle())?;
 
             Ok(())
         })
@@ -335,18 +435,11 @@ pub fn run() {
                     store.remove(label);
                 }
             }
-
-            // Release the frozen frames when the capture window closes.
-            if label == "capture" {
-                if let tauri::WindowEvent::Destroyed = event {
-                    let state = window.state::<capture::FrozenCaptureState>();
-                    capture::clear_frozen_capture(&state);
-                }
-            }
         })
         .invoke_handler(tauri::generate_handler![
-            capture::get_frozen_capture,
+            capture::get_capture_meta,
             save_capture_png,
+            quick_save_capture,
             copy_png_to_clipboard,
             recognize_text,
             translate_capture,
@@ -356,7 +449,7 @@ pub fn run() {
             get_api_key,
             save_api_key,
             update_shortcut,
-            close_capture_window,
+            cancel_capture,
             toggle_shelf,
             pin::pin_capture,
             pin::get_pin_image,
@@ -418,12 +511,38 @@ fn register_accelerator(app: &AppHandle, accelerator: &str) {
     }
 }
 
+/// Register a global Esc for the duration of a capture session. Unlike a
+/// webview keydown listener, this fires regardless of which window has focus.
+fn register_escape(app: &AppHandle) {
+    let escape = Shortcut::new(None, Code::Escape);
+    // Clear any stale registration first so a leftover never blocks this one.
+    let _ = app.global_shortcut().unregister(escape.clone());
+    if let Err(error) = app.global_shortcut().register(escape) {
+        eprintln!("[transnap] failed to register Esc: {error}");
+    }
+}
+
+/// Release the session-scoped global Esc so normal Esc behavior is restored.
+fn unregister_escape(app: &AppHandle) {
+    let escape = Shortcut::new(None, Code::Escape);
+    let _ = app.global_shortcut().unregister(escape);
+}
+
 fn handle_shortcut(
     app: &AppHandle,
     shortcut: &Shortcut,
     event: tauri_plugin_global_shortcut::ShortcutEvent,
 ) {
     if event.state() != ShortcutState::Pressed {
+        return;
+    }
+
+    // Session-scoped Esc cancels the capture regardless of window focus.
+    if shortcut == &Shortcut::new(None, Code::Escape) {
+        let state = app.state::<capture::CaptureState>();
+        if state.active.lock().map(|active| *active).unwrap_or(false) {
+            dismiss_capture(app);
+        }
         return;
     }
 
@@ -466,56 +585,182 @@ pub(crate) fn open_history_window(app: &AppHandle) {
     }
 }
 
-/// Freeze every display first, then open one overlay spanning the union.
-pub(crate) fn start_capture(app: &AppHandle) {
-    if let Some(existing) = app.get_webview_window("capture") {
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return;
+/// Pre-create one hidden, borderless, full-screen overlay window per monitor.
+/// Called once during setup. The windows are reused across sessions via
+/// show/hide, which avoids webview cold-start on every hotkey press.
+fn precreate_capture_windows(
+    app: &AppHandle,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let monitors = xcap::Monitor::all()?;
+
+    for (index, monitor) in monitors.iter().enumerate() {
+        let label = format!("capture-{index}");
+        let x = monitor.x()? as f64;
+        let y = monitor.y()? as f64;
+        let width = monitor.width()? as f64;
+        let height = monitor.height()? as f64;
+
+        WebviewWindowBuilder::new(
+            app,
+            label.as_str(),
+            WebviewUrl::App("index.html#/capture".into()),
+        )
+        .position(x, y)
+        .inner_size(width, height)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .visible(false)
+        .visible_on_all_workspaces(true)
+        .build()?;
+    }
+    println!("[transnap] pre-created {monitors_count} hidden capture window(s)", monitors_count = monitors.len());
+    Ok(())
+}
+
+/// Hide every overlay window and release the current frames.
+pub(crate) fn dismiss_capture(app: &AppHandle) {
+    unregister_escape(app);
+
+    for (label, window) in app.webview_windows() {
+        if label.starts_with("capture-") {
+            let _ = window.hide();
+        }
     }
 
-    // Screenshot before the overlay exists so the frozen images are clean.
-    let frozen = match capture::prepare_frozen_capture() {
-        Ok(frozen) => frozen,
-        Err(error) => {
-            eprintln!("[transnap] failed to freeze screens: {error}");
+    // Return the reused overlays to their neutral loading state for next time.
+    let _ = app.emit("capture-dismiss", ());
+
+    let state = app.state::<capture::CaptureState>();
+    if let Ok(mut screens) = state.screens.lock() {
+        screens.clear();
+    }
+    if let Ok(mut active) = state.active.lock() {
+        *active = false;
+    }
+}
+
+/// Background safety net. Two guards:
+/// 1. If frames never arrive within 10s (grab hung or failed silently), force
+///    the overlays down and bring the settings window back.
+/// 2. If a session is somehow still active after 120s, dismiss it so overlays
+///    can never trap the user indefinitely.
+///
+/// Every check is generation-scoped: once the guarded session has been
+/// dismissed or replaced, the watchdog exits without touching the new session.
+fn spawn_watchdog(app: AppHandle, generation: u64) {
+    let is_current = move |app: &AppHandle| -> (bool, bool) {
+        let state = app.state::<capture::CaptureState>();
+        let same_gen = state
+            .generation
+            .lock()
+            .map(|g| *g == generation)
+            .unwrap_or(false);
+        let active = state
+            .active
+            .lock()
+            .map(|active| *active)
+            .unwrap_or(false);
+        let has_frames = state
+            .screens
+            .lock()
+            .map(|screens| !screens.is_empty())
+            .unwrap_or(false);
+        (same_gen && active, has_frames)
+    };
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        let (current, has_frames) = is_current(&app);
+        if !current {
             return;
         }
-    };
-    let bounds = frozen.bounds.clone();
-
-    {
-        let state = app.state::<capture::FrozenCaptureState>();
-        if let Ok(mut guard) = state.0.lock() {
-            *guard = Some(frozen);
+        if !has_frames {
+            eprintln!("[transnap] watchdog: frames never arrived, force dismissing");
+            dismiss_capture(&app);
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.show();
+            }
+            return;
         }
+
+        std::thread::sleep(Duration::from_secs(120));
+        let (still_current, _) = is_current(&app);
+        if still_current {
+            eprintln!("[transnap] watchdog: session timed out, dismissing");
+            dismiss_capture(&app);
+        }
+    });
+}
+/// hotkey callback never blocks the UI; once ready, every pre-created overlay
+/// window is shown. Each window renders only its own screen, so multi-display
+/// setups work without a single cross-screen window.
+pub(crate) fn start_capture(app: &AppHandle) {
+    let state = app.state::<capture::CaptureState>();
+    if state.active.lock().map(|active| *active).unwrap_or(false) {
+        return;
     }
+    if let Ok(mut active) = state.active.lock() {
+        *active = true;
+    }
+    let generation = state
+        .generation
+        .lock()
+        .map(|mut g| {
+            *g += 1;
+            *g
+        })
+        .unwrap_or(0);
 
-    let builder = WebviewWindowBuilder::new(
-        app,
-        "capture",
-        WebviewUrl::App("index.html#/capture".into()),
-    )
-    .position(bounds.x, bounds.y)
-    .inner_size(bounds.width, bounds.height)
-    .decorations(false)
-    .transparent(true)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .resizable(false)
-    .shadow(false)
-    .visible_on_all_workspaces(true);
+    // Safety net: never leave the full-screen overlays (and input lock) stuck.
+    spawn_watchdog(app.clone(), generation);
 
-    match builder.build() {
-        Ok(window) => {
-            // Borderless windows are not activated automatically; without focus
-            // the webview does not receive keyboard events (Esc) reliably.
-            if let Err(error) = window.set_focus() {
-                eprintln!("[transnap] failed to focus capture window: {error}");
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        // Hide our own settings window first so it never appears inside the
+        // frozen frame (the grab happens after the window has ordered out).
+        if let Some(main) = handle.get_webview_window("main") {
+            let _ = main.hide();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(220));
+
+        match capture::capture_all_screens() {
+            Ok(screens) => {
+                let current = handle.state::<capture::CaptureState>();
+                if let Ok(mut stored) = current.screens.lock() {
+                    *stored = screens;
+                }
+
+                for (label, window) in handle.webview_windows() {
+                    if label.starts_with("capture-") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+
+                // Tell every pre-created overlay that fresh frames are available so
+                // they (re)load instead of staying in their initial frame-less state.
+                let _ = handle.emit("capture-ready", ());
+
+                // Session-scoped global Esc: cancels even if no overlay has focus.
+                register_escape(&handle);
+            }
+            Err(error) => {
+                eprintln!("[transnap] capture failed: {error}");
+                // Bring the settings window back and release the session lock.
+                if let Some(main) = handle.get_webview_window("main") {
+                    let _ = main.show();
+                }
+                let current = handle.state::<capture::CaptureState>();
+                if let Ok(mut active) = current.active.lock() {
+                    *active = false;
+                }
             }
         }
-        Err(error) => eprintln!("[transnap] failed to open capture window: {error}"),
-    }
+    });
 }
 
 #[cfg(test)]

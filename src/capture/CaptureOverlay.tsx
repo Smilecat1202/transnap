@@ -1,15 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import ProcessingIndicator from "./ProcessingIndicator";
-import TranslationView from "./TranslationView";
-import ResultPanel from "./ResultPanel";
 import AnnotationEditor from "./AnnotationEditor";
-import ExplainView from "./ExplainView";
-import type { ProgressPayload, TranslationResponse } from "./types";
 import "./capture.css";
+
+interface ScreenMeta {
+  index: number;
+  x: number;
+  y: number;
+  logicalWidth: number;
+  logicalHeight: number;
+  physicalWidth: number;
+  physicalHeight: number;
+  scaleFactor: number;
+  isPrimary: boolean;
+  frameUrl: string;
+}
+
+type Phase = "loading" | "selecting" | "selected" | "annotate";
 
 interface LogicalRect {
   x: number;
@@ -18,167 +27,115 @@ interface LogicalRect {
   height: number;
 }
 
-interface FrozenMonitor {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  scaleFactor: number;
-  isPrimary: boolean;
-  png: number[];
-}
-
-interface FrozenScreen {
-  bounds: LogicalRect;
-  monitors: FrozenMonitor[];
-}
-
-type Phase =
-  | "loading"
-  | "selecting"
-  | "selected"
-  | "processing"
-  | "result"
-  | "annotate"
-  | "explain"
-  | "error";
-
 const MIN_SIZE = 3;
-const TOOLBAR_WIDTH = 380;
+const TOOLBAR_WIDTH = 348;
 const TOOLBAR_HEIGHT = 44;
 
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = reject;
-    image.src = url;
-  });
-}
-
 export default function CaptureOverlay() {
-  const [frozen, setFrozen] = useState<FrozenScreen | null>(null);
+  const [meta, setMeta] = useState<ScreenMeta | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
   const [rect, setRect] = useState<LogicalRect | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
-  const [progress, setProgress] = useState<ProgressPayload>({
-    stage: "ocr",
-    progress: 0,
-  });
-  const [translation, setTranslation] = useState<TranslationResponse | null>(
-    null,
-  );
   const [errorMessage, setErrorMessage] = useState("");
   const [copied, setCopied] = useState(false);
+
+  const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cutCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const frameData = useRef<ImageData | null>(null);
   const pngBytes = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const dragging = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
-  const monitorUrls = useRef<Map<number, string>>(new Map());
+  const annotateTool = useRef<"rect" | "mosaic">("rect");
 
-  // Consume the frozen desktop once on mount.
+  // Overlay windows are created once and kept hidden; frames only exist after a
+  // hotkey. Load on mount and reload whenever a fresh session opens, instead of
+  // erroring on the first frame-less attempt.
   useEffect(() => {
     let cancelled = false;
-    invoke<FrozenScreen>("get_frozen_capture")
-      .then((screen) => {
+
+    async function loadFrame() {
+      try {
+        const screen = await invoke<ScreenMeta>("get_capture_meta");
         if (cancelled) return;
-        screen.monitors.forEach((monitor, index) => {
-          const blob = new Blob([new Uint8Array(monitor.png)], {
-            type: "image/png",
-          });
-          monitorUrls.current.set(index, URL.createObjectURL(blob));
-        });
-        setFrozen(screen);
+
+        const response = await fetch(screen.frameUrl);
+        const buffer = await response.arrayBuffer();
+        if (cancelled) return;
+
+        const data = new ImageData(
+          new Uint8ClampedArray(buffer),
+          screen.physicalWidth,
+          screen.physicalHeight,
+        );
+        frameData.current = data;
+        setMeta(screen);
+        setErrorMessage("");
+
+        // Reset per-session state so a reused window starts clean.
+        setRect(null);
+        setImageUrl(null);
+        setCopied(false);
         setPhase("selecting");
-      })
-      .catch((error) => {
+      } catch (error) {
+        const detail = String(error);
+        // Frame-less attempts are expected: stay neutral and wait for the event.
+        if (detail.includes("not ready")) return;
         if (!cancelled) {
-          setErrorMessage(String(error));
-          setPhase("error");
+          setErrorMessage(detail);
+          setMeta(null);
+          setPhase("loading");
         }
-      });
+      }
+    }
+
+    void loadFrame();
+
+    const readyPromise = listen("capture-ready", () => void loadFrame());
+    const dismissPromise = listen("capture-dismiss", () => {
+      if (cancelled) return;
+      frameData.current = null;
+      setMeta(null);
+      setRect(null);
+      setImageUrl(null);
+      setErrorMessage("");
+      setPhase("loading");
+    });
 
     return () => {
       cancelled = true;
-      monitorUrls.current.forEach((url) => URL.revokeObjectURL(url));
-      monitorUrls.current.clear();
+      void readyPromise.then((unlisten) => unlisten());
+      void dismissPromise.then((unlisten) => unlisten());
     };
   }, []);
 
-  const closeWindow = useCallback(() => {
-    getCurrentWindow()
-      .close()
-      .catch(() => undefined);
+  // Paint the cached frame once the canvases are mounted and sized. They do not
+  // exist during the loading phase, and sizing a canvas clears it, so drawing
+  // happens after React has committed the selecting UI.
+  useEffect(() => {
+    if (phase !== "selecting" && phase !== "selected") return;
+    const data = frameData.current;
+    if (!data) return;
+    bgCanvasRef.current?.getContext("2d")?.putImageData(data, 0, 0);
+    cutCanvasRef.current?.getContext("2d")?.putImageData(data, 0, 0);
+  }, [phase, meta]);
+
+  const finish = useCallback(() => {
+    invoke("cancel_capture").catch(() => undefined);
   }, []);
 
-  const bounds = frozen?.bounds;
-
-  // Convert client (window-relative) coords to global virtual-desktop coords.
-  const toGlobal = useCallback(
-    (candidate: LogicalRect): LogicalRect => {
-      const offsetX = bounds?.x ?? 0;
-      const offsetY = bounds?.y ?? 0;
-      return {
-        x: candidate.x + offsetX,
-        y: candidate.y + offsetY,
-        width: candidate.width,
-        height: candidate.height,
-      };
-    },
-    [bounds],
-  );
-
-  const findMonitorIndex = useCallback(
-    (globalX: number, globalY: number): number => {
-      if (!frozen) return -1;
-      const index = frozen.monitors.findIndex(
-        (monitor) =>
-          globalX >= monitor.x
-          && globalX < monitor.x + monitor.width
-          && globalY >= monitor.y
-          && globalY < monitor.y + monitor.height,
-      );
-      return index >= 0 ? index : 0;
-    },
-    [frozen],
-  );
-
-  const runTranslation = useCallback(async (bytes: Uint8Array) => {
-    setPhase("processing");
-    setProgress({ stage: "ocr", progress: 0 });
-    setErrorMessage("");
-
-    const unlisten = await listen<ProgressPayload>(
-      "translate-progress",
-      (event) => setProgress(event.payload),
-    );
-
-    try {
-      const response = await invoke<TranslationResponse>("translate_capture", {
-        png: Array.from(bytes),
-      });
-      setTranslation(response);
-      setPhase("result");
-    } catch (error) {
-      setErrorMessage(String(error));
-      setPhase("error");
-    } finally {
-      unlisten();
-    }
-  }, []);
-
-  // Esc must cancel from every phase, with no async work in between.
+  // Esc cancels from every phase with no async work in between.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        closeWindow();
+        finish();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closeWindow]);
+  }, [finish]);
 
-  const normalize = (x: number, y: number): LogicalRect => {
+  const normalize = useCallback((x: number, y: number): LogicalRect => {
     const startX = startPoint.current.x;
     const startY = startPoint.current.y;
     return {
@@ -187,52 +144,54 @@ export default function CaptureOverlay() {
       width: Math.abs(x - startX),
       height: Math.abs(y - startY),
     };
-  };
+  }, []);
 
-  // Crop the selected region out of the frozen monitor image, entirely local.
-  const cropRegion = useCallback(
-    async (
-      monitor: FrozenMonitor,
-      monitorIndex: number,
-      globalRect: LogicalRect,
-    ): Promise<Uint8Array<ArrayBuffer>> => {
-      const url = monitorUrls.current.get(monitorIndex);
-      if (!url) throw new Error("frozen monitor image unavailable");
-      const image = await loadImage(url);
-      const scale = monitor.scaleFactor;
-      const sourceX = (globalRect.x - monitor.x) * scale;
-      const sourceY = (globalRect.y - monitor.y) * scale;
-      const sourceWidth = globalRect.width * scale;
-      const sourceHeight = globalRect.height * scale;
+  // Encode the selected region (physical pixels) as a small PNG, entirely local.
+  const encodeRegion = useCallback(
+    (region: LogicalRect): Promise<Uint8Array<ArrayBuffer>> => {
+      const current = meta;
+      const data = frameData.current;
+      if (!current || !data) throw new Error("frame not ready");
+
+      const sx = Math.round(region.x * current.scaleFactor);
+      const sy = Math.round(region.y * current.scaleFactor);
+      const sw = Math.round(region.width * current.scaleFactor);
+      const sh = Math.round(region.height * current.scaleFactor);
+
+      // Source canvas holds the full frame; drawImage crops the rectangle and
+      // handles the per-row stride (a flat byte slice would not).
+      const source = document.createElement("canvas");
+      source.width = data.width;
+      source.height = data.height;
+      source.getContext("2d")?.putImageData(data, 0, 0);
 
       const canvas = document.createElement("canvas");
-      canvas.width = Math.round(sourceWidth);
-      canvas.height = Math.round(sourceHeight);
+      canvas.width = sw;
+      canvas.height = sh;
       const context = canvas.getContext("2d");
       if (!context) throw new Error("canvas context unavailable");
-      context.drawImage(
-        image,
-        sourceX,
-        sourceY,
-        sourceWidth,
-        sourceHeight,
-        0,
-        0,
-        sourceWidth,
-        sourceHeight,
-      );
+      context.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
 
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/png"),
-      );
-      if (!blob) throw new Error("failed to encode cropped PNG");
-      return new Uint8Array(await blob.arrayBuffer());
+      return new Promise((resolve, reject) => {
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              reject(new Error("failed to encode PNG"));
+              return;
+            }
+            blob
+              .arrayBuffer()
+              .then((bytes) => resolve(new Uint8Array(bytes)));
+          },
+          "image/png",
+        );
+      });
     },
-    [],
+    [meta],
   );
 
   const handleMouseDown = (event: ReactMouseEvent) => {
-    if (event.button !== 0 || phase === "processing" || !frozen) return;
+    if (event.button !== 0 || !meta) return;
     dragging.current = true;
     startPoint.current = { x: event.clientX, y: event.clientY };
     setRect({ x: event.clientX, y: event.clientY, width: 0, height: 0 });
@@ -250,59 +209,50 @@ export default function CaptureOverlay() {
   };
 
   const handleMouseUp = async (event: ReactMouseEvent) => {
-    if (!dragging.current || !frozen) return;
+    if (!dragging.current || !meta) return;
     dragging.current = false;
-    const clientRect = normalize(event.clientX, event.clientY);
+    const region = normalize(event.clientX, event.clientY);
 
-    if (clientRect.width < MIN_SIZE || clientRect.height < MIN_SIZE) {
+    if (region.width < MIN_SIZE || region.height < MIN_SIZE) {
       setRect(null);
       return;
     }
-    setRect(clientRect);
+    setRect(region);
 
     try {
-      const globalRect = toGlobal(clientRect);
-      const monitorIndex = findMonitorIndex(globalRect.x, globalRect.y);
-      const monitor = frozen.monitors[monitorIndex];
-      const png = await cropRegion(monitor, monitorIndex, globalRect);
-
+      const png = await encodeRegion(region);
       pngBytes.current = png;
-      const blob = new Blob([png], { type: "image/png" });
-      setImageUrl(URL.createObjectURL(blob));
-
+      setImageUrl(
+        URL.createObjectURL(new Blob([png], { type: "image/png" })),
+      );
       invoke("add_image_item", { png: Array.from(png) }).catch(
         () => undefined,
       );
-
-      // Stop on the toolbar; AI actions run only on explicit click.
+      // Stop on the toolbar; no automatic action.
       setPhase("selected");
     } catch (error) {
       setErrorMessage(String(error));
-      setPhase("error");
     }
   };
 
-  // The monitor that owns the current selection (for the clear cut-out).
-  const selectionMonitorIndex = useMemo(() => {
-    if (!rect || !frozen) return -1;
-    const globalRect = toGlobal(rect);
-    return findMonitorIndex(globalRect.x, globalRect.y);
-  }, [rect, frozen, toGlobal, findMonitorIndex]);
+  const openAnnotate = (tool: "rect" | "mosaic") => {
+    annotateTool.current = tool;
+    setPhase("annotate");
+  };
 
   const toolbarPlacement = useMemo(() => {
-    if (!rect || !frozen) return null;
-    const windowHeight = frozen.bounds.height;
-    const windowWidth = frozen.bounds.width;
-    const placeBelow = rect.y + rect.height + TOOLBAR_HEIGHT <= windowHeight;
+    if (!rect || !meta) return null;
+    const placeBelow =
+      rect.y + rect.height + TOOLBAR_HEIGHT <= meta.logicalHeight;
     const top = placeBelow
       ? rect.y + rect.height + 8
       : rect.y - TOOLBAR_HEIGHT - 8;
     const left = Math.max(
       0,
-      Math.min(rect.x, windowWidth - TOOLBAR_WIDTH - 8),
+      Math.min(rect.x, meta.logicalWidth - TOOLBAR_WIDTH - 8),
     );
     return { top, left };
-  }, [rect, frozen]);
+  }, [rect, meta]);
 
   const handleCopy = useCallback(async () => {
     if (!pngBytes.current) return;
@@ -311,28 +261,27 @@ export default function CaptureOverlay() {
         png: Array.from(pngBytes.current),
       });
       setCopied(true);
-      setTimeout(closeWindow, 500);
+      setTimeout(finish, 450);
     } catch {
-      // Keep the overlay open if the copy failed.
+      // Keep the overlay open if copy failed.
     }
-  }, [closeWindow]);
+  }, [finish]);
 
   const handlePin = useCallback(async () => {
-    if (!rect || !pngBytes.current) return;
+    if (!rect || !pngBytes.current || !meta) return;
     try {
-      const globalRect = toGlobal(rect);
       await invoke("pin_capture", {
         png: Array.from(pngBytes.current),
-        x: globalRect.x,
-        y: globalRect.y,
-        width: globalRect.width,
-        height: globalRect.height,
+        x: meta.x + rect.x,
+        y: meta.y + rect.y,
+        width: rect.width,
+        height: rect.height,
       });
-      closeWindow();
+      finish();
     } catch {
-      // Keep the overlay open if pinning fails.
+      // Keep the overlay open if pinning failed.
     }
-  }, [rect, toGlobal, closeWindow]);
+  }, [rect, meta, finish]);
 
   const handleSave = useCallback(async () => {
     if (!pngBytes.current) return;
@@ -341,24 +290,44 @@ export default function CaptureOverlay() {
         .toISOString()
         .slice(0, 19)
         .replace(/[:T]/g, "-");
-      await invoke("save_capture_png", {
+      // Quick save writes straight to the default Pictures/Transnap folder.
+      // The backend dismisses the overlays itself, so no modal is involved.
+      await invoke("quick_save_capture", {
         png: Array.from(pngBytes.current),
         defaultName: `transnap-${stamp}.png`,
       });
-      closeWindow();
     } catch {
       // Keep the overlay open if saving failed.
     }
-  }, [closeWindow]);
-
-  const handleTranslate = useCallback(() => {
-    if (pngBytes.current) {
-      void runTranslation(pngBytes.current);
-    }
-  }, [runTranslation]);
+  }, []);
 
   if (phase === "loading") {
-    return <div className="capture-loading" />;
+    return (
+      <div className="capture-loading">
+        {errorMessage && (
+          <div className="capture-load-error">
+            <p>{errorMessage}</p>
+            <button type="button" onClick={finish}>
+              关闭
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (phase === "annotate" && imageUrl && rect) {
+    return (
+      <div className="capture-annotation">
+        <AnnotationEditor
+          imageUrl={imageUrl}
+          logicalWidth={rect.width}
+          logicalHeight={rect.height}
+          initialTool={annotateTool.current}
+          onClose={finish}
+        />
+      </div>
+    );
   }
 
   return (
@@ -368,80 +337,64 @@ export default function CaptureOverlay() {
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
     >
-      {/* Frozen, clear background across every monitor */}
-      {frozen?.monitors.map((monitor, index) => (
-        <img
-          key={index}
-          className="frozen-image"
-          src={monitorUrls.current.get(index)}
-          alt=""
-          draggable={false}
-          style={{
-            left: monitor.x - frozen.bounds.x,
-            top: monitor.y - frozen.bounds.y,
-            width: monitor.width,
-            height: monitor.height,
-          }}
-        />
-      ))}
+      {/* Frozen frame for this screen, painted at physical resolution */}
+      <canvas
+        ref={bgCanvasRef}
+        className="frozen-canvas"
+        width={meta?.physicalWidth}
+        height={meta?.physicalHeight}
+      />
 
       {/* Whole-screen dim mask */}
       <div className="dim-mask" />
 
       {/* Clear cut-out over the selection */}
-      {rect &&
-        (phase === "selecting" || phase === "selected") &&
-        selectionMonitorIndex >= 0 &&
-        frozen && (
-          <div
-            className="selection-clear"
+      {rect && (phase === "selecting" || phase === "selected") && meta && (
+        <div
+          className="selection-clear"
+          style={{
+            left: rect.x,
+            top: rect.y,
+            width: rect.width,
+            height: rect.height,
+          }}
+        >
+          <canvas
+            ref={cutCanvasRef}
+            className="selection-canvas"
+            width={meta.physicalWidth}
+            height={meta.physicalHeight}
             style={{
-              left: rect.x,
-              top: rect.y,
-              width: rect.width,
-              height: rect.height,
+              left: -rect.x,
+              top: -rect.y,
+              width: meta.logicalWidth,
+              height: meta.logicalHeight,
             }}
-          >
-            <img
-              className="selection-clear-image"
-              src={monitorUrls.current.get(selectionMonitorIndex)}
-              alt=""
-              draggable={false}
-              style={{
-                left:
-                  frozen.monitors[selectionMonitorIndex].x -
-                  (rect.x + frozen.bounds.x),
-                top:
-                  frozen.monitors[selectionMonitorIndex].y -
-                  (rect.y + frozen.bounds.y),
-                width: frozen.monitors[selectionMonitorIndex].width,
-                height: frozen.monitors[selectionMonitorIndex].height,
-              }}
-            />
-            <div className="capture-size">
-              {Math.round(
-                rect.width *
-                  frozen.monitors[selectionMonitorIndex].scaleFactor,
-              )}{" "}
-              ×{" "}
-              {Math.round(
-                rect.height *
-                  frozen.monitors[selectionMonitorIndex].scaleFactor,
-              )}
-            </div>
+          />
+          <div className="capture-size">
+            {Math.round(rect.width * meta.scaleFactor)} ×{" "}
+            {Math.round(rect.height * meta.scaleFactor)}
           </div>
-        )}
+        </div>
+      )}
 
       {phase === "selected" && toolbarPlacement && (
         <div
           className="capture-toolbar"
-          style={{ top: toolbarPlacement.top, left: toolbarPlacement.left }}
+          style={{
+            top: toolbarPlacement.top,
+            left: toolbarPlacement.left,
+          }}
           onMouseDown={(event) => event.stopPropagation()}
           onMouseUp={(event) => event.stopPropagation()}
         >
-          <button type="button" onClick={() => setPhase("annotate")}>
+          <button type="button" onClick={() => openAnnotate("rect")}>
             标注
           </button>
+          <button type="button" onClick={() => openAnnotate("mosaic")}>
+            马赛克
+          </button>
+          <span className="capture-toolbar-divider" />
           <button type="button" onClick={handleCopy}>
             {copied ? "已复制" : "复制"}
           </button>
@@ -451,98 +404,14 @@ export default function CaptureOverlay() {
           <button type="button" onClick={handleSave}>
             保存
           </button>
-          <span className="capture-toolbar-divider" />
-          <button
-            type="button"
-            className="capture-toolbar-primary"
-            onClick={handleTranslate}
-          >
-            翻译
-          </button>
-          <button type="button" onClick={() => setPhase("explain")}>
-            AI 解释
-          </button>
           <button
             type="button"
             className="capture-toolbar-close"
-            onClick={closeWindow}
+            onClick={finish}
             aria-label="关闭"
           >
             ×
           </button>
-        </div>
-      )}
-
-      {phase === "processing" && (
-        <ProcessingIndicator progress={progress} onCancel={closeWindow} />
-      )}
-
-      {phase === "result" && imageUrl && rect && translation && (
-        <div
-          className="capture-result"
-          style={{
-            left: rect.x,
-            top: rect.y,
-            width: rect.width,
-            height: rect.height,
-          }}
-          onMouseDown={(event) => event.stopPropagation()}
-        >
-          <TranslationView
-            imageUrl={imageUrl}
-            blocks={translation.blocks}
-            translations={translation.translations}
-          />
-          <ResultPanel
-            blocks={translation.blocks}
-            translations={translation.translations}
-            onRetry={() => pngBytes.current && runTranslation(pngBytes.current)}
-            onPin={handlePin}
-            onAnnotate={() => setPhase("annotate")}
-            onExplain={() => setPhase("explain")}
-            onClose={closeWindow}
-          />
-        </div>
-      )}
-
-      {phase === "explain" && pngBytes.current && (
-        <div
-          className="capture-explain"
-          onMouseDown={(event) => event.stopPropagation()}
-          onMouseMove={(event) => event.stopPropagation()}
-          onMouseUp={(event) => event.stopPropagation()}
-        >
-          <ExplainView png={pngBytes.current} onClose={closeWindow} />
-        </div>
-      )}
-
-      {phase === "annotate" && imageUrl && rect && (
-        <div
-          className="capture-annotation"
-          onMouseDown={(event) => event.stopPropagation()}
-          onMouseMove={(event) => event.stopPropagation()}
-          onMouseUp={(event) => event.stopPropagation()}
-        >
-          <AnnotationEditor
-            imageUrl={imageUrl}
-            logicalWidth={rect.width}
-            logicalHeight={rect.height}
-            onClose={closeWindow}
-          />
-        </div>
-      )}
-
-      {phase === "error" && (
-        <div
-          className="capture-error"
-          onMouseDown={(event) => event.stopPropagation()}
-        >
-          <span>截图失败：{errorMessage}</span>
-          <div className="capture-error-actions">
-            <button type="button" onClick={closeWindow}>
-              关闭
-            </button>
-          </div>
         </div>
       )}
     </div>
