@@ -110,23 +110,16 @@ pub fn insert_image(
     let image_file = format!("{id}.png");
     std::fs::write(images_dir.join(&image_file), &png).map_err(|error| error.to_string())?;
 
-    let ocr_text = crate::ocr::recognize_text_png(&png)
-        .map(|blocks| {
-            blocks
-                .iter()
-                .map(|block| block.text.clone())
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .ok();
-
+    // OCR is deliberately not run here. It is an AI capability that belongs to
+    // a later phase and would add latency to the capture path; image items keep
+    // an empty `ocr_text` until text recognition is requested on demand.
     let item = HistoryItem {
         id,
         kind: "image".to_string(),
         created_at: now_millis(),
         source_app,
         text: None,
-        ocr_text,
+        ocr_text: None,
         image_file: Some(image_file),
         pinned: false,
     };
@@ -172,9 +165,9 @@ pub fn add_image_item(
     png: Vec<u8>,
     source_app: Option<String>,
 ) -> Result<HistoryItem, String> {
-    let item = insert_image(&app, png, source_app)?;
-    crate::open_shelf_window(&app);
-    Ok(item)
+    // Persist silently: the capture overlay and its toolbar stay the only thing
+    // on screen. The shelf can be opened on demand from the tray or shortcut.
+    insert_image(&app, png, source_app)
 }
 
 #[tauri::command]
