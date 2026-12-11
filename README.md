@@ -1,17 +1,33 @@
 # Transnap
 
-**Translate + Snap — press a hotkey, snip any region of your screen, and run AI actions on it: translate the text, explain what the image shows, extract text, or pin it to a screen-edge shelf. Built with Tauri and Rust. Open source under the MIT license.**
+**Translate + Snap — press a hotkey, snip any region of your screen, and run AI actions on it: translate the text in place, ask what the image means, annotate it, pin it on top, or drop it onto a screen-edge shelf. Built with Tauri 2 and Rust. Open source under the MIT license.**
 
-> Status: early development. v0.1 is not released yet.
+> Status: v0.1 in active development. No release yet.
 > Docs (Chinese): [Project Plan](docs/PROJECT_PLAN.md) · [Product Requirements](docs/PRD.md) · [Competitive Analysis](docs/competitive-analysis.md) · [Post-capture Actions](docs/post-capture-actions.md) · [Clipboard & Shelf](docs/clipboard-shelf.md) · [Clipboard Research](docs/clipboard-research.md) · [UI Design Drafts](docs/design/README.md)
 
 ## Why Transnap
 
-- **Instant workflow**: global hotkey → region select → OCR → AI translation, without leaving the current window
-- **Privacy first**: screenshots and OCR stay on your machine by default; only the extracted text is sent to the AI endpoint you configure yourself
-- **Offline OCR**: uses the native OS OCR engines (Vision on macOS, Windows.Media.Ocr on Windows) — free and offline
+- **Instant workflow**: global hotkey → region select → OCR → AI, without leaving the current window
+- **In-place translation**: translated text replaces the original over the image, like a camera translator
+- **Privacy first**: screenshots and OCR stay on your machine; only the extracted text is sent to the AI endpoint you configure
+- **Offline OCR**: native OS engines (Vision on macOS, Windows.Media.Ocr on Windows) — free, no in-app model
 - **Bring your own model**: speaks the OpenAI-compatible API, so it works with OpenAI, compatible gateways, and local Ollama
-- **Lightweight**: a small Tauri-based installer instead of a heavy Electron bundle
+- **Lightweight**: a small Tauri bundle instead of a heavy Electron app
+
+## Features
+
+- Configurable global hotkey to capture any region, with live size readout and Esc to cancel
+- Native OCR for Chinese and English, with per-word bounding boxes
+- AI translation with a processing indicator and real progress; result overlaid in place
+- Result panel: side-by-side view, copy, re-translate, switch target language
+- Screen pin: keep a capture always on top, with zoom, opacity, click-through and drag
+- Annotation: rectangle, arrow, highlight, mosaic and text, with undo/redo and color picker
+- AI explain & follow-up: multimodal explanation of the whole screenshot, streamed, with multi-turn chat
+- Screen-edge shelf: captures and clips stack as cards, click to copy, double-click to remove, star to keep
+- Clipboard history (off by default): watch text and images, with a built-in ignore list for password apps
+- History search across text and image OCR, filtered by type
+- Plain-text paste that strips rich-text formatting
+- System tray with resident mode and optional launch at login
 
 ## Platforms
 
@@ -20,37 +36,37 @@
 
 Linux support is planned after v0.1.
 
-## How it works
+## Permissions
 
-1. Press the global hotkey (configurable).
-2. Drag to select a region on any screen.
-3. Transnap runs OCR on the selection and sends the text to the configured AI endpoint.
-4. A floating panel shows the original text and the translation, with one-click copy.
-
-## Configuration
-
-- Global shortcut
-- AI endpoint URL and API key (stored in the OS keychain / credential manager)
-- Source and target languages
-- Launch at login
+- **macOS**: Screen Recording permission is required to capture the screen; grant it in System Settings → Privacy & Security when first prompted.
+- The API key is stored in the OS keychain / credential manager, never in plain settings.
 
 ## Development
 
-Prerequisites: Rust toolchain, Node.js, pnpm (or npm).
+Prerequisites: a stable Rust toolchain, Node.js and pnpm.
 
 ```bash
-# scaffold will be added at M0
 pnpm install
 pnpm tauri dev
 ```
 
+Other useful commands:
+
+```bash
+pnpm build            # type-check and build the frontend
+cd src-tauri
+cargo test            # run Rust tests
+cargo fmt             # format Rust code
+```
+
 ## Roadmap
 
-- [ ] M0: scaffold, global shortcut, full-screen capture
-- [ ] M1: region overlay + native OCR
-- [ ] M2: OpenAI-compatible translation provider + result panel
-- [ ] M3: tray, settings, secure key storage, installers
-- [ ] M4: public v0.1 release with CI-built binaries
+- [x] M0: scaffold, global shortcut, full-screen capture
+- [x] M1: region overlay + native OCR (macOS & Windows)
+- [x] M2: OpenAI-compatible translation, in-place overlay, result panel
+- [x] M3: settings, secure key storage, tray, pin, annotation, shelf, clipboard history, AI explain
+- [x] CI on macOS and Windows, release workflow and issue templates
+- [ ] M4: signed installers and the first public GitHub release
 
 ## License
 
