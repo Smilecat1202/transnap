@@ -3,6 +3,8 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import AnnotationEditor from "./AnnotationEditor";
+import { hitTest, moveRect, resizeRect, handlePositions } from "./selection";
+import type { HandleId, Point } from "./selection";
 import "./capture.css";
 
 interface ScreenMeta {
@@ -27,9 +29,35 @@ interface LogicalRect {
   height: number;
 }
 
+type AdjustState =
+  | { mode: "move"; origin: Point; startRect: LogicalRect }
+  | { mode: "resize"; handle: HandleId; startRect: LogicalRect };
+
 const MIN_SIZE = 3;
 const TOOLBAR_WIDTH = 348;
 const TOOLBAR_HEIGHT = 44;
+
+/** Map a hit-test result to the cursor that previews the resulting action. */
+function cursorForHit(
+  hit: ReturnType<typeof hitTest>,
+): string {
+  if (hit.kind === "inside") return "move";
+  if (hit.kind === "outside") return "crosshair";
+  switch (hit.handle) {
+    case "nw":
+    case "se":
+      return "nwse-resize";
+    case "ne":
+    case "sw":
+      return "nesw-resize";
+    case "n":
+    case "s":
+      return "ns-resize";
+    case "e":
+    case "w":
+      return "ew-resize";
+  }
+}
 
 export default function CaptureOverlay() {
   const [meta, setMeta] = useState<ScreenMeta | null>(null);
@@ -48,6 +76,13 @@ export default function CaptureOverlay() {
   // Bumped on every new drag so a stale async encode from a previous selection
   // can never overwrite the current one.
   const encodeSeq = useRef(0);
+
+  // An in-progress move/resize of an existing selection. Mutually exclusive
+  // with `dragging` (which draws a brand-new rectangle).
+  const adjustRef = useRef<AdjustState | null>(null);
+  // Always mirrors the latest rect so event handlers avoid stale state closures.
+  const rectRef = useRef<LogicalRect | null>(null);
+  const [hoverCursor, setHoverCursor] = useState("crosshair");
 
   // Overlay windows are created once and kept hidden; frames only exist after a
   // hotkey. Load on mount and reload whenever a fresh session opens, instead of
@@ -118,6 +153,11 @@ export default function CaptureOverlay() {
     if (!data) return;
     bgCanvasRef.current?.getContext("2d")?.putImageData(data, 0, 0);
   }, [phase, meta]);
+
+  // Keep the ref in lockstep so pointer handlers always read the current rect.
+  useEffect(() => {
+    rectRef.current = rect;
+  }, [rect]);
 
   const finish = useCallback(() => {
     invoke("cancel_capture").catch(() => undefined);
@@ -208,11 +248,38 @@ export default function CaptureOverlay() {
     // Route every subsequent pointer event, including a release outside the
     // window, back to this element so the drag can never get stuck.
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    // Invalidate any async encode still running from a previous selection.
     encodeSeq.current += 1;
+
+    const pointer = { x: event.clientX, y: event.clientY };
+
+    // An existing selection can be moved or resized; a press outside it starts
+    // a fresh rectangle.
+    if (phase === "selected" && rectRef.current) {
+      const current = rectRef.current;
+      const hit = hitTest(pointer, current);
+      if (hit.kind === "handle") {
+        adjustRef.current = {
+          mode: "resize",
+          handle: hit.handle,
+          startRect: current,
+        };
+        return;
+      }
+      if (hit.kind === "inside") {
+        adjustRef.current = {
+          mode: "move",
+          origin: pointer,
+          startRect: current,
+        };
+        return;
+      }
+    }
+
+    // Press outside (or no selection yet): draw a new rectangle.
+    adjustRef.current = null;
     dragging.current = true;
-    startPoint.current = { x: event.clientX, y: event.clientY };
-    setRect({ x: event.clientX, y: event.clientY, width: 0, height: 0 });
+    startPoint.current = pointer;
+    setRect({ x: pointer.x, y: pointer.y, width: 0, height: 0 });
     setPhase("selecting");
     setCopied(false);
     setImageUrl((url) => {
@@ -222,13 +289,67 @@ export default function CaptureOverlay() {
   };
 
   const handlePointerMove = (event: ReactPointerEvent) => {
-    if (!dragging.current) return;
-    const point = clampPoint(event.clientX, event.clientY);
-    setRect(normalize(point.x, point.y));
+    if (!meta) return;
+    const bounds = { width: meta.logicalWidth, height: meta.logicalHeight };
+
+    const adjust = adjustRef.current;
+    if (adjust) {
+      const pointer = { x: event.clientX, y: event.clientY };
+      if (adjust.mode === "move") {
+        const delta = {
+          x: pointer.x - adjust.origin.x,
+          y: pointer.y - adjust.origin.y,
+        };
+        setRect(moveRect(adjust.startRect, delta, bounds));
+      } else {
+        setRect(resizeRect(adjust.startRect, adjust.handle, pointer, bounds));
+      }
+      return;
+    }
+
+    // Hover with no button pressed: signal what a press at this spot will do.
+    if (event.buttons === 0 && rectRef.current && phase === "selected") {
+      const hit = hitTest({ x: event.clientX, y: event.clientY }, rectRef.current);
+      setHoverCursor(cursorForHit(hit));
+      return;
+    }
+
+    if (dragging.current) {
+      const point = clampPoint(event.clientX, event.clientY);
+      setRect(normalize(point.x, point.y));
+    }
   };
 
   const handlePointerUp = async (event: ReactPointerEvent) => {
-    if (!dragging.current || !meta) return;
+    if (!meta) return;
+
+    const adjust = adjustRef.current;
+    if (adjust) {
+      adjustRef.current = null;
+      const region = rectRef.current;
+      if (!region || region.width < MIN_SIZE || region.height < MIN_SIZE) {
+        // Collapsed adjustment: drop the selection entirely.
+        setRect(null);
+        return;
+      }
+      const seq = encodeSeq.current;
+      try {
+        const png = await encodeRegion(region);
+        if (seq !== encodeSeq.current) return;
+        pngBytes.current = png;
+        setImageUrl((url) => {
+          if (url) URL.revokeObjectURL(url);
+          return URL.createObjectURL(new Blob([png], { type: "image/png" }));
+        });
+        // Same region, just corrected: do not add another shelf item.
+        setPhase("selected");
+      } catch (error) {
+        if (seq === encodeSeq.current) setErrorMessage(String(error));
+      }
+      return;
+    }
+
+    if (!dragging.current) return;
     dragging.current = false;
     const point = clampPoint(event.clientX, event.clientY);
     const region = normalize(point.x, point.y);
@@ -372,6 +493,7 @@ export default function CaptureOverlay() {
   return (
     <div
       className="capture-root"
+      style={{ cursor: hoverCursor }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -406,6 +528,16 @@ export default function CaptureOverlay() {
           </div>
         </div>
       )}
+
+      {/* Resize handles; visual only, the root press handler hit-tests geometry */}
+      {phase === "selected" && rect && meta &&
+        handlePositions(rect).map((position) => (
+          <div
+            key={position.id}
+            className="resize-handle"
+            style={{ left: position.x, top: position.y }}
+          />
+        ))}
 
       {phase === "selected" && toolbarPlacement && (
         <div
