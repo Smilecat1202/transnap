@@ -2,6 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
+import ProcessingIndicator from "./ProcessingIndicator";
+import TranslationView from "./TranslationView";
+import ResultPanel from "./ResultPanel";
+import type {
+  ProgressPayload,
+  TranslationResponse,
+} from "./types";
 import "./capture.css";
 
 interface LogicalRect {
@@ -19,8 +27,16 @@ export default function CaptureOverlay() {
   const [scale, setScale] = useState(1);
   const [phase, setPhase] = useState<Phase>("selecting");
   const [rect, setRect] = useState<LogicalRect | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [progress, setProgress] = useState<ProgressPayload>({
+    stage: "ocr",
+    progress: 0,
+  });
+  const [translation, setTranslation] = useState<TranslationResponse | null>(
+    null,
+  );
   const [errorMessage, setErrorMessage] = useState("");
+  const pngBytes = useRef<Uint8Array | null>(null);
   const dragging = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
 
@@ -35,6 +51,30 @@ export default function CaptureOverlay() {
     getCurrentWindow()
       .close()
       .catch(() => undefined);
+  }, []);
+
+  const runTranslation = useCallback(async (bytes: Uint8Array) => {
+    setPhase("processing");
+    setProgress({ stage: "ocr", progress: 0 });
+    setErrorMessage("");
+
+    const unlisten = await listen<ProgressPayload>(
+      "translate-progress",
+      (event) => setProgress(event.payload),
+    );
+
+    try {
+      const response = await invoke<TranslationResponse>("translate_capture", {
+        png: Array.from(bytes),
+      });
+      setTranslation(response);
+      setPhase("result");
+    } catch (error) {
+      setErrorMessage(String(error));
+      setPhase("error");
+    } finally {
+      unlisten();
+    }
   }, []);
 
   useEffect(() => {
@@ -64,7 +104,7 @@ export default function CaptureOverlay() {
     startPoint.current = { x: event.clientX, y: event.clientY };
     setRect({ x: event.clientX, y: event.clientY, width: 0, height: 0 });
     setPhase("selecting");
-    setPreviewUrl((url) => {
+    setImageUrl((url) => {
       if (url) URL.revokeObjectURL(url);
       return null;
     });
@@ -86,21 +126,17 @@ export default function CaptureOverlay() {
       return;
     }
 
-    setPhase("processing");
-    try {
-      const bytes = await invoke<number[]>("capture_region", {
-        x: finalRect.x,
-        y: finalRect.y,
-        width: finalRect.width,
-        height: finalRect.height,
-      });
-      const blob = new Blob([new Uint8Array(bytes)], { type: "image/png" });
-      setPreviewUrl(URL.createObjectURL(blob));
-      setPhase("result");
-    } catch (error) {
-      setErrorMessage(String(error));
-      setPhase("error");
-    }
+    const bytes = await invoke<number[]>("capture_region", {
+      x: finalRect.x,
+      y: finalRect.y,
+      width: finalRect.width,
+      height: finalRect.height,
+    });
+    const uint8 = new Uint8Array(bytes);
+    pngBytes.current = uint8;
+    const blob = new Blob([uint8], { type: "image/png" });
+    setImageUrl(URL.createObjectURL(blob));
+    await runTranslation(uint8);
   };
 
   const physicalWidth = rect ? Math.round(rect.width * scale) : 0;
@@ -113,7 +149,7 @@ export default function CaptureOverlay() {
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
     >
-      {rect && (
+      {rect && phase !== "result" && (
         <div
           className="capture-selection"
           style={{
@@ -130,19 +166,10 @@ export default function CaptureOverlay() {
       )}
 
       {phase === "processing" && (
-        <div
-          className="capture-banner"
-          style={
-            rect
-              ? { left: rect.x, top: rect.y + rect.height + 8 }
-              : undefined
-          }
-        >
-          正在截取…
-        </div>
+        <ProcessingIndicator progress={progress} onCancel={closeWindow} />
       )}
 
-      {phase === "result" && previewUrl && rect && (
+      {phase === "result" && imageUrl && rect && translation && (
         <div
           className="capture-result"
           style={{
@@ -153,21 +180,17 @@ export default function CaptureOverlay() {
           }}
           onMouseDown={(event) => event.stopPropagation()}
         >
-          <img src={previewUrl} alt="capture result" />
-          <div className="capture-actions">
-            <button type="button" onClick={closeWindow}>
-              完成
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPhase("selecting");
-                setRect(null);
-              }}
-            >
-              重选
-            </button>
-          </div>
+          <TranslationView
+            imageUrl={imageUrl}
+            blocks={translation.blocks}
+            translations={translation.translations}
+          />
+          <ResultPanel
+            blocks={translation.blocks}
+            translations={translation.translations}
+            onRetry={() => pngBytes.current && runTranslation(pngBytes.current)}
+            onClose={closeWindow}
+          />
         </div>
       )}
 
@@ -176,10 +199,20 @@ export default function CaptureOverlay() {
           className="capture-error"
           onMouseDown={(event) => event.stopPropagation()}
         >
-          <span>截图失败：{errorMessage}</span>
-          <button type="button" onClick={closeWindow}>
-            关闭
-          </button>
+          <span>翻译失败：{errorMessage}</span>
+          <div className="capture-error-actions">
+            <button
+              type="button"
+              onClick={() =>
+                pngBytes.current && runTranslation(pngBytes.current)
+              }
+            >
+              重试
+            </button>
+            <button type="button" onClick={closeWindow}>
+              关闭
+            </button>
+          </div>
         </div>
       )}
     </div>
