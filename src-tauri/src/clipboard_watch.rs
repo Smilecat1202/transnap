@@ -1,0 +1,153 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use arboard::Clipboard;
+use tauri::AppHandle;
+
+/// Built-in ignore list matched (case-insensitive substring) against the
+/// frontmost application name while content is copied.
+const IGNORED_APPS: &[&str] = &[
+    "1password",
+    "bitwarden",
+    "keepass",
+    "enpass",
+    "lastpass",
+    "dashlane",
+    "keeper",
+    "nordpass",
+    "keychain access",
+    "authy",
+    "password",
+    "secret",
+];
+
+fn fingerprint(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn frontmost_name() -> Option<String> {
+    active_win_pos_rs::get_active_window()
+        .ok()
+        .map(|window| window.app_name)
+}
+
+fn is_ignored() -> bool {
+    if let Some(name) = frontmost_name() {
+        let lowered = name.to_lowercase();
+        IGNORED_APPS
+            .iter()
+            .any(|needle| lowered.contains(needle))
+    } else {
+        false
+    }
+}
+
+fn encode_png(image: arboard::ImageData) -> Option<Vec<u8>> {
+    let rgba = image::RgbaImage::from_raw(
+        image.width as u32,
+        image.height as u32,
+        image.bytes.to_vec(),
+    )?;
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(rgba)
+        .write_to(&mut buffer, image::ImageFormat::Png)
+        .ok()?;
+    Some(buffer.into_inner())
+}
+
+struct WatchState {
+    running: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+/// Background watcher that polls the system clipboard once a second.
+#[derive(Default)]
+pub struct ClipboardWatcher(Mutex<WatchState>);
+
+impl Default for WatchState {
+    fn default() -> Self {
+        Self {
+            running: Arc::new(AtomicBool::new(false)),
+            handle: None,
+        }
+    }
+}
+
+impl ClipboardWatcher {
+    pub fn start(&self, app: AppHandle) -> Result<(), String> {
+        let mut state = self.0.lock().map_err(|_| "lock poisoned".to_string())?;
+        if state.handle.is_some() {
+            return Ok(());
+        }
+
+        let running = Arc::new(AtomicBool::new(true));
+        let thread_running = running.clone();
+        let handle = thread::Builder::new()
+            .name("clipboard-watch".to_string())
+            .spawn(move || watch_loop(app, thread_running))
+            .map_err(|error| error.to_string())?;
+
+        state.running = running;
+        state.handle = Some(handle);
+        Ok(())
+    }
+
+    pub fn stop(&self) -> Result<(), String> {
+        let mut state = self.0.lock().map_err(|_| "lock poisoned".to_string())?;
+        state.running.store(false, Ordering::SeqCst);
+        if let Some(handle) = state.handle.take() {
+            let _ = handle.join();
+        }
+        Ok(())
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.0
+            .lock()
+            .map(|state| state.handle.is_some())
+            .unwrap_or(false)
+    }
+}
+
+fn watch_loop(app: AppHandle, running: Arc<AtomicBool>) {
+    let Ok(mut clipboard) = Clipboard::new() else {
+        return;
+    };
+    let mut last_fingerprint: Option<u64> = None;
+
+    while running.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(1000));
+
+        // Plain text first; when it is not text, try an image. Both paths
+        // dedupe through the rolling fingerprint.
+        if let Ok(text) = clipboard.get_text() {
+            let current = fingerprint(text.as_bytes());
+            if last_fingerprint != Some(current) {
+                last_fingerprint = Some(current);
+                if !is_ignored() {
+                    let _ = crate::store::insert_text(&app, text, frontmost_name());
+                }
+            }
+            continue;
+        }
+
+        if let Ok(image) = clipboard.get_image() {
+            let current = fingerprint(&image.bytes);
+            if last_fingerprint != Some(current) {
+                last_fingerprint = Some(current);
+                if !is_ignored() {
+                    if let Some(png) = encode_png(image) {
+                        let _ =
+                            crate::store::insert_image(&app, png, frontmost_name());
+                    }
+                }
+            }
+        }
+    }
+}

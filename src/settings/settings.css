@@ -225,3 +225,14 @@
   accent-color: var(--tn-accent);
   cursor: pointer;
 }
+
+.plain-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.plain-row .primary-btn {
+  min-width: 110px;
+}

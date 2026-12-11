@@ -27,6 +27,8 @@ xcap = "0.10.0"
 libc = "0.2"
 image = "0.25"
 keyring = "4.2"
+arboard = "3.7"
+active-win-pos-rs = "0.11"
 # Use rustls without bundling aws-lc-rs (which requires the Windows SDK to
 # build from C). The actual crypto provider is `ring`, wired below.
 reqwest = { version = "0.13", default-features = false, features = [

@@ -1,4 +1,5 @@
 mod capture;
+mod clipboard_watch;
 mod config;
 mod ocr;
 mod pin;
@@ -175,28 +176,81 @@ fn save_api_key(api_key: String) -> Result<(), String> {
     secrets::save_api_key(&api_key)
 }
 
-/// Replace the global capture shortcut. Registers the new accelerator first,
-/// then unregisters the old one, and persists the change.
+/// Start background clipboard monitoring.
 #[tauri::command]
-fn update_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
-    let mut settings = config::load(&app);
-    let old_shortcut = settings.capture_shortcut.clone();
+fn start_clipboard_watch(
+    app: AppHandle,
+    watcher: tauri::State<'_, clipboard_watch::ClipboardWatcher>,
+) -> Result<(), String> {
+    watcher.start(app)
+}
 
-    let new_parsed: Shortcut = match shortcut.parse() {
-        Ok(parsed) => parsed,
-        Err(error) => return Err(error.to_string()),
-    };
+/// Stop background clipboard monitoring.
+#[tauri::command]
+fn stop_clipboard_watch(
+    watcher: tauri::State<'_, clipboard_watch::ClipboardWatcher>,
+) -> Result<(), String> {
+    watcher.stop()
+}
+
+/// Report whether the clipboard watcher is currently running.
+#[tauri::command]
+fn is_clipboard_watching(
+    watcher: tauri::State<'_, clipboard_watch::ClipboardWatcher>,
+) -> bool {
+    watcher.is_running()
+}
+
+/// Strip rich-text formatting: read the plain text and write it back so the
+/// clip carries clean, unformatted text.
+#[tauri::command]
+fn copy_as_plain_text() -> Result<String, String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+    let text = clipboard.get_text().map_err(|error| error.to_string())?;
+    clipboard
+        .set_text(text.clone())
+        .map_err(|error| error.to_string())?;
+    Ok(text)
+}
+
+/// Register the new accelerator first, then unregister the old one.
+fn replace_shortcut(
+    app: &AppHandle,
+    old: &str,
+    new: &str,
+) -> Result<(), String> {
+    let new_parsed: Shortcut = new
+        .parse::<Shortcut>()
+        .map_err(|error| error.to_string())?;
     app.global_shortcut()
         .register(new_parsed)
         .map_err(|error| error.to_string())?;
 
-    if old_shortcut != shortcut {
-        if let Ok(old_parsed) = old_shortcut.parse::<Shortcut>() {
+    if old != new {
+        if let Ok(old_parsed) = old.parse::<Shortcut>() {
             let _ = app.global_shortcut().unregister(old_parsed);
         }
     }
+    Ok(())
+}
 
+/// Replace the capture shortcut and persist the change.
+#[tauri::command]
+fn update_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+    let mut settings = config::load(&app);
+    let old_shortcut = settings.capture_shortcut.clone();
+    replace_shortcut(&app, &old_shortcut, &shortcut)?;
     settings.capture_shortcut = shortcut;
+    config::save(&app, &settings)
+}
+
+/// Replace the history-search shortcut and persist the change.
+#[tauri::command]
+fn update_history_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+    let mut settings = config::load(&app);
+    let old_shortcut = settings.history_shortcut.clone();
+    replace_shortcut(&app, &old_shortcut, &shortcut)?;
+    settings.history_shortcut = shortcut;
     config::save(&app, &settings)
 }
 
@@ -219,16 +273,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(shortcut_plugin)
         .manage(pin::PinStore::default())
+        .manage(clipboard_watch::ClipboardWatcher::default())
         .setup(|app| {
             let settings = config::load(app.handle());
-            match settings.capture_shortcut.parse::<Shortcut>() {
-                Ok(shortcut) => {
-                    if let Err(error) = app.global_shortcut().register(shortcut) {
-                        eprintln!("[transnap] failed to register shortcut: {error}");
-                    }
-                }
-                Err(error) => eprintln!("[transnap] invalid stored shortcut: {error}"),
-            }
+            register_accelerator(app.handle(), &settings.capture_shortcut);
+            register_accelerator(app.handle(), &settings.history_shortcut);
 
             if let Err(error) = tray::build_tray(app.handle()) {
                 eprintln!("[transnap] failed to build tray: {error}");
@@ -286,7 +335,13 @@ pub fn run() {
             store::list_items,
             store::delete_item,
             store::set_item_pinned,
-            store::image_path
+            store::image_path,
+            store::search_items,
+            start_clipboard_watch,
+            stop_clipboard_watch,
+            is_clipboard_watching,
+            copy_as_plain_text,
+            update_history_shortcut
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -323,15 +378,63 @@ fn ensure_window_on_primary(app: &AppHandle) {
     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
 }
 
+fn register_accelerator(app: &AppHandle, accelerator: &str) {
+    match accelerator.parse::<Shortcut>() {
+        Ok(shortcut) => {
+            if let Err(error) = app.global_shortcut().register(shortcut) {
+                eprintln!("[transnap] failed to register {accelerator}: {error}");
+            }
+        }
+        Err(error) => eprintln!("[transnap] invalid shortcut {accelerator}: {error}"),
+    }
+}
+
 fn handle_shortcut(
     app: &AppHandle,
-    _shortcut: &Shortcut,
+    shortcut: &Shortcut,
     event: tauri_plugin_global_shortcut::ShortcutEvent,
 ) {
     if event.state() != ShortcutState::Pressed {
         return;
     }
+
+    let settings = config::load(app);
+    if let Ok(history) = settings.history_shortcut.parse::<Shortcut>() {
+        if shortcut == &history {
+            open_history_window(app);
+            return;
+        }
+    }
     open_capture_window(app);
+}
+
+/// Open the clipboard history search window, recreating it if needed.
+pub(crate) fn open_history_window(app: &AppHandle) {
+    if let Some(existing) = app.get_webview_window("history") {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return;
+    }
+
+    let result = WebviewWindowBuilder::new(
+        app,
+        "history",
+        WebviewUrl::App("index.html#/history".into()),
+    )
+    .title("历史搜索")
+    .inner_size(560.0, 620.0)
+    .center()
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .build();
+
+    match result {
+        Ok(window) => {
+            let _ = window.set_focus();
+        }
+        Err(error) => eprintln!("[transnap] failed to open history window: {error}"),
+    }
 }
 
 pub(crate) fn open_capture_window(app: &AppHandle) {

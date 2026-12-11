@@ -93,17 +93,17 @@ pub fn prune_expired(app: &AppHandle) {
     let _ = persist_items(app, &items);
 }
 
-/// Store a captured image, attaching OCR text for later search.
-#[tauri::command]
-pub fn add_image_item(
-    app: AppHandle,
+/// Core storage for an image: write the PNG, attach OCR text, and append a
+/// record. Does not touch any window so it can be reused by the watcher.
+pub fn insert_image(
+    app: &AppHandle,
     png: Vec<u8>,
     source_app: Option<String>,
 ) -> Result<HistoryItem, String> {
-    prune_expired(&app);
+    prune_expired(app);
 
     let id = new_id();
-    let dir = data_dir(&app)?;
+    let dir = data_dir(app)?;
     let images_dir = dir.join(IMAGES_DIR);
     std::fs::create_dir_all(&images_dir).map_err(|error| error.to_string())?;
 
@@ -132,19 +132,15 @@ pub fn add_image_item(
         pinned: false,
     };
 
-    let mut items = load_items(&app);
+    let mut items = load_items(app);
     items.push(item.clone());
-    persist_items(&app, &items)?;
-
-    // Surface the shelf so the new capture visibly joins the stack.
-    crate::open_shelf_window(&app);
+    persist_items(app, &items)?;
     Ok(item)
 }
 
-/// Store a copied text snippet.
-#[tauri::command]
-pub fn add_text_item(
-    app: AppHandle,
+/// Core storage for a text snippet. Does not touch any window.
+pub fn insert_text(
+    app: &AppHandle,
     text: String,
     source_app: Option<String>,
 ) -> Result<HistoryItem, String> {
@@ -153,7 +149,7 @@ pub fn add_text_item(
         return Err("empty text".to_string());
     }
 
-    prune_expired(&app);
+    prune_expired(app);
     let item = HistoryItem {
         id: new_id(),
         kind: "text".to_string(),
@@ -165,10 +161,51 @@ pub fn add_text_item(
         pinned: false,
     };
 
-    let mut items = load_items(&app);
+    let mut items = load_items(app);
     items.push(item.clone());
-    persist_items(&app, &items)?;
+    persist_items(app, &items)?;
     Ok(item)
+}
+
+
+#[tauri::command]
+pub fn add_image_item(
+    app: AppHandle,
+    png: Vec<u8>,
+    source_app: Option<String>,
+) -> Result<HistoryItem, String> {
+    let item = insert_image(&app, png, source_app)?;
+    crate::open_shelf_window(&app);
+    Ok(item)
+}
+
+#[tauri::command]
+pub fn add_text_item(
+    app: AppHandle,
+    text: String,
+    source_app: Option<String>,
+) -> Result<HistoryItem, String> {
+    insert_text(&app, text, source_app)
+}
+
+/// Full-text search over text content and image OCR text. When `kind` is
+/// `"all"` every type matches; otherwise it filters by `"text"` or `"image"`.
+#[tauri::command]
+pub fn search_items(app: AppHandle, query: String, kind: String) -> Vec<HistoryItem> {
+    let needle = query.trim().to_lowercase();
+    load_items(&app)
+        .into_iter()
+        .filter(|item| kind == "all" || item.kind == kind)
+        .filter(|item| {
+            if needle.is_empty() {
+                return true;
+            }
+            [item.text.as_deref(), item.ocr_text.as_deref()]
+                .iter()
+                .filter_map(|value| *value)
+                .any(|value| value.to_lowercase().contains(&needle))
+        })
+        .collect()
 }
 
 /// List items, pinned first then newest first.

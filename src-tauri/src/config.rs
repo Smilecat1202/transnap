@@ -33,6 +33,8 @@ pub struct AppSettings {
     pub provider: ProviderConfig,
     /// Global shortcut accelerator that opens the capture overlay.
     pub capture_shortcut: String,
+    /// Global shortcut accelerator that opens the clipboard history search.
+    pub history_shortcut: String,
     /// BCP-47 style target language code.
     pub target_language: String,
     /// Source language; `"auto"` lets the model decide.
@@ -44,6 +46,7 @@ impl Default for AppSettings {
         Self {
             provider: ProviderConfig::default(),
             capture_shortcut: "CommandOrControl+Shift+X".to_string(),
+            history_shortcut: "CommandOrControl+Shift+V".to_string(),
             target_language: "zh-Hans".to_string(),
             source_language: "auto".to_string(),
         }

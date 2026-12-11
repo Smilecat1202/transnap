@@ -22,6 +22,8 @@ export default function SettingsPage() {
   >([]);
   const [apiKey, setApiKey] = useState("");
   const [autostart, setAutostart] = useState(false);
+  const [watching, setWatching] = useState(false);
+  const [plainStatus, setPlainStatus] = useState("");
   const [keyStatus, setKeyStatus] = useState<SaveStatus>("idle");
   const [status, setStatus] = useState<SaveStatus>("idle");
   const firstRun = useRef(true);
@@ -37,6 +39,7 @@ export default function SettingsPage() {
     });
     invoke<string>("get_api_key").then(setApiKey);
     isEnabled().then(setAutostart).catch(() => {});
+    invoke<boolean>("is_clipboard_watching").then(setWatching).catch(() => {});
   }, []);
 
   // Auto-save non-secret settings with a short debounce.
@@ -74,6 +77,32 @@ export default function SettingsPage() {
     action.catch(() => setAutostart(!checked));
   };
 
+  const toggleWatching = (checked: boolean) => {
+    setWatching(checked);
+    const action = checked
+      ? invoke("start_clipboard_watch")
+      : invoke("stop_clipboard_watch");
+    action.catch(() => setWatching(!checked));
+  };
+
+  const changeHistoryShortcut = (historyShortcut: string) => {
+    invoke("update_history_shortcut", { shortcut: historyShortcut })
+      .then(() => patch({ historyShortcut }))
+      .catch(() => {});
+  };
+
+  const stripToPlainText = () => {
+    invoke<string>("copy_as_plain_text")
+      .then(() => {
+        setPlainStatus("已转为纯文本，可直接粘贴");
+        setTimeout(() => setPlainStatus(""), 2000);
+      })
+      .catch(() => {
+        setPlainStatus("剪贴板里没有可处理的文本");
+        setTimeout(() => setPlainStatus(""), 2000);
+      });
+  };
+
   return (
     <div className="settings-page">
       <header className="settings-header">
@@ -92,6 +121,15 @@ export default function SettingsPage() {
           <ShortcutRecorder
             current={settings.captureShortcut}
             onChange={(captureShortcut) => patch({ captureShortcut })}
+          />
+        </section>
+
+        <section className="form-card">
+          <h2>历史搜索快捷键</h2>
+          <p className="card-desc">按下后唤起历史搜索，查找复制过的内容</p>
+          <ShortcutRecorder
+            current={settings.historyShortcut}
+            onChange={changeHistoryShortcut}
           />
         </section>
 
@@ -203,6 +241,22 @@ export default function SettingsPage() {
               onChange={(event) => toggleAutostart(event.target.checked)}
             />
           </label>
+
+          <label className="toggle-row">
+            <span>自动保存剪贴板历史（密码类应用自动忽略）</span>
+            <input
+              type="checkbox"
+              checked={watching}
+              onChange={(event) => toggleWatching(event.target.checked)}
+            />
+          </label>
+
+          <div className="plain-row">
+            <button type="button" className="primary-btn" onClick={stripToPlainText}>
+              转为纯文本
+            </button>
+            {plainStatus && <span className="inline-ok">{plainStatus}</span>}
+          </div>
         </section>
       </div>
     </div>

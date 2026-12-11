@@ -29,6 +29,7 @@ export interface AppSettings {
   targetLanguage: string;
   sourceLanguage: string;
   captureShortcut: string;
+  historyShortcut: string;
 }
 
 export const STAGE_LABELS: Record<ProgressPayload["stage"], string> = {

@@ -33,13 +33,21 @@ pub(crate) fn open_settings_window(app: &AppHandle) {
 pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let capture_item = MenuItem::with_id(app, "capture", "立即截图", true, None::<&str>)?;
     let shelf_item = MenuItem::with_id(app, "shelf", "置物架", true, None::<&str>)?;
+    let history_item = MenuItem::with_id(app, "history", "历史搜索", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
-        &[&capture_item, &shelf_item, &settings_item, &separator, &quit_item],
+        &[
+            &capture_item,
+            &shelf_item,
+            &history_item,
+            &settings_item,
+            &separator,
+            &quit_item,
+        ],
     )?;
 
     let mut builder = TrayIconBuilder::with_id("transnap-tray")
@@ -49,6 +57,7 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "capture" => crate::open_capture_window(app),
             "shelf" => crate::open_shelf_window(app),
+            "history" => crate::open_history_window(app),
             "settings" => open_settings_window(app),
             "quit" => app.exit(0),
             _ => {}
