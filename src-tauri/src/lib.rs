@@ -1,4 +1,5 @@
 mod capture;
+mod ocr;
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{Shortcut, ShortcutState};
@@ -7,6 +8,12 @@ use tauri_plugin_global_shortcut::{Shortcut, ShortcutState};
 #[tauri::command]
 fn capture_region(x: u32, y: u32, width: u32, height: u32) -> Result<Vec<u8>, String> {
     capture::capture_primary_region_png(x, y, width, height)
+}
+
+/// Run native on-device OCR over PNG bytes and return text blocks with boxes.
+#[tauri::command]
+fn recognize_text(png: Vec<u8>) -> Result<Vec<ocr::OcrBlock>, String> {
+    ocr::recognize_text_png(&png)
 }
 
 /// Close the capture overlay window (e.g. on Esc).
@@ -33,6 +40,7 @@ pub fn run() {
         .plugin(shortcut_plugin)
         .invoke_handler(tauri::generate_handler![
             capture_region,
+            recognize_text,
             close_capture_window
         ])
         .run(tauri::generate_context!())
