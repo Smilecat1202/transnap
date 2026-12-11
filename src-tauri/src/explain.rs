@@ -1,10 +1,10 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine;
 use futures_util::StreamExt;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -146,10 +146,7 @@ pub async fn explain_capture(
                 .and_then(Value::as_str)
             {
                 answer.push_str(token);
-                let _ = app.emit(
-                    "explain-token",
-                    json!({ "sessionId": id, "token": token }),
-                );
+                let _ = app.emit("explain-token", json!({ "sessionId": id, "token": token }));
             }
         }
     }

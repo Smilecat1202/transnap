@@ -15,14 +15,10 @@ pub(crate) fn open_settings_window(app: &AppHandle) {
         return;
     }
 
-    let result = WebviewWindowBuilder::new(
-        app,
-        MAIN_WINDOW,
-        WebviewUrl::App("index.html".into()),
-    )
-    .title("Transnap")
-    .inner_size(800.0, 640.0)
-    .build();
+    let result = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
+        .title("Transnap")
+        .inner_size(800.0, 640.0)
+        .build();
 
     if let Err(error) = result {
         eprintln!("[transnap] failed to recreate settings window: {error}");
@@ -65,7 +61,12 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_tray_icon_event(|tray, event| {
             // Left click starts a capture immediately; right click keeps the
             // platform-default context menu with settings and quit.
-            if let TrayIconEvent::Click { button, button_state, .. } = event {
+            if let TrayIconEvent::Click {
+                button,
+                button_state,
+                ..
+            } = event
+            {
                 let app = tray.app_handle();
                 use tauri::tray::{MouseButton, MouseButtonState};
                 if button == MouseButton::Left && button_state == MouseButtonState::Up {

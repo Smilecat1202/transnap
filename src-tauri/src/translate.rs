@@ -19,7 +19,10 @@ pub async fn translate_blocks(
     let source_hint = if settings.source_language == "auto" {
         "detect the source language automatically".to_string()
     } else {
-        format!("the source language is {}", language_display(&settings.source_language))
+        format!(
+            "the source language is {}",
+            language_display(&settings.source_language)
+        )
     };
 
     let system_prompt = format!(

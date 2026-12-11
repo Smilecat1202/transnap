@@ -3,9 +3,7 @@ use core::ffi::c_void;
 use objc2::AnyThread;
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
-use objc2_vision::{
-    VNImageRequestHandler, VNRecognizeTextRequest, VNRequestTextRecognitionLevel,
-};
+use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequestTextRecognitionLevel};
 
 use super::OcrBlock;
 
@@ -15,9 +13,7 @@ use super::OcrBlock;
 const RECOGNITION_LANGUAGES: &[&str] = &["zh-Hans", "en-US"];
 
 pub fn recognize_text_png(png: &[u8]) -> Result<Vec<OcrBlock>, String> {
-    let data = unsafe {
-        NSData::dataWithBytes_length(png.as_ptr() as *const c_void, png.len())
-    };
+    let data = unsafe { NSData::dataWithBytes_length(png.as_ptr() as *const c_void, png.len()) };
 
     let handler = VNImageRequestHandler::initWithData_options(
         VNImageRequestHandler::alloc(),

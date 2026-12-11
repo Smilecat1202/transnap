@@ -12,9 +12,7 @@ mod tray;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_global_shortcut::{
-    GlobalShortcutExt, Shortcut, ShortcutState,
-};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// Capture a region of the primary monitor. All arguments are logical points;
 /// on Retina/HiDPI displays the resulting image is scaled automatically.
@@ -39,10 +37,7 @@ struct TranslationResponse {
 /// Full pipeline over a captured PNG: native OCR followed by OpenAI-compatible
 /// translation. Emits `translate-progress` events with stage and progress.
 #[tauri::command]
-async fn translate_capture(
-    app: AppHandle,
-    png: Vec<u8>,
-) -> Result<TranslationResponse, String> {
+async fn translate_capture(app: AppHandle, png: Vec<u8>) -> Result<TranslationResponse, String> {
     let mut settings = config::load(&app);
     settings.provider.api_key = secrets::load_api_key();
 
@@ -66,8 +61,7 @@ async fn translate_capture(
         .map_err(|error| error.to_string())?;
 
     emit_progress("translating", 45);
-    let translations =
-        translate::translate_blocks(&client, &blocks, &settings).await?;
+    let translations = translate::translate_blocks(&client, &blocks, &settings).await?;
 
     emit_progress("done", 100);
     Ok(TranslationResponse {
@@ -124,20 +118,17 @@ pub(crate) fn open_shelf_window(app: &AppHandle) {
     let x = monitor_x + logical_width - shelf_width - 12.0;
     let y = monitor_y + (logical_height - shelf_height) / 2.0;
 
-    let builder = WebviewWindowBuilder::new(
-        app,
-        "shelf",
-        WebviewUrl::App("index.html#/shelf".into()),
-    )
-    .position(x, y)
-    .inner_size(shelf_width, shelf_height)
-    .decorations(false)
-    .transparent(true)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .resizable(false)
-    .shadow(false)
-    .focused(false);
+    let builder =
+        WebviewWindowBuilder::new(app, "shelf", WebviewUrl::App("index.html#/shelf".into()))
+            .position(x, y)
+            .inner_size(shelf_width, shelf_height)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .shadow(false)
+            .focused(false);
 
     if let Err(error) = builder.build() {
         eprintln!("[transnap] failed to open shelf window: {error}");
@@ -196,9 +187,7 @@ fn stop_clipboard_watch(
 
 /// Report whether the clipboard watcher is currently running.
 #[tauri::command]
-fn is_clipboard_watching(
-    watcher: tauri::State<'_, clipboard_watch::ClipboardWatcher>,
-) -> bool {
+fn is_clipboard_watching(watcher: tauri::State<'_, clipboard_watch::ClipboardWatcher>) -> bool {
     watcher.is_running()
 }
 
@@ -215,14 +204,8 @@ fn copy_as_plain_text() -> Result<String, String> {
 }
 
 /// Register the new accelerator first, then unregister the old one.
-fn replace_shortcut(
-    app: &AppHandle,
-    old: &str,
-    new: &str,
-) -> Result<(), String> {
-    let new_parsed: Shortcut = new
-        .parse::<Shortcut>()
-        .map_err(|error| error.to_string())?;
+fn replace_shortcut(app: &AppHandle, old: &str, new: &str) -> Result<(), String> {
+    let new_parsed: Shortcut = new.parse::<Shortcut>().map_err(|error| error.to_string())?;
     app.global_shortcut()
         .register(new_parsed)
         .map_err(|error| error.to_string())?;
@@ -363,8 +346,7 @@ fn ensure_window_on_primary(app: &AppHandle) {
         return;
     };
 
-    let same_monitor = current.position() == primary.position()
-        && current.size() == primary.size();
+    let same_monitor = current.position() == primary.position() && current.size() == primary.size();
     if same_monitor {
         return;
     }
@@ -374,10 +356,8 @@ fn ensure_window_on_primary(app: &AppHandle) {
     };
     let monitor_position = primary.position();
     let monitor_size = primary.size();
-    let x = monitor_position.x
-        + (monitor_size.width.saturating_sub(outer_size.width) / 2) as i32;
-    let y = monitor_position.y
-        + (monitor_size.height.saturating_sub(outer_size.height) / 2) as i32;
+    let x = monitor_position.x + (monitor_size.width.saturating_sub(outer_size.width) / 2) as i32;
+    let y = monitor_position.y + (monitor_size.height.saturating_sub(outer_size.height) / 2) as i32;
     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
 }
 

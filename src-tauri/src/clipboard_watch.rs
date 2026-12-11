@@ -40,9 +40,7 @@ fn frontmost_name() -> Option<String> {
 fn is_ignored() -> bool {
     if let Some(name) = frontmost_name() {
         let lowered = name.to_lowercase();
-        IGNORED_APPS
-            .iter()
-            .any(|needle| lowered.contains(needle))
+        IGNORED_APPS.iter().any(|needle| lowered.contains(needle))
     } else {
         false
     }
@@ -143,8 +141,7 @@ fn watch_loop(app: AppHandle, running: Arc<AtomicBool>) {
                 last_fingerprint = Some(current);
                 if !is_ignored() {
                     if let Some(png) = encode_png(image) {
-                        let _ =
-                            crate::store::insert_image(&app, png, frontmost_name());
+                        let _ = crate::store::insert_image(&app, png, frontmost_name());
                     }
                 }
             }

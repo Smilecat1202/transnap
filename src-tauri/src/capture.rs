@@ -24,10 +24,7 @@ pub fn ensure_screen_capture_access() -> bool {
             }
         }
 
-        let request = libc::dlsym(
-            libc::RTLD_DEFAULT,
-            c"CGRequestScreenCaptureAccess".as_ptr(),
-        );
+        let request = libc::dlsym(libc::RTLD_DEFAULT, c"CGRequestScreenCaptureAccess".as_ptr());
         if request.is_null() {
             return false;
         }

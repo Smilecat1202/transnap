@@ -17,8 +17,16 @@ pub fn recognize_text_png(png: &[u8]) -> Result<Vec<OcrBlock>, String> {
     let output_stream = stream.GetOutputStreamAt(0).map_err(|e| e.to_string())?;
     let writer = DataWriter::CreateDataWriter(&output_stream).map_err(|e| e.to_string())?;
     writer.WriteBytes(png).map_err(|e| e.to_string())?;
-    writer.StoreAsync().map_err(|e| e.to_string())?.join().map_err(|e| e.to_string())?;
-    writer.FlushAsync().map_err(|e| e.to_string())?.join().map_err(|e| e.to_string())?;
+    writer
+        .StoreAsync()
+        .map_err(|e| e.to_string())?
+        .join()
+        .map_err(|e| e.to_string())?;
+    writer
+        .FlushAsync()
+        .map_err(|e| e.to_string())?
+        .join()
+        .map_err(|e| e.to_string())?;
     stream.Seek(0).map_err(|e| e.to_string())?;
 
     // Decode the stream into a software bitmap.

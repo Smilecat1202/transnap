@@ -108,8 +108,7 @@ pub fn insert_image(
     std::fs::create_dir_all(&images_dir).map_err(|error| error.to_string())?;
 
     let image_file = format!("{id}.png");
-    std::fs::write(images_dir.join(&image_file), &png)
-        .map_err(|error| error.to_string())?;
+    std::fs::write(images_dir.join(&image_file), &png).map_err(|error| error.to_string())?;
 
     let ocr_text = crate::ocr::recognize_text_png(&png)
         .map(|blocks| {
@@ -166,7 +165,6 @@ pub fn insert_text(
     persist_items(app, &items)?;
     Ok(item)
 }
-
 
 #[tauri::command]
 pub fn add_image_item(
@@ -237,11 +235,7 @@ pub fn delete_item(app: AppHandle, id: String) -> Result<(), String> {
 
 /// Pin or unpin an item for permanent retention.
 #[tauri::command]
-pub fn set_item_pinned(
-    app: AppHandle,
-    id: String,
-    pinned: bool,
-) -> Result<(), String> {
+pub fn set_item_pinned(app: AppHandle, id: String, pinned: bool) -> Result<(), String> {
     let mut items = load_items(&app);
     if let Some(item) = items.iter_mut().find(|item| item.id == id) {
         item.pinned = pinned;
