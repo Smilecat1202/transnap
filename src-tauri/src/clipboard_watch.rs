@@ -139,10 +139,10 @@ fn watch_loop(app: AppHandle, running: Arc<AtomicBool>) {
             let current = fingerprint(&image.bytes);
             if last_fingerprint != Some(current) {
                 last_fingerprint = Some(current);
-                if !is_ignored() {
-                    if let Some(png) = encode_png(image) {
-                        let _ = crate::store::insert_image(&app, png, frontmost_name());
-                    }
+                if !is_ignored()
+                    && let Some(png) = encode_png(image)
+                {
+                    let _ = crate::store::insert_image(&app, png, frontmost_name());
                 }
             }
         }

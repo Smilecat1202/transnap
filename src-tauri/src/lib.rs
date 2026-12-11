@@ -361,10 +361,10 @@ fn replace_shortcut(app: &AppHandle, old: &str, new: &str) -> Result<(), String>
         .register(new_parsed)
         .map_err(|error| error.to_string())?;
 
-    if old != new {
-        if let Ok(old_parsed) = old.parse::<Shortcut>() {
-            let _ = app.global_shortcut().unregister(old_parsed);
-        }
+    if old != new
+        && let Ok(old_parsed) = old.parse::<Shortcut>()
+    {
+        let _ = app.global_shortcut().unregister(old_parsed);
     }
     Ok(())
 }
@@ -464,21 +464,21 @@ pub fn run() {
         .on_window_event(|window, event| {
             // Hiding the main window instead of closing keeps the app resident
             // in the tray; the tray menu can bring it back.
-            if window.label() == "main" {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
+            if window.label() == "main"
+                && let tauri::WindowEvent::CloseRequested { api, .. } = event
+            {
+                api.prevent_close();
+                let _ = window.hide();
             }
 
             // Drop the in-memory image when a pin window is destroyed, even if
             // it was not closed through the `close_pin` command.
             let label = window.label();
-            if label.starts_with("pin-") {
-                if let tauri::WindowEvent::Destroyed = event {
-                    let store = window.state::<pin::PinStore>();
-                    store.remove(label);
-                }
+            if label.starts_with("pin-")
+                && let tauri::WindowEvent::Destroyed = event
+            {
+                let store = window.state::<pin::PinStore>();
+                store.remove(label);
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -566,11 +566,11 @@ fn handle_shortcut(
     }
 
     let settings = config::load(app);
-    if let Ok(history) = settings.history_shortcut.parse::<Shortcut>() {
-        if shortcut == &history {
-            open_history_window(app);
-            return;
-        }
+    if let Ok(history) = settings.history_shortcut.parse::<Shortcut>()
+        && shortcut == &history
+    {
+        open_history_window(app);
+        return;
     }
     start_capture(app);
 }
