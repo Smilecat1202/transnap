@@ -169,15 +169,24 @@ pub fn prepare_frozen_capture() -> Result<FrozenScreen, String> {
     })
 }
 
-/// The overlay calls this once on mount to consume the frozen desktop.
+/// The overlay reads the frozen desktop on mount. This clones rather than takes,
+/// so repeated reads (e.g. React StrictMode mounting twice) both succeed; the
+/// frames are released when the capture window is destroyed.
 #[tauri::command]
-pub fn take_frozen_capture(
+pub fn get_frozen_capture(
     state: tauri::State<'_, FrozenCaptureState>,
 ) -> Result<FrozenScreen, String> {
-    let mut guard = state.0.lock().map_err(|e| e.to_string())?;
+    let guard = state.0.lock().map_err(|e| e.to_string())?;
     guard
-        .take()
+        .clone()
         .ok_or_else(|| "frozen capture missing; invoke the screenshot shortcut again".to_string())
+}
+
+/// Drop the stored frozen frames once the capture window goes away.
+pub fn clear_frozen_capture(state: &FrozenCaptureState) {
+    if let Ok(mut guard) = state.0.lock() {
+        *guard = None;
+    }
 }
 
 #[cfg(test)]

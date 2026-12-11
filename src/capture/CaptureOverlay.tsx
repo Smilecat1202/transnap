@@ -78,7 +78,7 @@ export default function CaptureOverlay() {
   // Consume the frozen desktop once on mount.
   useEffect(() => {
     let cancelled = false;
-    invoke<FrozenScreen>("take_frozen_capture")
+    invoke<FrozenScreen>("get_frozen_capture")
       .then((screen) => {
         if (cancelled) return;
         screen.monitors.forEach((monitor, index) => {

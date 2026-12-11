@@ -335,9 +335,17 @@ pub fn run() {
                     store.remove(label);
                 }
             }
+
+            // Release the frozen frames when the capture window closes.
+            if label == "capture" {
+                if let tauri::WindowEvent::Destroyed = event {
+                    let state = window.state::<capture::FrozenCaptureState>();
+                    capture::clear_frozen_capture(&state);
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
-            capture::take_frozen_capture,
+            capture::get_frozen_capture,
             save_capture_png,
             copy_png_to_clipboard,
             recognize_text,
