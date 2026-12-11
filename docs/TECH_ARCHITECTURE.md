@@ -180,7 +180,9 @@ src-tauri/src/
 - **原始 RGBA 不编码**：帧经 `transnap-frame` 自定义协议直传，单屏 3840×2160×4 字节，无 PNG 编码，协议响应带 CORS 头。
 - **每屏一窗口 + 高层级**：窗口设 `NSScreenSaverWindowLevel(1000)` 盖住菜单栏/Dock，配合 presentationOptions 与十字光标。
 - **可靠性加固**：框选/标注改 Pointer Events + setPointerCapture（拖出窗口松开不丢事件）、坐标 clamp、编码代际防竞态、代际看门狗（10s 无帧 / 120s 超时强制退出）。
-- **待办**：抓帧底层仍为 xcap 的 CGWindowListCreateImage（约 250–310ms/屏），ScreenCaptureKit 升级（目标 <50ms/屏）作为下一阶段独立任务；Windows 端待真机回归。
+- **macOS 抓帧升级 ScreenCaptureKit**：用 `SCScreenshotManager.capture_image` 一次性截图（macOS 14+），按 CGDirectDisplayID 精确匹配显示器；`SCShareableContent` 进程级缓存（约 65ms 的查询只在首跑与显示器热插拔时执行，匹配不到 display id 自动重查），xcap/CGWindowList 路径保留为自动回退。实测双 4K 抓帧从 xcap 的 **540ms 降至约 140ms**（缓存命中，约 3.8 倍）；单屏 `capture_image` 约 32–40ms、CGImage→RGBA 渲染约 22ms（33MB 底层搬运，接近极限）。
+- **Swift 构建兼容**：screencapturekit 含 Swift bridge，在仅装 Command Line Tools（无 Xcode.app）的环境下，其 build.rs 硬编码的 Xcode Toolchains 路径会失效，导致链接期缺兼容库、运行期缺 `libswift_Concurrency`。由 transnap 的 `build.rs` 动态检测开发者目录，在 CLT 与 Xcode 两套布局中选实际存在者，补链 Swift 兼容静态库并写入 rpath。
+- **待办**：Windows 端 Graphics Capture 抓帧与双端真机回归。
 
 ---
 

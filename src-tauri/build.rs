@@ -1,3 +1,65 @@
 fn main() {
-    tauri_build::build()
+    tauri_build::build();
+
+    #[cfg(target_os = "macos")]
+    link_swift_compatibility();
+}
+
+/// The `screencapturekit` crate compiles a Swift bridge and assumes a full Xcode
+/// toolchain layout. Under Command Line Tools its hard-coded paths do not exist,
+/// so the Swift back-deployment libraries are neither linked nor found at runtime.
+/// Detect the real developer directory and wire them up here.
+#[cfg(target_os = "macos")]
+fn link_swift_compatibility() {
+    use std::path::Path;
+    use std::process::Command;
+
+    let dev_dir = Command::new("xcode-select")
+        .arg("-p")
+        .output()
+        .ok()
+        .and_then(|out| {
+            if out.status.success() {
+                Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+            } else {
+                None
+            }
+        });
+
+    let Some(dev_dir) = dev_dir else {
+        return;
+    };
+
+    // Link-time: static compatibility libraries.
+    let static_candidates = [
+        format!("{dev_dir}/usr/lib/swift/macosx"),
+        format!("{dev_dir}/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx"),
+    ];
+    if let Some(lib_dir) = static_candidates
+        .iter()
+        .find(|path| Path::new(path).exists())
+    {
+        println!("cargo:rustc-link-search=native={lib_dir}");
+        for library in [
+            "swiftCompatibilityPacks",
+            "swiftCompatibility56",
+            "swiftCompatibilityConcurrency",
+        ] {
+            println!("cargo:rustc-link-lib=static={library}");
+        }
+    }
+
+    // Runtime: back-deployed dynamic libraries such as libswift_Concurrency are
+    // referenced through @rpath. Dependency rpath flags do not propagate to the
+    // final binary, so emit them here.
+    let rpath_candidates = [
+        format!("{dev_dir}/usr/lib/swift-5.5/macosx"),
+        format!("{dev_dir}/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.5/macosx"),
+        format!("{dev_dir}/usr/lib/swift/macosx"),
+    ];
+    for path in rpath_candidates {
+        if Path::new(&path).exists() {
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{path}");
+        }
+    }
 }

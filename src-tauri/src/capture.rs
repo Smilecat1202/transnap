@@ -115,7 +115,32 @@ fn monitor_meta(monitor: &Monitor, index: usize) -> Result<ScreenMeta, String> {
 /// Capture every screen as a raw RGBA frame. No PNG/JPEG encoding happens here,
 /// so a dual 4K setup stays in the sub-second range. Run this off the main
 /// thread so the hotkey callback never blocks the UI.
+///
+/// On macOS the modern ScreenCaptureKit path is preferred (single-shot, much
+/// faster), with the xcap/CGWindowList path kept as an automatic fallback.
 pub fn capture_all_screens() -> Result<Vec<RawScreen>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        match capture_with_screencapturekit() {
+            Ok(screens) => {
+                println!(
+                    "[transnap] captured {} screen(s) via ScreenCaptureKit",
+                    screens.len()
+                );
+                return Ok(screens);
+            }
+            Err(error) => {
+                eprintln!(
+                    "[transnap] ScreenCaptureKit failed, falling back to xcap: {error}"
+                );
+            }
+        }
+    }
+    capture_with_xcap()
+}
+
+/// xcap/CGWindowList fallback, and the implementation on non-macOS platforms.
+fn capture_with_xcap() -> Result<Vec<RawScreen>, String> {
     let monitors = Monitor::all().map_err(|e| e.to_string())?;
     let mut screens = Vec::with_capacity(monitors.len());
 
@@ -133,6 +158,91 @@ pub fn capture_all_screens() -> Result<Vec<RawScreen>, String> {
 
         let image = monitor.capture_image().map_err(|e| e.to_string())?;
         let rgba = image.into_raw();
+        screens.push(RawScreen { meta, rgba });
+    }
+
+    Ok(screens)
+}
+
+/// Process-wide cache of the ScreenCaptureKit shareable-content query. It is
+/// expensive (~65 ms) and only changes when displays are added or removed, so we
+/// keep the first result and re-query only when a known display id is missing.
+#[cfg(target_os = "macos")]
+static SHAREABLE_CONTENT: std::sync::OnceLock<
+    std::sync::Mutex<Option<screencapturekit::shareable_content::SCShareableContent>>,
+> = std::sync::OnceLock::new();
+
+/// ScreenCaptureKit single-shot capture (macOS 14+). One CGImage per display,
+/// read straight into tightly packed RGBA with no stream lifecycle to manage.
+#[cfg(target_os = "macos")]
+fn capture_with_screencapturekit() -> Result<Vec<RawScreen>, String> {
+    use screencapturekit::screenshot_manager::{CGImageExt, SCScreenshotManager};
+    use screencapturekit::shareable_content::SCShareableContent;
+    use screencapturekit::stream::{
+        configuration::SCStreamConfiguration, content_filter::SCContentFilter,
+    };
+    use std::sync::Mutex;
+
+    let monitors = Monitor::all().map_err(|e| e.to_string())?;
+    let display_ids: Vec<u32> = monitors
+        .iter()
+        .map(|monitor| monitor.id().map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+
+    let cache = SHAREABLE_CONTENT.get_or_init(|| Mutex::new(None));
+    let mut guard = cache.lock().map_err(|e| e.to_string())?;
+
+    // Re-query when empty or when a current display is absent (hot-plug).
+    let needs_refresh = match guard.as_ref() {
+        None => true,
+        Some(content) => {
+            let displays = content.displays();
+            display_ids
+                .iter()
+                .any(|id| !displays.iter().any(|display| display.display_id() == *id))
+        }
+    };
+    if needs_refresh {
+        *guard = Some(SCShareableContent::get().map_err(|e| e.to_string())?);
+    }
+    let content = guard.as_ref().expect("shareable content populated above");
+
+    let mut screens = Vec::with_capacity(monitors.len());
+    for (index, monitor) in monitors.iter().enumerate() {
+        let meta = monitor_meta(monitor, index)?;
+        let display_id = display_ids[index];
+
+        let displays = content.displays();
+        let display = displays
+            .iter()
+            .find(|candidate| candidate.display_id() == display_id)
+            .ok_or_else(|| {
+                format!("display {display_id} not found in shareable content")
+            })?;
+
+        let filter = SCContentFilter::create()
+            .with_display(display)
+            .with_excluding_windows(&[])
+            .build()
+            .map_err(|e| e.to_string())?;
+
+        let configuration = SCStreamConfiguration::new()
+            .with_width(meta.physical_width)
+            .with_height(meta.physical_height);
+
+        let image = SCScreenshotManager::capture_image(&filter, &configuration)
+            .map_err(|e| e.to_string())?;
+        let rgba = image.rgba_data().map_err(|e| e.to_string())?;
+
+        let expected =
+            meta.physical_width as usize * meta.physical_height as usize * 4;
+        if rgba.len() != expected {
+            return Err(format!(
+                "frame size mismatch for display {display_id}: got {} bytes, expected {expected}",
+                rgba.len()
+            ));
+        }
+
         screens.push(RawScreen { meta, rgba });
     }
 
