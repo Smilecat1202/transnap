@@ -405,6 +405,15 @@ pub fn run() {
         .build();
 
     tauri::Builder::default()
+        // Must run first: when a second launch is attempted while the daemon is
+        // already alive, this exits the new process so two instances never
+        // register the same global shortcut, and brings the existing window up.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.show();
+                let _ = main.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(shortcut_plugin)

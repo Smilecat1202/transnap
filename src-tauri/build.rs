@@ -49,13 +49,16 @@ fn link_swift_compatibility() {
         }
     }
 
-    // Runtime: back-deployed dynamic libraries such as libswift_Concurrency are
-    // referenced through @rpath. Dependency rpath flags do not propagate to the
-    // final binary, so emit them here.
+    // Runtime: libswift_Concurrency is referenced through @rpath. Dependency
+    // rpath flags do not propagate to the final binary, so emit them here.
+    // Prefer `/usr/lib/swift`, which dyld resolves against the in-cache system
+    // runtime; the toolchain's back-deployment copy is only a last resort, since
+    // loading it alongside the cache produces duplicate-class warnings.
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     let rpath_candidates = [
-        format!("{dev_dir}/usr/lib/swift-5.5/macosx"),
-        format!("{dev_dir}/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.5/macosx"),
         format!("{dev_dir}/usr/lib/swift/macosx"),
+        format!("{dev_dir}/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx"),
+        format!("{dev_dir}/usr/lib/swift-5.5/macosx"),
     ];
     for path in rpath_candidates {
         if Path::new(&path).exists() {
