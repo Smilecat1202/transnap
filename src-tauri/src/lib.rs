@@ -1,14 +1,18 @@
 mod capture;
 mod config;
 mod ocr;
+mod secrets;
 mod translate;
 
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_global_shortcut::{Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{
+    GlobalShortcutExt, Shortcut, ShortcutState,
+};
 
-/// Capture a region of the primary monitor. All arguments are physical pixels.
+/// Capture a region of the primary monitor. All arguments are logical points;
+/// on Retina/HiDPI displays the resulting image is scaled automatically.
 #[tauri::command]
 fn capture_region(x: u32, y: u32, width: u32, height: u32) -> Result<Vec<u8>, String> {
     capture::capture_primary_region_png(x, y, width, height)
@@ -34,7 +38,8 @@ async fn translate_capture(
     app: AppHandle,
     png: Vec<u8>,
 ) -> Result<TranslationResponse, String> {
-    let settings = config::load(&app);
+    let mut settings = config::load(&app);
+    settings.provider.api_key = secrets::load_api_key();
 
     let emit_progress = |stage: &str, progress: u8| {
         let _ = app.emit(
@@ -95,20 +100,73 @@ fn target_languages() -> Vec<(String, String)> {
         .collect()
 }
 
+/// Read the API key held in the OS credential store.
+#[tauri::command]
+fn get_api_key() -> String {
+    secrets::load_api_key()
+}
+
+/// Persist or clear the API key in the OS credential store.
+#[tauri::command]
+fn save_api_key(api_key: String) -> Result<(), String> {
+    secrets::save_api_key(&api_key)
+}
+
+/// Replace the global capture shortcut. Registers the new accelerator first,
+/// then unregisters the old one, and persists the change.
+#[tauri::command]
+fn update_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+    let mut settings = config::load(&app);
+    let old_shortcut = settings.capture_shortcut.clone();
+
+    let new_parsed: Shortcut = match shortcut.parse() {
+        Ok(parsed) => parsed,
+        Err(error) => return Err(error.to_string()),
+    };
+    app.global_shortcut()
+        .register(new_parsed)
+        .map_err(|error| error.to_string())?;
+
+    if old_shortcut != shortcut {
+        if let Ok(old_parsed) = old_shortcut.parse::<Shortcut>() {
+            let _ = app.global_shortcut().unregister(old_parsed);
+        }
+    }
+
+    settings.capture_shortcut = shortcut;
+    config::save(&app, &settings)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Install ring as the process-wide rustls crypto provider (reqwest is
+    // configured with rustls-no-provider). Safe to call more than once.
+    // ring lacks post-quantum support, which this tool does not need.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     let granted = capture::ensure_screen_capture_access();
     println!("[transnap] screen capture access: {granted}");
 
     let shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
-        .with_shortcuts(["CommandOrControl+Shift+X"])
-        .expect("failed to register global shortcut")
         .with_handler(handle_shortcut)
         .build();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(shortcut_plugin)
+        .setup(|app| {
+            let settings = config::load(app.handle());
+            match settings.capture_shortcut.parse::<Shortcut>() {
+                Ok(shortcut) => {
+                    if let Err(error) = app.global_shortcut().register(shortcut) {
+                        eprintln!("[transnap] failed to register shortcut: {error}");
+                    }
+                }
+                Err(error) => eprintln!("[transnap] invalid stored shortcut: {error}"),
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             capture_region,
             recognize_text,
@@ -116,6 +174,9 @@ pub fn run() {
             get_settings,
             save_settings,
             target_languages,
+            get_api_key,
+            save_api_key,
+            update_shortcut,
             close_capture_window
         ])
         .run(tauri::generate_context!())
@@ -173,5 +234,21 @@ fn open_capture_window(app: &AppHandle) {
             }
         }
         Err(error) => eprintln!("[transnap] failed to open capture window: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rustls_ring_provider_builds_client() {
+        #[allow(deprecated)]
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .ok();
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build();
+        assert!(client.is_ok(), "reqwest client should build with ring");
     }
 }

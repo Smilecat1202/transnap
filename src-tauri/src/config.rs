@@ -11,8 +11,9 @@ pub struct ProviderConfig {
     /// `https://api.openai.com/v1` or a local `http://localhost:11434/v1`.
     pub base_url: String,
     pub model: String,
-    /// API key. Stored in a local file for now; M3 moves this into the OS
-    /// keychain (Keychain / Credential Manager).
+    /// API key. Never serialized to disk; it is kept in the OS keychain via
+    /// the `secrets` module and injected at runtime.
+    #[serde(skip, default)]
     pub api_key: String,
 }
 
@@ -30,6 +31,8 @@ impl Default for ProviderConfig {
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub provider: ProviderConfig,
+    /// Global shortcut accelerator that opens the capture overlay.
+    pub capture_shortcut: String,
     /// BCP-47 style target language code.
     pub target_language: String,
     /// Source language; `"auto"` lets the model decide.
@@ -40,6 +43,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             provider: ProviderConfig::default(),
+            capture_shortcut: "CommandOrControl+Shift+X".to_string(),
             target_language: "zh-Hans".to_string(),
             source_language: "auto".to_string(),
         }

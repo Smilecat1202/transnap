@@ -28,6 +28,7 @@ export interface AppSettings {
   provider: ProviderConfig;
   targetLanguage: string;
   sourceLanguage: string;
+  captureShortcut: string;
 }
 
 export const STAGE_LABELS: Record<ProgressPayload["stage"], string> = {
