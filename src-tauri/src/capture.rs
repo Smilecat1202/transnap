@@ -1,4 +1,5 @@
 use std::io::Cursor;
+use std::sync::Mutex;
 
 use image::ImageFormat;
 use serde::Serialize;
@@ -65,7 +66,8 @@ impl MonitorInfo {
         })
     }
 
-    fn contains(&self, x: f64, y: f64) -> bool {
+    #[allow(dead_code)]
+    pub fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 }
@@ -80,26 +82,38 @@ pub struct LogicalRect {
     pub height: f64,
 }
 
-/// All monitors plus the union ("virtual desktop") bounds. The overlay uses
-/// this to size one window across every display and to map coordinates.
+/// One frozen monitor: its global logical geometry plus a full-screen PNG at
+/// physical resolution (Retina/HiDPI already scaled by the OS).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CaptureSurface {
-    pub monitors: Vec<MonitorInfo>,
-    pub bounds: LogicalRect,
+pub struct FrozenMonitor {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub scale_factor: f64,
+    pub is_primary: bool,
+    pub png: Vec<u8>,
 }
 
-/// Describe the current multi-monitor layout in logical coordinates.
-pub fn capture_surface() -> Result<CaptureSurface, String> {
-    let xcap_monitors = Monitor::all().map_err(|e| e.to_string())?;
-    let mut monitors: Vec<MonitorInfo> = Vec::with_capacity(xcap_monitors.len());
-    for monitor in &xcap_monitors {
-        monitors.push(MonitorInfo::from_monitor(monitor)?);
-    }
+/// The frozen virtual desktop: every monitor image plus the union bounds.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrozenScreen {
+    pub bounds: LogicalRect,
+    pub monitors: Vec<FrozenMonitor>,
+}
 
+/// Holds the most recent frozen capture between the shortcut handler and the
+/// overlay window that consumes it.
+#[derive(Default)]
+pub struct FrozenCaptureState(pub Mutex<Option<FrozenScreen>>);
+
+/// Compute the union bounds across a set of monitors.
+fn union_bounds(monitors: &[FrozenMonitor]) -> Option<LogicalRect> {
     let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
     let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for monitor in &monitors {
+    for monitor in monitors {
         min_x = min_x.min(monitor.x);
         min_y = min_y.min(monitor.y);
         max_x = max_x.max(monitor.x + monitor.width);
@@ -107,74 +121,63 @@ pub fn capture_surface() -> Result<CaptureSurface, String> {
     }
 
     if monitors.is_empty() {
-        return Err("no monitor found".to_string());
+        return None;
     }
-
-    Ok(CaptureSurface {
-        monitors,
-        bounds: LogicalRect {
-            x: min_x,
-            y: min_y,
-            width: max_x - min_x,
-            height: max_y - min_y,
-        },
+    Some(LogicalRect {
+        x: min_x,
+        y: min_y,
+        width: max_x - min_x,
+        height: max_y - min_y,
     })
 }
 
-/// Capture a region given in *global* logical coordinates. The owning monitor
-/// is located from the region origin and the coordinates are converted to that
-/// monitor's local space. A region spilling past a monitor edge is clamped so a
-/// single-display capture never fails.
-pub fn capture_region_png(
-    global_x: f64,
-    global_y: f64,
-    width: f64,
-    height: f64,
-) -> Result<Vec<u8>, String> {
-    let surface = capture_surface()?;
-    let monitor = surface
-        .monitors
-        .iter()
-        .find(|candidate| candidate.contains(global_x, global_y))
-        .or_else(|| surface.monitors.first())
-        .ok_or_else(|| "no monitor contains the selected region".to_string())?;
-
-    // Convert to monitor-local logical coordinates and clamp to its bounds.
-    let local_x = (global_x - monitor.x).clamp(0.0, monitor.width);
-    let local_y = (global_y - monitor.y).clamp(0.0, monitor.height);
-    let local_width = width.min(monitor.x + monitor.width - global_x).max(1.0);
-    let local_height = height.min(monitor.y + monitor.height - global_y).max(1.0);
-
+/// Freeze every monitor *before* the overlay window appears, so the screenshots
+/// never contain the overlay itself. This is the "screen freeze" step.
+pub fn prepare_frozen_capture() -> Result<FrozenScreen, String> {
     let xcap_monitors = Monitor::all().map_err(|e| e.to_string())?;
-    let target = xcap_monitors
-        .iter()
-        .find(|candidate| {
-            candidate.x().unwrap_or(0) as f64 == monitor.x
-                && candidate.y().unwrap_or(0) as f64 == monitor.y
-        })
-        .ok_or_else(|| "monitor disappeared during capture".to_string())?;
+    let mut frozen: Vec<FrozenMonitor> = Vec::with_capacity(xcap_monitors.len());
 
-    let image = target
-        .capture_region(
-            local_x as u32,
-            local_y as u32,
-            local_width as u32,
-            local_height as u32,
-        )
-        .map_err(|e| e.to_string())?;
-
-    if image.width() == 0 || image.height() == 0 {
-        return Err(
-            "region capture returned an empty image; grant Screen Recording permission and retry"
-                .to_string(),
+    for monitor in &xcap_monitors {
+        let info = MonitorInfo::from_monitor(monitor)?;
+        println!(
+            "[transnap] freezing monitor '{}' at ({}, {}) size {}x{}",
+            info.name, info.x, info.y, info.width, info.height
         );
+
+        let image = monitor.capture_image().map_err(|e| e.to_string())?;
+        let mut buffer = Cursor::new(Vec::new());
+        image
+            .write_to(&mut buffer, ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+
+        frozen.push(FrozenMonitor {
+            x: info.x,
+            y: info.y,
+            width: info.width,
+            height: info.height,
+            scale_factor: info.scale_factor,
+            is_primary: info.is_primary,
+            png: buffer.into_inner(),
+        });
     }
 
-    let mut buffer = Cursor::new(Vec::new());
-    image
-        .write_to(&mut buffer, ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
-    Ok(buffer.into_inner())
+    let bounds = union_bounds(&frozen).ok_or("no monitor found")?;
+    println!("[transnap] frozen bounds {:?}", bounds);
+    Ok(FrozenScreen {
+        bounds,
+        monitors: frozen,
+    })
+}
+
+/// The overlay calls this once on mount to consume the frozen desktop.
+#[tauri::command]
+pub fn take_frozen_capture(
+    state: tauri::State<'_, FrozenCaptureState>,
+) -> Result<FrozenScreen, String> {
+    let mut guard = state.0.lock().map_err(|e| e.to_string())?;
+    guard
+        .take()
+        .ok_or_else(|| "frozen capture missing; invoke the screenshot shortcut again".to_string())
 }
 
 #[cfg(test)]
@@ -207,7 +210,6 @@ mod tests {
     #[test]
     fn edges_are_exclusive() {
         let primary = monitor(0.0, 0.0, 1920.0, 1080.0);
-        // The far-right edge belongs to the next monitor, not this one.
         assert!(!primary.contains(1920.0, 500.0));
     }
 }

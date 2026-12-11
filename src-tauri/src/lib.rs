@@ -14,20 +14,6 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-/// Capture a region given in *global* logical coordinates. The owning monitor
-/// is resolved inside the capture module, so this works on any display.
-#[tauri::command]
-fn capture_region(x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, String> {
-    capture::capture_region_png(x, y, width, height)
-}
-
-/// Describe the multi-monitor layout (logical coordinates) so the overlay can
-/// cover every display and map mouse coordinates to global space.
-#[tauri::command]
-fn capture_surface() -> Result<capture::CaptureSurface, String> {
-    capture::capture_surface()
-}
-
 /// Save PNG bytes through a native save dialog. Runs as a synchronous command
 /// (Tauri executes it off the async runtime) so the blocking dialog is safe.
 #[tauri::command]
@@ -306,6 +292,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(shortcut_plugin)
         .manage(pin::PinStore::default())
+        .manage(capture::FrozenCaptureState::default())
         .manage(clipboard_watch::ClipboardWatcher::default())
         .manage(explain::ExplainState::default())
         .setup(|app| {
@@ -350,8 +337,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            capture_region,
-            capture_surface,
+            capture::take_frozen_capture,
             save_capture_png,
             copy_png_to_clipboard,
             recognize_text,
@@ -440,7 +426,7 @@ fn handle_shortcut(
             return;
         }
     }
-    open_capture_window(app);
+    start_capture(app);
 }
 
 /// Open the clipboard history search window, recreating it if needed.
@@ -472,23 +458,30 @@ pub(crate) fn open_history_window(app: &AppHandle) {
     }
 }
 
-pub(crate) fn open_capture_window(app: &AppHandle) {
+/// Freeze every display first, then open one overlay spanning the union.
+pub(crate) fn start_capture(app: &AppHandle) {
     if let Some(existing) = app.get_webview_window("capture") {
         let _ = existing.show();
         let _ = existing.set_focus();
         return;
     }
 
-    // One overlay window spans the union of every monitor so the user can
-    // select a region on any display.
-    let surface = match capture::capture_surface() {
-        Ok(surface) => surface,
+    // Screenshot before the overlay exists so the frozen images are clean.
+    let frozen = match capture::prepare_frozen_capture() {
+        Ok(frozen) => frozen,
         Err(error) => {
-            eprintln!("[transnap] failed to read monitor layout: {error}");
+            eprintln!("[transnap] failed to freeze screens: {error}");
             return;
         }
     };
-    let bounds = surface.bounds;
+    let bounds = frozen.bounds.clone();
+
+    {
+        let state = app.state::<capture::FrozenCaptureState>();
+        if let Ok(mut guard) = state.0.lock() {
+            *guard = Some(frozen);
+        }
+    }
 
     let builder = WebviewWindowBuilder::new(
         app,

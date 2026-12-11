@@ -51,7 +51,7 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "capture" => crate::open_capture_window(app),
+            "capture" => crate::start_capture(app),
             "shelf" => crate::open_shelf_window(app),
             "history" => crate::open_history_window(app),
             "settings" => open_settings_window(app),
@@ -70,7 +70,7 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 let app = tray.app_handle();
                 use tauri::tray::{MouseButton, MouseButtonState};
                 if button == MouseButton::Left && button_state == MouseButtonState::Up {
-                    crate::open_capture_window(app);
+                    crate::start_capture(app);
                 }
             }
         });

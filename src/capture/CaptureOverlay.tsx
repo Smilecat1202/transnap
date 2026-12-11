@@ -18,12 +18,23 @@ interface LogicalRect {
   height: number;
 }
 
-interface Point {
+interface FrozenMonitor {
   x: number;
   y: number;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  isPrimary: boolean;
+  png: number[];
+}
+
+interface FrozenScreen {
+  bounds: LogicalRect;
+  monitors: FrozenMonitor[];
 }
 
 type Phase =
+  | "loading"
   | "selecting"
   | "selected"
   | "processing"
@@ -36,9 +47,18 @@ const MIN_SIZE = 3;
 const TOOLBAR_WIDTH = 380;
 const TOOLBAR_HEIGHT = 44;
 
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = reject;
+    image.src = url;
+  });
+}
+
 export default function CaptureOverlay() {
-  const [phase, setPhase] = useState<Phase>("selecting");
-  const [scale, setScale] = useState(1);
+  const [frozen, setFrozen] = useState<FrozenScreen | null>(null);
+  const [phase, setPhase] = useState<Phase>("loading");
   const [rect, setRect] = useState<LogicalRect | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [progress, setProgress] = useState<ProgressPayload>({
@@ -50,32 +70,38 @@ export default function CaptureOverlay() {
   );
   const [errorMessage, setErrorMessage] = useState("");
   const [copied, setCopied] = useState(false);
-  const [windowSize, setWindowSize] = useState({
-    width: window.innerWidth,
-    height: window.innerHeight,
-  });
-  // Global (virtual-desktop) position of this overlay window.
-  const origin = useRef<Point>({ x: 0, y: 0 });
-  const pngBytes = useRef<Uint8Array | null>(null);
+  const pngBytes = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const dragging = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
+  const monitorUrls = useRef<Map<number, string>>(new Map());
 
+  // Consume the frozen desktop once on mount.
   useEffect(() => {
-    invoke<{ bounds: { x: number; y: number } }>("capture_surface")
-      .then((surface) => {
-        origin.current = { x: surface.bounds.x, y: surface.bounds.y };
+    let cancelled = false;
+    invoke<FrozenScreen>("take_frozen_capture")
+      .then((screen) => {
+        if (cancelled) return;
+        screen.monitors.forEach((monitor, index) => {
+          const blob = new Blob([new Uint8Array(monitor.png)], {
+            type: "image/png",
+          });
+          monitorUrls.current.set(index, URL.createObjectURL(blob));
+        });
+        setFrozen(screen);
+        setPhase("selecting");
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        if (!cancelled) {
+          setErrorMessage(String(error));
+          setPhase("error");
+        }
+      });
 
-    getCurrentWindow()
-      .scaleFactor()
-      .then(setScale)
-      .catch(() => undefined);
-
-    const onResize = () =>
-      setWindowSize({ width: window.innerWidth, height: window.innerHeight });
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    return () => {
+      cancelled = true;
+      monitorUrls.current.forEach((url) => URL.revokeObjectURL(url));
+      monitorUrls.current.clear();
+    };
   }, []);
 
   const closeWindow = useCallback(() => {
@@ -84,14 +110,37 @@ export default function CaptureOverlay() {
       .catch(() => undefined);
   }, []);
 
-  const toGlobal = useCallback((candidate: LogicalRect) => {
-    return {
-      x: candidate.x + origin.current.x,
-      y: candidate.y + origin.current.y,
-      width: candidate.width,
-      height: candidate.height,
-    };
-  }, []);
+  const bounds = frozen?.bounds;
+
+  // Convert client (window-relative) coords to global virtual-desktop coords.
+  const toGlobal = useCallback(
+    (candidate: LogicalRect): LogicalRect => {
+      const offsetX = bounds?.x ?? 0;
+      const offsetY = bounds?.y ?? 0;
+      return {
+        x: candidate.x + offsetX,
+        y: candidate.y + offsetY,
+        width: candidate.width,
+        height: candidate.height,
+      };
+    },
+    [bounds],
+  );
+
+  const findMonitorIndex = useCallback(
+    (globalX: number, globalY: number): number => {
+      if (!frozen) return -1;
+      const index = frozen.monitors.findIndex(
+        (monitor) =>
+          globalX >= monitor.x
+          && globalX < monitor.x + monitor.width
+          && globalY >= monitor.y
+          && globalY < monitor.y + monitor.height,
+      );
+      return index >= 0 ? index : 0;
+    },
+    [frozen],
+  );
 
   const runTranslation = useCallback(async (bytes: Uint8Array) => {
     setPhase("processing");
@@ -140,8 +189,50 @@ export default function CaptureOverlay() {
     };
   };
 
+  // Crop the selected region out of the frozen monitor image, entirely local.
+  const cropRegion = useCallback(
+    async (
+      monitor: FrozenMonitor,
+      monitorIndex: number,
+      globalRect: LogicalRect,
+    ): Promise<Uint8Array<ArrayBuffer>> => {
+      const url = monitorUrls.current.get(monitorIndex);
+      if (!url) throw new Error("frozen monitor image unavailable");
+      const image = await loadImage(url);
+      const scale = monitor.scaleFactor;
+      const sourceX = (globalRect.x - monitor.x) * scale;
+      const sourceY = (globalRect.y - monitor.y) * scale;
+      const sourceWidth = globalRect.width * scale;
+      const sourceHeight = globalRect.height * scale;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(sourceWidth);
+      canvas.height = Math.round(sourceHeight);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("canvas context unavailable");
+      context.drawImage(
+        image,
+        sourceX,
+        sourceY,
+        sourceWidth,
+        sourceHeight,
+        0,
+        0,
+        sourceWidth,
+        sourceHeight,
+      );
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/png"),
+      );
+      if (!blob) throw new Error("failed to encode cropped PNG");
+      return new Uint8Array(await blob.arrayBuffer());
+    },
+    [],
+  );
+
   const handleMouseDown = (event: ReactMouseEvent) => {
-    if (event.button !== 0 || phase === "processing") return;
+    if (event.button !== 0 || phase === "processing" || !frozen) return;
     dragging.current = true;
     startPoint.current = { x: event.clientX, y: event.clientY };
     setRect({ x: event.clientX, y: event.clientY, width: 0, height: 0 });
@@ -159,35 +250,31 @@ export default function CaptureOverlay() {
   };
 
   const handleMouseUp = async (event: ReactMouseEvent) => {
-    if (!dragging.current) return;
+    if (!dragging.current || !frozen) return;
     dragging.current = false;
-    const finalRect = normalize(event.clientX, event.clientY);
+    const clientRect = normalize(event.clientX, event.clientY);
 
-    if (finalRect.width < MIN_SIZE || finalRect.height < MIN_SIZE) {
+    if (clientRect.width < MIN_SIZE || clientRect.height < MIN_SIZE) {
       setRect(null);
       return;
     }
-    setRect(finalRect);
+    setRect(clientRect);
 
     try {
-      const globalRect = toGlobal(finalRect);
-      const bytes = await invoke<number[]>("capture_region", {
-        x: globalRect.x,
-        y: globalRect.y,
-        width: globalRect.width,
-        height: globalRect.height,
-      });
-      const uint8 = new Uint8Array(bytes);
-      pngBytes.current = uint8;
-      const blob = new Blob([uint8], { type: "image/png" });
+      const globalRect = toGlobal(clientRect);
+      const monitorIndex = findMonitorIndex(globalRect.x, globalRect.y);
+      const monitor = frozen.monitors[monitorIndex];
+      const png = await cropRegion(monitor, monitorIndex, globalRect);
+
+      pngBytes.current = png;
+      const blob = new Blob([png], { type: "image/png" });
       setImageUrl(URL.createObjectURL(blob));
 
-      // File the capture into the unified library (and surface the shelf).
-      invoke("add_image_item", { png: Array.from(uint8) }).catch(
+      invoke("add_image_item", { png: Array.from(png) }).catch(
         () => undefined,
       );
 
-      // Stop on the toolbar. AI actions only run when explicitly chosen.
+      // Stop on the toolbar; AI actions run only on explicit click.
       setPhase("selected");
     } catch (error) {
       setErrorMessage(String(error));
@@ -195,18 +282,27 @@ export default function CaptureOverlay() {
     }
   };
 
+  // The monitor that owns the current selection (for the clear cut-out).
+  const selectionMonitorIndex = useMemo(() => {
+    if (!rect || !frozen) return -1;
+    const globalRect = toGlobal(rect);
+    return findMonitorIndex(globalRect.x, globalRect.y);
+  }, [rect, frozen, toGlobal, findMonitorIndex]);
+
   const toolbarPlacement = useMemo(() => {
-    if (!rect) return null;
-    const placeBelow = rect.y + rect.height + TOOLBAR_HEIGHT <= windowSize.height;
+    if (!rect || !frozen) return null;
+    const windowHeight = frozen.bounds.height;
+    const windowWidth = frozen.bounds.width;
+    const placeBelow = rect.y + rect.height + TOOLBAR_HEIGHT <= windowHeight;
     const top = placeBelow
       ? rect.y + rect.height + 8
       : rect.y - TOOLBAR_HEIGHT - 8;
     const left = Math.max(
       0,
-      Math.min(rect.x, windowSize.width - TOOLBAR_WIDTH - 8),
+      Math.min(rect.x, windowWidth - TOOLBAR_WIDTH - 8),
     );
     return { top, left };
-  }, [rect, windowSize]);
+  }, [rect, frozen]);
 
   const handleCopy = useCallback(async () => {
     if (!pngBytes.current) return;
@@ -261,6 +357,10 @@ export default function CaptureOverlay() {
     }
   }, [runTranslation]);
 
+  if (phase === "loading") {
+    return <div className="capture-loading" />;
+  }
+
   return (
     <div
       className="capture-root"
@@ -268,24 +368,71 @@ export default function CaptureOverlay() {
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
     >
-      {rect && phase !== "result" && (
-        <div
-          className="capture-selection"
+      {/* Frozen, clear background across every monitor */}
+      {frozen?.monitors.map((monitor, index) => (
+        <img
+          key={index}
+          className="frozen-image"
+          src={monitorUrls.current.get(index)}
+          alt=""
+          draggable={false}
           style={{
-            left: rect.x,
-            top: rect.y,
-            width: rect.width,
-            height: rect.height,
+            left: monitor.x - frozen.bounds.x,
+            top: monitor.y - frozen.bounds.y,
+            width: monitor.width,
+            height: monitor.height,
           }}
-        >
-          <div className="capture-size">
-            {Math.round(rect.width * scale)} ×{" "}
-            {Math.round(rect.height * scale)}
-          </div>
-        </div>
-      )}
+        />
+      ))}
 
-      {phase === "selected" && rect && toolbarPlacement && (
+      {/* Whole-screen dim mask */}
+      <div className="dim-mask" />
+
+      {/* Clear cut-out over the selection */}
+      {rect &&
+        (phase === "selecting" || phase === "selected") &&
+        selectionMonitorIndex >= 0 &&
+        frozen && (
+          <div
+            className="selection-clear"
+            style={{
+              left: rect.x,
+              top: rect.y,
+              width: rect.width,
+              height: rect.height,
+            }}
+          >
+            <img
+              className="selection-clear-image"
+              src={monitorUrls.current.get(selectionMonitorIndex)}
+              alt=""
+              draggable={false}
+              style={{
+                left:
+                  frozen.monitors[selectionMonitorIndex].x -
+                  (rect.x + frozen.bounds.x),
+                top:
+                  frozen.monitors[selectionMonitorIndex].y -
+                  (rect.y + frozen.bounds.y),
+                width: frozen.monitors[selectionMonitorIndex].width,
+                height: frozen.monitors[selectionMonitorIndex].height,
+              }}
+            />
+            <div className="capture-size">
+              {Math.round(
+                rect.width *
+                  frozen.monitors[selectionMonitorIndex].scaleFactor,
+              )}{" "}
+              ×{" "}
+              {Math.round(
+                rect.height *
+                  frozen.monitors[selectionMonitorIndex].scaleFactor,
+              )}
+            </div>
+          </div>
+        )}
+
+      {phase === "selected" && toolbarPlacement && (
         <div
           className="capture-toolbar"
           style={{ top: toolbarPlacement.top, left: toolbarPlacement.left }}

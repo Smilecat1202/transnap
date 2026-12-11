@@ -23,12 +23,41 @@ body {
   background: transparent;
 }
 
-.capture-selection {
+/* Shown while the frozen frames are being consumed, so the transparent window
+   never flashes the live desktop. */
+.capture-loading {
+  position: fixed;
+  inset: 0;
+  background: #1f2937;
+}
+
+/* Frozen clear background, one image per monitor. */
+.frozen-image {
   position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
+/* Whole-screen grey mask laid over the frozen background. */
+.dim-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  pointer-events: none;
+}
+
+/* Clear cut-out: the frozen image inside the selection stays bright. */
+.selection-clear {
+  position: absolute;
+  overflow: hidden;
   border: 1px solid #3b82f6;
-  background: transparent;
-  /* dim everything outside the selection while keeping the inside clear */
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.4);
+  box-sizing: border-box;
+}
+
+.selection-clear-image {
+  position: absolute;
+  display: block;
+  pointer-events: none;
 }
 
 .capture-size {
