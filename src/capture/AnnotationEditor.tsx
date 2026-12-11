@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import "./annotation.css";
 
 type Tool = "rect" | "arrow" | "highlight" | "mosaic" | "text";
@@ -389,20 +390,23 @@ export default function AnnotationEditor({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  const finish = async () => {
+  // Encode the annotated canvas, then copy through the Rust backend (arboard),
+  // which is reliable across webviews and avoids the async-gesture pitfalls of
+  // navigator.clipboard image writes inside WKWebView.
+  const finish = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    canvas.toBlob(async (blob) => {
+    canvas.toBlob((blob) => {
       if (!blob) return;
-      try {
-        await navigator.clipboard.write([
-          new ClipboardItem({ "image/png": blob }),
-        ]);
-        setCopied(true);
-        setTimeout(onClose, 600);
-      } catch {
-        setCopied(false);
-      }
+      void blob.arrayBuffer().then((buffer) => {
+        const png = Array.from(new Uint8Array(buffer));
+        invoke("copy_png_to_clipboard", { png })
+          .then(() => {
+            setCopied(true);
+            setTimeout(onClose, 600);
+          })
+          .catch(() => setCopied(false));
+      });
     }, "image/png");
   };
 

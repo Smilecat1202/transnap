@@ -76,10 +76,11 @@ export default function HistoryWindow() {
         const path = await invoke<string>("image_path", {
           file: item.imageFile,
         });
-        const blob = await (await fetch(convertFileSrc(path))).blob();
-        await navigator.clipboard.write([
-          new ClipboardItem({ [blob.type]: blob }),
-        ]);
+        const buffer = await (await fetch(convertFileSrc(path))).arrayBuffer();
+        // Copy through the Rust backend for reliable image clipboard writes.
+        await invoke("copy_png_to_clipboard", {
+          png: Array.from(new Uint8Array(buffer)),
+        });
       }
     } catch {
       /* refocus and retry if needed */

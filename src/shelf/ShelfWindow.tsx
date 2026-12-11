@@ -70,11 +70,11 @@ export default function ShelfWindow() {
         const path = await invoke<string>("image_path", {
           file: item.imageFile,
         });
-        const response = await fetch(convertFileSrc(path));
-        const blob = await response.blob();
-        await navigator.clipboard.write([
-          new ClipboardItem({ [blob.type]: blob }),
-        ]);
+        const buffer = await (await fetch(convertFileSrc(path))).arrayBuffer();
+        // Copy through the Rust backend for reliable image clipboard writes.
+        await invoke("copy_png_to_clipboard", {
+          png: Array.from(new Uint8Array(buffer)),
+        });
       }
       setCopiedId(item.id);
       window.setTimeout(() => setCopiedId(""), 1200);
