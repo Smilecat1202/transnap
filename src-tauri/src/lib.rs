@@ -31,6 +31,40 @@ fn activate_app() {
     }
 }
 
+/// On macOS, hide the system menu bar and Dock during a capture so the frozen
+/// overlay is the only thing on screen and the whole display reads as fully
+/// locked. Restored to the default presentation when the session ends.
+fn set_capture_presentation(app: &AppHandle, hide: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.run_on_main_thread(move || {
+            use objc2_app_kit::{NSApplication, NSApplicationPresentationOptions};
+            let mtm = objc2::MainThreadMarker::new().expect("on main thread");
+            let application = NSApplication::sharedApplication(mtm);
+            let options = if hide {
+                NSApplicationPresentationOptions::HideMenuBar
+                    | NSApplicationPresentationOptions::HideDock
+            } else {
+                NSApplicationPresentationOptions::Default
+            };
+            application.setPresentationOptions(options);
+        });
+    }
+}
+
+/// Force the crosshair cursor as soon as the overlays appear. The page also
+/// sets `cursor: crosshair`, but WKWebView does not always push a fresh
+/// NSCursor when its window is ordered in programmatically.
+fn set_crosshair_cursor(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.run_on_main_thread(|| {
+            use objc2_app_kit::NSCursor;
+            NSCursor::crosshairCursor().set();
+        });
+    }
+}
+
 /// Default directory for quick saves: `<Pictures>/Transnap`, created on demand.
 fn quick_save_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let pictures = app.path().picture_dir().map_err(|e| e.to_string())?;
@@ -600,7 +634,7 @@ fn precreate_capture_windows(
         let width = monitor.width()? as f64;
         let height = monitor.height()? as f64;
 
-        WebviewWindowBuilder::new(
+        let window_builder = WebviewWindowBuilder::new(
             app,
             label.as_str(),
             WebviewUrl::App("index.html#/capture".into()),
@@ -614,8 +648,32 @@ fn precreate_capture_windows(
         .resizable(false)
         .shadow(false)
         .visible(false)
-        .visible_on_all_workspaces(true)
-        .build()?;
+        .visible_on_all_workspaces(true);
+
+        #[cfg(target_os = "macos")]
+        let window = window_builder.build()?;
+
+        #[cfg(target_os = "macos")]
+        window.with_webview(|webview| {
+            use objc2_app_kit::{
+                NSWindow, NSWindowCollectionBehavior, NSScreenSaverWindowLevel,
+            };
+            unsafe {
+                let ns_window = webview.ns_window() as *mut NSWindow;
+                let ns_window = &*ns_window;
+                // Float above the menu bar (24) and Dock (20) so the entire
+                // screen, including both, is covered and frozen.
+                ns_window.setLevel(NSScreenSaverWindowLevel);
+                ns_window.setCollectionBehavior(
+                    NSWindowCollectionBehavior::CanJoinAllSpaces
+                        | NSWindowCollectionBehavior::Stationary
+                        | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                );
+            }
+        })?;
+
+        #[cfg(not(target_os = "macos"))]
+        window_builder.build()?;
     }
     println!("[transnap] pre-created {monitors_count} hidden capture window(s)", monitors_count = monitors.len());
     Ok(())
@@ -630,6 +688,9 @@ pub(crate) fn dismiss_capture(app: &AppHandle) {
             let _ = window.hide();
         }
     }
+
+    // Restore the real menu bar and Dock now that the overlays are gone.
+    set_capture_presentation(app, false);
 
     // Return the reused overlays to their neutral loading state for next time.
     let _ = app.emit("capture-dismiss", ());
@@ -734,12 +795,19 @@ pub(crate) fn start_capture(app: &AppHandle) {
                     *stored = screens;
                 }
 
-                for (label, window) in handle.webview_windows() {
+                                for (label, window) in handle.webview_windows() {
                     if label.starts_with("capture-") {
                         let _ = window.show();
                         let _ = window.set_focus();
                     }
                 }
+
+                // Hide the real menu bar and Dock so every screen reads as fully
+                // frozen (their images are already captured in the frames).
+                set_capture_presentation(&handle, true);
+
+                // Push the crosshair cursor immediately on entry.
+                set_crosshair_cursor(&handle);
 
                 // Tell every pre-created overlay that fresh frames are available so
                 // they (re)load instead of staying in their initial frame-less state.
