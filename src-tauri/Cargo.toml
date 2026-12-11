@@ -26,6 +26,12 @@ tauri-plugin-global-shortcut = "2.4.1"
 xcap = "0.10.0"
 libc = "0.2"
 image = "0.25"
+reqwest = { version = "0.13", default-features = false, features = [
+    "rustls",
+    "json",
+    "http2",
+    "charset",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

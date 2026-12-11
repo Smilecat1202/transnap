@@ -1,7 +1,11 @@
 mod capture;
+mod config;
 mod ocr;
+mod translate;
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use std::time::Duration;
+
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{Shortcut, ShortcutState};
 
 /// Capture a region of the primary monitor. All arguments are physical pixels.
@@ -16,12 +20,79 @@ fn recognize_text(png: Vec<u8>) -> Result<Vec<ocr::OcrBlock>, String> {
     ocr::recognize_text_png(&png)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TranslationResponse {
+    blocks: Vec<ocr::OcrBlock>,
+    translations: Vec<String>,
+}
+
+/// Full pipeline over a captured PNG: native OCR followed by OpenAI-compatible
+/// translation. Emits `translate-progress` events with stage and progress.
+#[tauri::command]
+async fn translate_capture(
+    app: AppHandle,
+    png: Vec<u8>,
+) -> Result<TranslationResponse, String> {
+    let settings = config::load(&app);
+
+    let emit_progress = |stage: &str, progress: u8| {
+        let _ = app.emit(
+            "translate-progress",
+            serde_json::json!({ "stage": stage, "progress": progress }),
+        );
+    };
+
+    emit_progress("ocr", 10);
+    let blocks = ocr::recognize_text_png(&png)?;
+    if blocks.is_empty() {
+        return Err("no text recognized in the selected region".to_string());
+    }
+
+    emit_progress("connecting", 30);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|error| error.to_string())?;
+
+    emit_progress("translating", 45);
+    let translations =
+        translate::translate_blocks(&client, &blocks, &settings).await?;
+
+    emit_progress("done", 100);
+    Ok(TranslationResponse {
+        blocks,
+        translations,
+    })
+}
+
 /// Close the capture overlay window (e.g. on Esc).
 #[tauri::command]
 fn close_capture_window(app: AppHandle) {
     if let Some(window) = app.get_webview_window("capture") {
         let _ = window.close();
     }
+}
+
+/// Read the persisted application settings.
+#[tauri::command]
+fn get_settings(app: AppHandle) -> config::AppSettings {
+    config::load(&app)
+}
+
+/// Persist the application settings.
+#[tauri::command]
+fn save_settings(app: AppHandle, settings: config::AppSettings) -> Result<(), String> {
+    config::save(&app, &settings)
+}
+
+/// List selectable target languages as `(code, display name)` pairs.
+#[tauri::command]
+fn target_languages() -> Vec<(String, String)> {
+    config::TARGET_LANGUAGES
+        .iter()
+        .map(|(code, name)| (code.to_string(), name.to_string()))
+        .collect()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -41,6 +112,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             capture_region,
             recognize_text,
+            translate_capture,
+            get_settings,
+            save_settings,
+            target_languages,
             close_capture_window
         ])
         .run(tauri::generate_context!())
