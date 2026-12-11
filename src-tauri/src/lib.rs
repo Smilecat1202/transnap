@@ -14,11 +14,59 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-/// Capture a region of the primary monitor. All arguments are logical points;
-/// on Retina/HiDPI displays the resulting image is scaled automatically.
+/// Capture a region given in *global* logical coordinates. The owning monitor
+/// is resolved inside the capture module, so this works on any display.
 #[tauri::command]
-fn capture_region(x: u32, y: u32, width: u32, height: u32) -> Result<Vec<u8>, String> {
-    capture::capture_primary_region_png(x, y, width, height)
+fn capture_region(x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, String> {
+    capture::capture_region_png(x, y, width, height)
+}
+
+/// Describe the multi-monitor layout (logical coordinates) so the overlay can
+/// cover every display and map mouse coordinates to global space.
+#[tauri::command]
+fn capture_surface() -> Result<capture::CaptureSurface, String> {
+    capture::capture_surface()
+}
+
+/// Save PNG bytes through a native save dialog. Runs as a synchronous command
+/// (Tauri executes it off the async runtime) so the blocking dialog is safe.
+#[tauri::command]
+fn save_capture_png(app: AppHandle, png: Vec<u8>, default_name: String) -> Result<(), String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let Some(file_path) = app
+        .dialog()
+        .file()
+        .add_filter("PNG 图片", &["png"])
+        .set_file_name(&default_name)
+        .blocking_save_file()
+    else {
+        // User dismissed the dialog; treat as a successful no-op.
+        return Ok(());
+    };
+
+    let path = file_path.into_path().map_err(|error| error.to_string())?;
+    std::fs::write(path, png).map_err(|error| error.to_string())
+}
+
+/// Copy PNG bytes to the system clipboard as an image. Decoding here keeps the
+/// frontend free of clipboard image quirks across platforms.
+#[tauri::command]
+fn copy_png_to_clipboard(png: Vec<u8>) -> Result<(), String> {
+    let image = image::load_from_memory(&png).map_err(|error| error.to_string())?;
+    let rgba = image.to_rgba8();
+    let width = rgba.width() as usize;
+    let height = rgba.height() as usize;
+    let pixels = rgba.into_raw();
+
+    let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+    clipboard
+        .set_image(arboard::ImageData {
+            width,
+            height,
+            bytes: std::borrow::Cow::Owned(pixels),
+        })
+        .map_err(|error| error.to_string())
 }
 
 /// Run native on-device OCR over PNG bytes and return text blocks with boxes.
@@ -255,6 +303,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(shortcut_plugin)
         .manage(pin::PinStore::default())
         .manage(clipboard_watch::ClipboardWatcher::default())
@@ -302,6 +351,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             capture_region,
+            capture_surface,
+            save_capture_png,
+            copy_png_to_clipboard,
             recognize_text,
             translate_capture,
             get_settings,
@@ -422,27 +474,29 @@ pub(crate) fn open_history_window(app: &AppHandle) {
 
 pub(crate) fn open_capture_window(app: &AppHandle) {
     if let Some(existing) = app.get_webview_window("capture") {
+        let _ = existing.show();
         let _ = existing.set_focus();
         return;
     }
 
-    let Some(monitor) = app.primary_monitor().unwrap_or(None) else {
-        eprintln!("[transnap] no primary monitor available");
-        return;
+    // One overlay window spans the union of every monitor so the user can
+    // select a region on any display.
+    let surface = match capture::capture_surface() {
+        Ok(surface) => surface,
+        Err(error) => {
+            eprintln!("[transnap] failed to read monitor layout: {error}");
+            return;
+        }
     };
-
-    let scale = monitor.scale_factor();
-    let physical_size = monitor.size();
-    let logical_width = physical_size.width as f64 / scale;
-    let logical_height = physical_size.height as f64 / scale;
+    let bounds = surface.bounds;
 
     let builder = WebviewWindowBuilder::new(
         app,
         "capture",
         WebviewUrl::App("index.html#/capture".into()),
     )
-    .position(0.0, 0.0)
-    .inner_size(logical_width, logical_height)
+    .position(bounds.x, bounds.y)
+    .inner_size(bounds.width, bounds.height)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
@@ -454,7 +508,7 @@ pub(crate) fn open_capture_window(app: &AppHandle) {
     match builder.build() {
         Ok(window) => {
             // Borderless windows are not activated automatically; without focus
-            // the webview does not receive mouse events reliably.
+            // the webview does not receive keyboard events (Esc) reliably.
             if let Err(error) = window.set_focus() {
                 eprintln!("[transnap] failed to focus capture window: {error}");
             }
