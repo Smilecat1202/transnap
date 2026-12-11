@@ -19,7 +19,7 @@ function App() {
     <main className="container">
       <h1>Transnap</h1>
       <p>
-        Press <code>Command/Control + Shift + A</code> to capture the full screen.
+        Press <code>Command/Control + Shift + X</code> to capture a screen region.
       </p>
       <h2>Saved snapshots</h2>
       {snapshots.length === 0 ? (

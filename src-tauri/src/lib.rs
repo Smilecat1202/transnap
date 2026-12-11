@@ -1,12 +1,20 @@
 mod capture;
 
-use tauri::Emitter;
-use tauri_plugin_global_shortcut::{ShortcutState, Shortcut};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::{Shortcut, ShortcutState};
 
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+/// Capture a region of the primary monitor. All arguments are physical pixels.
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+fn capture_region(x: u32, y: u32, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    capture::capture_primary_region_png(x, y, width, height)
+}
+
+/// Close the capture overlay window (e.g. on Esc).
+#[tauri::command]
+fn close_capture_window(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("capture") {
+        let _ = window.close();
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -23,22 +31,64 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(shortcut_plugin)
-        .invoke_handler(tauri::generate_handler![greet])
+        .invoke_handler(tauri::generate_handler![
+            capture_region,
+            close_capture_window
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
 
-fn handle_shortcut(app: &tauri::AppHandle, _shortcut: &Shortcut, event: tauri_plugin_global_shortcut::ShortcutEvent) {
+fn handle_shortcut(
+    app: &AppHandle,
+    _shortcut: &Shortcut,
+    event: tauri_plugin_global_shortcut::ShortcutEvent,
+) {
     if event.state() != ShortcutState::Pressed {
         return;
     }
+    open_capture_window(app);
+}
 
-    match capture::capture_primary_monitor(app) {
-        Ok(path) => {
-            let display = path.display().to_string();
-            println!("[transnap] screenshot saved: {display}");
-            let _ = app.emit("snapshot-saved", display);
+fn open_capture_window(app: &AppHandle) {
+    if let Some(existing) = app.get_webview_window("capture") {
+        let _ = existing.set_focus();
+        return;
+    }
+
+    let Some(monitor) = app.primary_monitor().unwrap_or(None) else {
+        eprintln!("[transnap] no primary monitor available");
+        return;
+    };
+
+    let scale = monitor.scale_factor();
+    let physical_size = monitor.size();
+    let logical_width = physical_size.width as f64 / scale;
+    let logical_height = physical_size.height as f64 / scale;
+
+    let builder = WebviewWindowBuilder::new(
+        app,
+        "capture",
+        WebviewUrl::App("index.html#/capture".into()),
+    )
+    .position(0.0, 0.0)
+    .inner_size(logical_width, logical_height)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .visible_on_all_workspaces(true);
+
+    match builder.build() {
+        Ok(window) => {
+            // Borderless windows are not activated automatically; without focus
+            // the webview does not receive mouse events reliably.
+            if let Err(error) = window.set_focus() {
+                eprintln!("[transnap] failed to focus capture window: {error}");
+            }
         }
-        Err(e) => eprintln!("[transnap] capture failed: {e}"),
+        Err(error) => eprintln!("[transnap] failed to open capture window: {error}"),
     }
 }

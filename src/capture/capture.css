@@ -1,0 +1,122 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#root {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+.capture-root {
+  position: fixed;
+  inset: 0;
+  cursor: crosshair;
+  background: transparent;
+}
+
+.capture-selection {
+  position: absolute;
+  border: 1px solid #3b82f6;
+  background: transparent;
+  /* dim everything outside the selection while keeping the inside clear */
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.4);
+}
+
+.capture-size {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #3b82f6;
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.capture-banner {
+  position: absolute;
+  padding: 4px 12px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.9);
+  color: #fff;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.capture-result {
+  position: absolute;
+  border: 1px solid #3b82f6;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+}
+
+.capture-result img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.capture-actions {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  display: flex;
+  gap: 8px;
+}
+
+.capture-actions button {
+  padding: 4px 14px;
+  border: 1px solid #3b82f6;
+  border-radius: 6px;
+  background: #3b82f6;
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.capture-actions button:last-child {
+  background: #fff;
+  color: #3b82f6;
+}
+
+.capture-error {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  padding: 20px 28px;
+  border-radius: 10px;
+  background: #fff;
+  color: #dc2626;
+  font-size: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+}
+
+.capture-error button {
+  padding: 4px 16px;
+  border: 1px solid #dc2626;
+  border-radius: 6px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+}
