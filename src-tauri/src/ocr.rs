@@ -8,6 +8,9 @@ use serde::Serialize;
 #[cfg(target_os = "macos")]
 mod macos;
 
+#[cfg(target_os = "windows")]
+mod windows;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OcrBlock {
@@ -26,6 +29,13 @@ pub struct OcrBlock {
 #[cfg(target_os = "macos")]
 pub fn recognize_text_png(png: &[u8]) -> Result<Vec<OcrBlock>, String> {
     macos::recognize_text_png(png)
+}
+
+/// Recognize text inside an encoded PNG image and return text blocks with
+/// their bounding boxes.
+#[cfg(target_os = "windows")]
+pub fn recognize_text_png(png: &[u8]) -> Result<Vec<OcrBlock>, String> {
+    windows::recognize_text_png(png)
 }
 
 #[cfg(all(test, target_os = "macos"))]
