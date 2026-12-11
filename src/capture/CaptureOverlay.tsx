@@ -369,10 +369,8 @@ export default function CaptureOverlay() {
       setImageUrl(
         URL.createObjectURL(new Blob([png], { type: "image/png" })),
       );
-      invoke("add_image_item", { png: Array.from(png) }).catch(
-        () => undefined,
-      );
-      // Stop on the toolbar; no automatic action.
+      // No automatic persistence: the item is recorded only when the user
+      // actually copies or saves the final selection.
       setPhase("selected");
     } catch (error) {
       if (seq === encodeSeq.current) setErrorMessage(String(error));
@@ -416,10 +414,11 @@ export default function CaptureOverlay() {
 
   const handleCopy = useCallback(async () => {
     if (!pngBytes.current) return;
+    const png = Array.from(pngBytes.current);
     try {
-      await invoke("copy_png_to_clipboard", {
-        png: Array.from(pngBytes.current),
-      });
+      await invoke("copy_png_to_clipboard", { png });
+      // Record the final image the user actually copied.
+      invoke("add_image_item", { png }).catch(() => undefined);
       setCopied(true);
       setTimeout(finish, 450);
     } catch {
@@ -445,6 +444,7 @@ export default function CaptureOverlay() {
 
   const handleSave = useCallback(async () => {
     if (!pngBytes.current) return;
+    const png = Array.from(pngBytes.current);
     try {
       const stamp = new Date()
         .toISOString()
@@ -453,9 +453,11 @@ export default function CaptureOverlay() {
       // Quick save writes straight to the default Pictures/Transnap folder.
       // The backend dismisses the overlays itself, so no modal is involved.
       await invoke("quick_save_capture", {
-        png: Array.from(pngBytes.current),
+        png,
         defaultName: `transnap-${stamp}.png`,
       });
+      // Record the final image the user actually saved.
+      invoke("add_image_item", { png }).catch(() => undefined);
     } catch {
       // Keep the overlay if saving failed.
     }

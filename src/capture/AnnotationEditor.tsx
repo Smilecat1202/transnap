@@ -402,6 +402,8 @@ export default function AnnotationEditor({
         const png = Array.from(new Uint8Array(buffer));
         invoke("copy_png_to_clipboard", { png })
           .then(() => {
+            // Record the final annotated image the user copied.
+            invoke("add_image_item", { png }).catch(() => undefined);
             setCopied(true);
             setTimeout(onClose, 600);
           })
