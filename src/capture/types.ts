@@ -1,22 +1,6 @@
-export interface OcrBlock {
-  text: string;
-  confidence: number;
-  /** Normalized coordinates in [0, 1] with a top-left origin. */
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface TranslationResponse {
-  blocks: OcrBlock[];
-  translations: string[];
-}
-
-export interface ProgressPayload {
-  stage: "ocr" | "connecting" | "translating" | "done";
-  progress: number;
-}
+// AI (OCR/translation) types were removed together with the post-capture AI
+// views while the product is focused on reliable base capture. They will be
+// reintroduced alongside the AI module rather than kept as unused code.
 
 export interface ProviderConfig {
   baseUrl: string;
@@ -31,10 +15,3 @@ export interface AppSettings {
   captureShortcut: string;
   historyShortcut: string;
 }
-
-export const STAGE_LABELS: Record<ProgressPayload["stage"], string> = {
-  ocr: "正在识别文字…",
-  connecting: "正在连接翻译服务…",
-  translating: "正在翻译…",
-  done: "翻译完成",
-};
