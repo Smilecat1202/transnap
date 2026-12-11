@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import ProcessingIndicator from "./ProcessingIndicator";
 import TranslationView from "./TranslationView";
 import ResultPanel from "./ResultPanel";
+import AnnotationEditor from "./AnnotationEditor";
 import type {
   ProgressPayload,
   TranslationResponse,
@@ -19,7 +20,7 @@ interface LogicalRect {
   height: number;
 }
 
-type Phase = "selecting" | "processing" | "result" | "error";
+type Phase = "selecting" | "processing" | "result" | "annotate" | "error";
 
 const MIN_SIZE = 3;
 
@@ -159,6 +160,10 @@ export default function CaptureOverlay() {
     }
   };
 
+  const enterAnnotation = () => {
+    setPhase("annotate");
+  };
+
   return (
     <div
       className="capture-root"
@@ -207,6 +212,23 @@ export default function CaptureOverlay() {
             translations={translation.translations}
             onRetry={() => pngBytes.current && runTranslation(pngBytes.current)}
             onPin={pinToScreen}
+            onAnnotate={enterAnnotation}
+            onClose={closeWindow}
+          />
+        </div>
+      )}
+
+      {phase === "annotate" && imageUrl && rect && (
+        <div
+          className="capture-annotation"
+          onMouseDown={(event) => event.stopPropagation()}
+          onMouseMove={(event) => event.stopPropagation()}
+          onMouseUp={(event) => event.stopPropagation()}
+        >
+          <AnnotationEditor
+            imageUrl={imageUrl}
+            logicalWidth={rect.width}
+            logicalHeight={rect.height}
             onClose={closeWindow}
           />
         </div>

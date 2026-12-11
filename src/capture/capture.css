@@ -272,3 +272,12 @@ body {
   background: #fff;
   color: #dc2626;
 }
+
+.capture-annotation {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  background: rgba(20, 20, 22, 0.96);
+  z-index: 30;
+}
