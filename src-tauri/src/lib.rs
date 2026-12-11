@@ -15,7 +15,7 @@ pub fn run() {
     println!("[transnap] screen capture access: {granted}");
 
     let shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
-        .with_shortcuts(["CommandOrControl+Shift+A"])
+        .with_shortcuts(["CommandOrControl+Shift+X"])
         .expect("failed to register global shortcut")
         .with_handler(handle_shortcut)
         .build();
