@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import type { AppSettings } from "../capture/types";
 import ShortcutRecorder from "./ShortcutRecorder";
 import "./settings.css";
@@ -20,6 +21,7 @@ export default function SettingsPage() {
     { value: string; label: string }[]
   >([]);
   const [apiKey, setApiKey] = useState("");
+  const [autostart, setAutostart] = useState(false);
   const [keyStatus, setKeyStatus] = useState<SaveStatus>("idle");
   const [status, setStatus] = useState<SaveStatus>("idle");
   const firstRun = useRef(true);
@@ -34,6 +36,7 @@ export default function SettingsPage() {
       );
     });
     invoke<string>("get_api_key").then(setApiKey);
+    isEnabled().then(setAutostart).catch(() => {});
   }, []);
 
   // Auto-save non-secret settings with a short debounce.
@@ -63,6 +66,12 @@ export default function SettingsPage() {
     invoke("save_api_key", { apiKey })
       .then(() => setKeyStatus("saved"))
       .catch(() => setKeyStatus("error"));
+  };
+
+  const toggleAutostart = (checked: boolean) => {
+    setAutostart(checked);
+    const action = checked ? enable() : disable();
+    action.catch(() => setAutostart(!checked));
   };
 
   return (
@@ -182,6 +191,18 @@ export default function SettingsPage() {
               </select>
             </label>
           </div>
+        </section>
+
+        <section className="form-card">
+          <h2>通用</h2>
+          <label className="toggle-row">
+            <span>开机自动启动 Transnap</span>
+            <input
+              type="checkbox"
+              checked={autostart}
+              onChange={(event) => toggleAutostart(event.target.checked)}
+            />
+          </label>
         </section>
       </div>
     </div>

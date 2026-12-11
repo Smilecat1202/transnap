@@ -1,0 +1,72 @@
+use tauri::{
+    AppHandle, Manager, WebviewUrl, WebviewWindowBuilder,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{TrayIconBuilder, TrayIconEvent},
+};
+
+const MAIN_WINDOW: &str = "main";
+
+/// Show the settings window, recreating it if it was previously removed.
+pub(crate) fn open_settings_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return;
+    }
+
+    let result = WebviewWindowBuilder::new(
+        app,
+        MAIN_WINDOW,
+        WebviewUrl::App("index.html".into()),
+    )
+    .title("Transnap")
+    .inner_size(800.0, 640.0)
+    .build();
+
+    if let Err(error) = result {
+        eprintln!("[transnap] failed to recreate settings window: {error}");
+    }
+}
+
+/// Build the system tray icon with the capture / settings / quit menu.
+pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let capture_item = MenuItem::with_id(app, "capture", "立即截图", true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[&capture_item, &settings_item, &separator, &quit_item],
+    )?;
+
+    let mut builder = TrayIconBuilder::with_id("transnap-tray")
+        .tooltip("Transnap")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "capture" => crate::open_capture_window(app),
+            "settings" => open_settings_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            // Left click starts a capture immediately; right click keeps the
+            // platform-default context menu with settings and quit.
+            if let TrayIconEvent::Click { button, button_state, .. } = event {
+                let app = tray.app_handle();
+                use tauri::tray::{MouseButton, MouseButtonState};
+                if button == MouseButton::Left && button_state == MouseButtonState::Up {
+                    crate::open_capture_window(app);
+                }
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+
+    builder.build(app)?;
+    Ok(())
+}

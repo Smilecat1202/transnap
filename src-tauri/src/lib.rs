@@ -3,6 +3,7 @@ mod config;
 mod ocr;
 mod secrets;
 mod translate;
+mod tray;
 
 use std::time::Duration;
 
@@ -165,7 +166,32 @@ pub fn run() {
                 }
                 Err(error) => eprintln!("[transnap] invalid stored shortcut: {error}"),
             }
+
+            if let Err(error) = tray::build_tray(app.handle()) {
+                eprintln!("[transnap] failed to build tray: {error}");
+            }
+
+            // Launch at login. macOS uses a LaunchAgent; Windows writes a
+            // registry Run entry handled inside the plugin.
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_autostart::init(
+                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+                None,
+            ))?;
+
+            ensure_window_on_primary(app.handle());
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Hiding the main window instead of closing keeps the app resident
+            // in the tray; the tray menu can bring it back.
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             capture_region,
@@ -183,6 +209,37 @@ pub fn run() {
         .expect("error while running tauri application");
 }
 
+/// On multi-display setups, make sure the first settings window opens on the
+/// primary display (centered) rather than a side display.
+fn ensure_window_on_primary(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(Some(current)) = window.current_monitor() else {
+        return;
+    };
+    let Ok(Some(primary)) = app.primary_monitor() else {
+        return;
+    };
+
+    let same_monitor = current.position() == primary.position()
+        && current.size() == primary.size();
+    if same_monitor {
+        return;
+    }
+
+    let Ok(outer_size) = window.outer_size() else {
+        return;
+    };
+    let monitor_position = primary.position();
+    let monitor_size = primary.size();
+    let x = monitor_position.x
+        + (monitor_size.width.saturating_sub(outer_size.width) / 2) as i32;
+    let y = monitor_position.y
+        + (monitor_size.height.saturating_sub(outer_size.height) / 2) as i32;
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
 fn handle_shortcut(
     app: &AppHandle,
     _shortcut: &Shortcut,
@@ -194,7 +251,7 @@ fn handle_shortcut(
     open_capture_window(app);
 }
 
-fn open_capture_window(app: &AppHandle) {
+pub(crate) fn open_capture_window(app: &AppHandle) {
     if let Some(existing) = app.get_webview_window("capture") {
         let _ = existing.set_focus();
         return;
