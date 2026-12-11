@@ -17,7 +17,8 @@ pub(crate) fn open_settings_window(app: &AppHandle) {
 
     let result = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
         .title("Transnap")
-        .inner_size(800.0, 640.0)
+        .inner_size(860.0, 620.0)
+        .min_inner_size(760.0, 560.0)
         .build();
 
     if let Err(error) = result {
