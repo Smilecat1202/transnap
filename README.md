@@ -2,7 +2,8 @@
 
 **Translate + Snap — press a hotkey, snip any region of your screen, and get an AI translation of the text inside it. Built with Tauri and Rust. Open source under the MIT license.**
 
-> Status: early development. v0.1 is not released yet. See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the full plan (Chinese).
+> Status: early development. v0.1 is not released yet.
+> Docs (Chinese): [Project Plan](docs/PROJECT_PLAN.md) · [Product Requirements](docs/PRD.md) · [Competitive Analysis](docs/competitive-analysis.md)
 
 ## Why Transnap
 
