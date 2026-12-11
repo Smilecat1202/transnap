@@ -1,0 +1,261 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+const ITEMS_FILE: &str = "items.json";
+const IMAGES_DIR: &str = "images";
+/// Non-pinned items expire after three days.
+const EXPIRY_MILLIS: u128 = 3_u128 * 24 * 60 * 60 * 1000;
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryItem {
+    pub id: String,
+    /// `"text"` or `"image"`.
+    pub kind: String,
+    pub created_at: u64,
+    #[serde(default)]
+    pub source_app: Option<String>,
+    /// Text content for text items.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// OCR text attached to image items for full-text search.
+    #[serde(default)]
+    pub ocr_text: Option<String>,
+    /// File name inside the `images/` directory for image items.
+    #[serde(default)]
+    pub image_file: Option<String>,
+    /// Pinned items never expire and stay at the top.
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn new_id() -> String {
+    let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{}", now_millis(), sequence)
+}
+
+fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir)
+}
+
+fn load_items(app: &AppHandle) -> Vec<HistoryItem> {
+    let Ok(dir) = data_dir(app) else {
+        return Vec::new();
+    };
+    let Ok(bytes) = std::fs::read(dir.join(ITEMS_FILE)) else {
+        return Vec::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn persist_items(app: &AppHandle, items: &[HistoryItem]) -> Result<(), String> {
+    let dir = data_dir(app)?;
+    let bytes = serde_json::to_vec_pretty(items).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join(ITEMS_FILE), bytes).map_err(|error| error.to_string())
+}
+
+/// Remove expired, non-pinned items and their image files.
+pub fn prune_expired(app: &AppHandle) {
+    let mut items = load_items(app);
+    let cutoff = (now_millis() as u128).saturating_sub(EXPIRY_MILLIS);
+    let Ok(dir) = data_dir(app) else {
+        return;
+    };
+
+    items.retain(|item| {
+        let expired = !item.pinned && (item.created_at as u128) < cutoff;
+        if expired {
+            if let Some(file) = &item.image_file {
+                let _ = std::fs::remove_file(dir.join(IMAGES_DIR).join(file));
+            }
+        }
+        !expired
+    });
+
+    let _ = persist_items(app, &items);
+}
+
+/// Store a captured image, attaching OCR text for later search.
+#[tauri::command]
+pub fn add_image_item(
+    app: AppHandle,
+    png: Vec<u8>,
+    source_app: Option<String>,
+) -> Result<HistoryItem, String> {
+    prune_expired(&app);
+
+    let id = new_id();
+    let dir = data_dir(&app)?;
+    let images_dir = dir.join(IMAGES_DIR);
+    std::fs::create_dir_all(&images_dir).map_err(|error| error.to_string())?;
+
+    let image_file = format!("{id}.png");
+    std::fs::write(images_dir.join(&image_file), &png)
+        .map_err(|error| error.to_string())?;
+
+    let ocr_text = crate::ocr::recognize_text_png(&png)
+        .map(|blocks| {
+            blocks
+                .iter()
+                .map(|block| block.text.clone())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .ok();
+
+    let item = HistoryItem {
+        id,
+        kind: "image".to_string(),
+        created_at: now_millis(),
+        source_app,
+        text: None,
+        ocr_text,
+        image_file: Some(image_file),
+        pinned: false,
+    };
+
+    let mut items = load_items(&app);
+    items.push(item.clone());
+    persist_items(&app, &items)?;
+
+    // Surface the shelf so the new capture visibly joins the stack.
+    crate::open_shelf_window(&app);
+    Ok(item)
+}
+
+/// Store a copied text snippet.
+#[tauri::command]
+pub fn add_text_item(
+    app: AppHandle,
+    text: String,
+    source_app: Option<String>,
+) -> Result<HistoryItem, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("empty text".to_string());
+    }
+
+    prune_expired(&app);
+    let item = HistoryItem {
+        id: new_id(),
+        kind: "text".to_string(),
+        created_at: now_millis(),
+        source_app,
+        text: Some(trimmed.to_string()),
+        ocr_text: None,
+        image_file: None,
+        pinned: false,
+    };
+
+    let mut items = load_items(&app);
+    items.push(item.clone());
+    persist_items(&app, &items)?;
+    Ok(item)
+}
+
+/// List items, pinned first then newest first.
+#[tauri::command]
+pub fn list_items(app: AppHandle) -> Vec<HistoryItem> {
+    let mut items = load_items(&app);
+    items.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| b.created_at.cmp(&a.created_at))
+    });
+    items
+}
+
+/// Delete an item and its image file.
+#[tauri::command]
+pub fn delete_item(app: AppHandle, id: String) -> Result<(), String> {
+    let mut items = load_items(&app);
+    let dir = data_dir(&app)?;
+
+    if let Some(position) = items.iter().position(|item| item.id == id) {
+        let removed = items.remove(position);
+        if let Some(file) = removed.image_file {
+            let _ = std::fs::remove_file(dir.join(IMAGES_DIR).join(file));
+        }
+    }
+    persist_items(&app, &items)
+}
+
+/// Pin or unpin an item for permanent retention.
+#[tauri::command]
+pub fn set_item_pinned(
+    app: AppHandle,
+    id: String,
+    pinned: bool,
+) -> Result<(), String> {
+    let mut items = load_items(&app);
+    if let Some(item) = items.iter_mut().find(|item| item.id == id) {
+        item.pinned = pinned;
+    }
+    persist_items(&app, &items)
+}
+
+/// Return the absolute path of an image file so the frontend can load it.
+#[tauri::command]
+pub fn image_path(app: AppHandle, file: String) -> Result<String, String> {
+    let dir = data_dir(&app)?;
+    let path = dir.join(IMAGES_DIR).join(file);
+    if path.exists() {
+        Ok(path.to_string_lossy().to_string())
+    } else {
+        Err("image not found".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HistoryItem;
+
+    fn item(id: &str, pinned: bool, created_at: u64) -> HistoryItem {
+        HistoryItem {
+            id: id.to_string(),
+            kind: "text".to_string(),
+            created_at,
+            source_app: None,
+            text: Some("x".to_string()),
+            ocr_text: None,
+            image_file: None,
+            pinned,
+        }
+    }
+
+    #[test]
+    fn json_round_trips() {
+        let original = item("abc", true, 12345);
+        let json = serde_json::to_string(&original).unwrap();
+        let decoded: HistoryItem = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.id, "abc");
+        assert!(decoded.pinned);
+        assert_eq!(decoded.created_at, 12345);
+    }
+
+    #[test]
+    fn missing_fields_default() {
+        let json = r#"{"id":"z","kind":"text","createdAt":1}"#;
+        let decoded: HistoryItem = serde_json::from_str(json).unwrap();
+        assert!(!decoded.pinned);
+        assert!(decoded.text.is_none());
+    }
+}

@@ -137,6 +137,11 @@ export default function CaptureOverlay() {
     pngBytes.current = uint8;
     const blob = new Blob([uint8], { type: "image/png" });
     setImageUrl(URL.createObjectURL(blob));
+
+    // File the capture into the unified library (and surface the shelf). This
+    // runs in parallel with translation and never blocks the main flow.
+    invoke("add_image_item", { png: Array.from(uint8) }).catch(() => undefined);
+
     await runTranslation(uint8);
   };
 

@@ -3,6 +3,7 @@ mod config;
 mod ocr;
 mod pin;
 mod secrets;
+mod store;
 mod translate;
 mod tray;
 
@@ -78,6 +79,66 @@ async fn translate_capture(
 fn close_capture_window(app: AppHandle) {
     if let Some(window) = app.get_webview_window("capture") {
         let _ = window.close();
+    }
+}
+
+/// Toggle the edge shelf: show it when hidden, hide it when visible.
+#[tauri::command]
+fn toggle_shelf(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("shelf") {
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.hide();
+        } else {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        return;
+    }
+    open_shelf_window(&app);
+}
+
+/// Create the shelf window docked to the right edge of the primary monitor.
+pub(crate) fn open_shelf_window(app: &AppHandle) {
+    if let Some(existing) = app.get_webview_window("shelf") {
+        let _ = existing.show();
+        return;
+    }
+
+    let Some(monitor) = app.primary_monitor().unwrap_or(None) else {
+        eprintln!("[transnap] no primary monitor available for shelf");
+        return;
+    };
+
+    let scale = monitor.scale_factor();
+    let monitor_position = monitor.position();
+    let physical_size = monitor.size();
+    let logical_width = physical_size.width as f64 / scale;
+    let logical_height = physical_size.height as f64 / scale;
+    let monitor_x = monitor_position.x as f64 / scale;
+    let monitor_y = monitor_position.y as f64 / scale;
+
+    let shelf_width = 200.0;
+    let shelf_height = (logical_height * 0.82).min(900.0);
+    let x = monitor_x + logical_width - shelf_width - 12.0;
+    let y = monitor_y + (logical_height - shelf_height) / 2.0;
+
+    let builder = WebviewWindowBuilder::new(
+        app,
+        "shelf",
+        WebviewUrl::App("index.html#/shelf".into()),
+    )
+    .position(x, y)
+    .inner_size(shelf_width, shelf_height)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .focused(false);
+
+    if let Err(error) = builder.build() {
+        eprintln!("[transnap] failed to open shelf window: {error}");
     }
 }
 
@@ -216,9 +277,16 @@ pub fn run() {
             save_api_key,
             update_shortcut,
             close_capture_window,
+            toggle_shelf,
             pin::pin_capture,
             pin::get_pin_image,
-            pin::close_pin
+            pin::close_pin,
+            store::add_image_item,
+            store::add_text_item,
+            store::list_items,
+            store::delete_item,
+            store::set_item_pinned,
+            store::image_path
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
