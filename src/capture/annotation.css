@@ -83,6 +83,7 @@
   height: 100%;
   display: block;
   cursor: crosshair;
+  touch-action: none;
 }
 
 .annotation-text-input {

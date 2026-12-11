@@ -21,6 +21,8 @@ body {
   inset: 0;
   cursor: crosshair;
   background: transparent;
+  /* Let pointer events drive the drag without browser touch gestures. */
+  touch-action: none;
 }
 
 /* Shown the instant the overlays order in, while the frozen frames are being

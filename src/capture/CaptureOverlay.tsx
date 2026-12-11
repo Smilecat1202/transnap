@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import AnnotationEditor from "./AnnotationEditor";
@@ -45,6 +45,9 @@ export default function CaptureOverlay() {
   const dragging = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
   const annotateTool = useRef<"rect" | "mosaic">("rect");
+  // Bumped on every new drag so a stale async encode from a previous selection
+  // can never overwrite the current one.
+  const encodeSeq = useRef(0);
 
   // Overlay windows are created once and kept hidden; frames only exist after a
   // hotkey. Load on mount and reload whenever a fresh session opens, instead of
@@ -187,8 +190,26 @@ export default function CaptureOverlay() {
     [meta],
   );
 
-  const handleMouseDown = (event: ReactMouseEvent) => {
+  // Clamp a point to this screen so a drag that runs past the window edge still
+  // produces a selection bounded by the screen rather than overflowing it.
+  const clampPoint = useCallback(
+    (x: number, y: number) => {
+      if (!meta) return { x, y };
+      return {
+        x: Math.max(0, Math.min(x, meta.logicalWidth)),
+        y: Math.max(0, Math.min(y, meta.logicalHeight)),
+      };
+    },
+    [meta],
+  );
+
+  const handlePointerDown = (event: ReactPointerEvent) => {
     if (event.button !== 0 || !meta) return;
+    // Route every subsequent pointer event, including a release outside the
+    // window, back to this element so the drag can never get stuck.
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    // Invalidate any async encode still running from a previous selection.
+    encodeSeq.current += 1;
     dragging.current = true;
     startPoint.current = { x: event.clientX, y: event.clientY };
     setRect({ x: event.clientX, y: event.clientY, width: 0, height: 0 });
@@ -200,15 +221,17 @@ export default function CaptureOverlay() {
     });
   };
 
-  const handleMouseMove = (event: ReactMouseEvent) => {
+  const handlePointerMove = (event: ReactPointerEvent) => {
     if (!dragging.current) return;
-    setRect(normalize(event.clientX, event.clientY));
+    const point = clampPoint(event.clientX, event.clientY);
+    setRect(normalize(point.x, point.y));
   };
 
-  const handleMouseUp = async (event: ReactMouseEvent) => {
+  const handlePointerUp = async (event: ReactPointerEvent) => {
     if (!dragging.current || !meta) return;
     dragging.current = false;
-    const region = normalize(event.clientX, event.clientY);
+    const point = clampPoint(event.clientX, event.clientY);
+    const region = normalize(point.x, point.y);
 
     if (region.width < MIN_SIZE || region.height < MIN_SIZE) {
       setRect(null);
@@ -216,8 +239,11 @@ export default function CaptureOverlay() {
     }
     setRect(region);
 
+    const seq = encodeSeq.current;
     try {
       const png = await encodeRegion(region);
+      // A newer drag may have started while the encode was in flight.
+      if (seq !== encodeSeq.current) return;
       pngBytes.current = png;
       setImageUrl(
         URL.createObjectURL(new Blob([png], { type: "image/png" })),
@@ -228,7 +254,7 @@ export default function CaptureOverlay() {
       // Stop on the toolbar; no automatic action.
       setPhase("selected");
     } catch (error) {
-      setErrorMessage(String(error));
+      if (seq === encodeSeq.current) setErrorMessage(String(error));
     }
   };
 
@@ -346,9 +372,9 @@ export default function CaptureOverlay() {
   return (
     <div
       className="capture-root"
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
     >
       {/* Frozen frame for this screen, painted at physical resolution */}
       <canvas
@@ -388,8 +414,8 @@ export default function CaptureOverlay() {
             top: toolbarPlacement.top,
             left: toolbarPlacement.left,
           }}
-          onMouseDown={(event) => event.stopPropagation()}
-          onMouseUp={(event) => event.stopPropagation()}
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
         >
           <button type="button" onClick={() => openAnnotate("rect")}>
             标注

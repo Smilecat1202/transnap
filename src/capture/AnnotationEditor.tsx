@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import "./annotation.css";
 
 type Tool = "rect" | "arrow" | "highlight" | "mosaic" | "text";
@@ -94,13 +94,27 @@ function drawMosaic(
 ) {
   const source = base.getContext("2d");
   if (!source) return;
-  for (let bx = s.x; bx < s.x + s.w; bx += MOSAIC_BLOCK) {
-    for (let by = s.y; by < s.y + s.h; by += MOSAIC_BLOCK) {
-      const bw = Math.min(MOSAIC_BLOCK, s.x + s.w - bx);
-      const bh = Math.min(MOSAIC_BLOCK, s.y + s.h - by);
-      const pixel = source.getImageData(bx + bw / 2, by + bh / 2, 1, 1).data;
-      ctx.fillStyle = `rgb(${pixel[0]},${pixel[1]},${pixel[2]})`;
-      ctx.fillRect(bx, by, bw, bh);
+
+  // Clamp to the base bounds in integer pixels.
+  const x = Math.max(0, Math.round(s.x));
+  const y = Math.max(0, Math.round(s.y));
+  const w = Math.min(base.width - x, Math.round(s.w));
+  const h = Math.min(base.height - y, Math.round(s.h));
+  if (w <= 0 || h <= 0) return;
+
+  // Read the whole region once and sample block centres from memory, instead
+  // of issuing one getImageData call per block.
+  const frame = source.getImageData(x, y, w, h).data;
+
+  for (let bx = 0; bx < w; bx += MOSAIC_BLOCK) {
+    for (let by = 0; by < h; by += MOSAIC_BLOCK) {
+      const bw = Math.min(MOSAIC_BLOCK, w - bx);
+      const bh = Math.min(MOSAIC_BLOCK, h - by);
+      const cx = Math.min(bx + (bw >> 1), w - 1);
+      const cy = Math.min(by + (bh >> 1), h - 1);
+      const offset = (cy * w + cx) * 4;
+      ctx.fillStyle = `rgb(${frame[offset]},${frame[offset + 1]},${frame[offset + 2]})`;
+      ctx.fillRect(x + bx, y + by, bw, bh);
     }
   }
 }
@@ -209,7 +223,7 @@ export default function AnnotationEditor({
     };
   }, [imageUrl, logicalWidth, repaint]);
 
-  const toCanvasPoint = (event: ReactMouseEvent) => {
+  const toCanvasPoint = (event: ReactPointerEvent) => {
     const rect = canvasRef.current!.getBoundingClientRect();
     return {
       x: (event.clientX - rect.left) * scaleRef.current,
@@ -225,7 +239,7 @@ export default function AnnotationEditor({
     repaint();
   };
 
-  const handleMouseDown = (event: ReactMouseEvent) => {
+  const handlePointerDown = (event: ReactPointerEvent) => {
     if (event.button !== 0 || !baseRef.current) return;
     const point = toCanvasPoint(event);
 
@@ -234,11 +248,13 @@ export default function AnnotationEditor({
       return;
     }
 
+    // Keep receiving move/up even if the pointer leaves the canvas.
+    event.currentTarget.setPointerCapture?.(event.pointerId);
     drawing.current = true;
     startPoint.current = point;
   };
 
-  const handleMouseMove = (event: ReactMouseEvent) => {
+  const handlePointerMove = (event: ReactPointerEvent) => {
     if (!drawing.current) return;
     const point = toCanvasPoint(event);
     const start = startPoint.current;
@@ -280,7 +296,7 @@ export default function AnnotationEditor({
     );
   };
 
-  const handleMouseUp = (event: ReactMouseEvent) => {
+  const handlePointerUp = (event: ReactPointerEvent) => {
     if (!drawing.current) return;
     drawing.current = false;
     const point = toCanvasPoint(event);
@@ -359,6 +375,19 @@ export default function AnnotationEditor({
     setCanRedo(false);
     repaint();
   };
+
+  // Esc cancels the whole editor. The text input stops propagation so its own
+  // Esc only dismisses the draft instead of closing the editor.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   const finish = async () => {
     const canvas = canvasRef.current;
@@ -440,9 +469,9 @@ export default function AnnotationEditor({
         <canvas
           ref={canvasRef}
           className="annotation-canvas"
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
         />
         {textDraft && (
           <input
@@ -457,6 +486,7 @@ export default function AnnotationEditor({
               setTextDraft({ ...textDraft, value: event.target.value })
             }
             onKeyDown={(event) => {
+              event.stopPropagation();
               if (event.key === "Enter") confirmText();
               if (event.key === "Escape") setTextDraft(null);
             }}
