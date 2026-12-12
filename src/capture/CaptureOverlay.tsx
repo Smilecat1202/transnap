@@ -131,6 +131,13 @@ export default function CaptureOverlay() {
     null,
   );
   const magCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  // rAF coalescing for the magnifier: a flood of pointer moves schedules at most
+  // one pixel repaint per display frame. magPointRef holds the latest cursor.
+  const magFrameRef = useRef<number | null>(null);
+  const magPointRef = useRef<{ x: number; y: number } | null>(null);
+  // Latest pointer position regardless of buttons, used to show the magnifier
+  // the instant a tool (e.g. colour picker) is entered without a mouse move.
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   // Physical coordinate and colour of the pixel under the magnifier centre.
   const [pixelInfo, setPixelInfo] = useState<{
     x: number;
@@ -154,6 +161,17 @@ export default function CaptureOverlay() {
   // at most one window-detect and state update per display frame.
   const hoverFrameRef = useRef<number | null>(null);
   const hoverPointRef = useRef<{ x: number; y: number } | null>(null);
+
+  // Cancel any pending magnifier frame and hide it. Declared early so the mount
+  // reset effect below can reference it.
+  const hideMagnifier = useCallback(() => {
+    if (magFrameRef.current !== null) {
+      cancelAnimationFrame(magFrameRef.current);
+      magFrameRef.current = null;
+    }
+    magPointRef.current = null;
+    setMagnifier(null);
+  }, []);
 
   // Overlay windows are created once and kept hidden; frames only exist after a
   // hotkey. Load on mount and reload whenever a fresh session opens, instead of
@@ -183,7 +201,7 @@ export default function CaptureOverlay() {
         setRect(null);
         setImageUrl(null);
         setCopied(false);
-        setMagnifier(null);
+        hideMagnifier();
         setPixelInfo(null);
         setMeasureLine(null);
         measuringRef.current = false;
@@ -217,7 +235,7 @@ export default function CaptureOverlay() {
       setMeta(null);
       setRect(null);
       setImageUrl(null);
-      setMagnifier(null);
+      hideMagnifier();
       setPixelInfo(null);
       setMeasureLine(null);
       measuringRef.current = false;
@@ -233,7 +251,7 @@ export default function CaptureOverlay() {
       void readyPromise.then((unlisten) => unlisten());
       void dismissPromise.then((unlisten) => unlisten());
     };
-  }, []);
+  }, [hideMagnifier]);
 
   // Paint the cached frame once the canvas is mounted and sized. It does not
   // exist during the loading phase, so drawing happens after React commits.
@@ -254,12 +272,16 @@ export default function CaptureOverlay() {
     detectedRef.current = detectedRect;
   }, [detectedRect]);
 
-  // Cancel a pending hover-detect frame if the overlay unmounts mid-flight.
+  // Cancel pending frames (hover detection and magnifier) on unmount.
   useEffect(
     () => () => {
       if (hoverFrameRef.current !== null) {
         cancelAnimationFrame(hoverFrameRef.current);
         hoverFrameRef.current = null;
+      }
+      if (magFrameRef.current !== null) {
+        cancelAnimationFrame(magFrameRef.current);
+        magFrameRef.current = null;
       }
     },
     [],
@@ -337,51 +359,61 @@ export default function CaptureOverlay() {
     [meta],
   );
 
-  // Read the physical pixels around the cursor and paint an enlarged, blocky
-  // preview so the selection edge can be aligned to an exact pixel.
-  const updateMagnifier = useCallback(
-    (clientX: number, clientY: number) => {
-      const current = meta;
-      const data = frameData.current;
-      const canvas = magCanvasRef.current;
-      if (!current || !data || !canvas) return;
-      const context = canvas.getContext("2d");
-      if (!context) return;
+  // Paint the enlarged, blocky pixels around the latest scheduled point. Runs
+  // inside an animation frame so a burst of pointer moves triggers one repaint.
+  const runMagnifier = useCallback(() => {
+    magFrameRef.current = null;
+    const client = magPointRef.current;
+    const current = meta;
+    const data = frameData.current;
+    const canvas = magCanvasRef.current;
+    if (!client || !current || !data || !canvas) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
 
-      const scale = current.scaleFactor;
-      const focusX = Math.round(clientX * scale);
-      const focusY = Math.round(clientY * scale);
-      const half = (MAG_SAMPLE - 1) / 2;
-      const source = data.data;
-      const frameWidth = data.width;
-      const frameHeight = data.height;
+    const scale = current.scaleFactor;
+    const focusX = Math.round(client.x * scale);
+    const focusY = Math.round(client.y * scale);
+    const half = (MAG_SAMPLE - 1) / 2;
+    const source = data.data;
+    const frameWidth = data.width;
+    const frameHeight = data.height;
 
-      for (let dy = -half; dy <= half; dy++) {
-        for (let dx = -half; dx <= half; dx++) {
-          const sx = Math.max(0, Math.min(focusX + dx, frameWidth - 1));
-          const sy = Math.max(0, Math.min(focusY + dy, frameHeight - 1));
-          const offset = (sy * frameWidth + sx) * 4;
-          context.fillStyle = `rgba(${source[offset]},${source[offset + 1]},${source[offset + 2]},${source[offset + 3] / 255})`;
-          context.fillRect(
-            (dx + half) * MAG_ZOOM,
-            (dy + half) * MAG_ZOOM,
-            MAG_ZOOM,
-            MAG_ZOOM,
-          );
-        }
+    for (let dy = -half; dy <= half; dy++) {
+      for (let dx = -half; dx <= half; dx++) {
+        const sx = Math.max(0, Math.min(focusX + dx, frameWidth - 1));
+        const sy = Math.max(0, Math.min(focusY + dy, frameHeight - 1));
+        const offset = (sy * frameWidth + sx) * 4;
+        context.fillStyle = `rgba(${source[offset]},${source[offset + 1]},${source[offset + 2]},${source[offset + 3] / 255})`;
+        context.fillRect(
+          (dx + half) * MAG_ZOOM,
+          (dy + half) * MAG_ZOOM,
+          MAG_ZOOM,
+          MAG_ZOOM,
+        );
       }
+    }
 
-      const px = sampleRgba(data, focusX, focusY);
-      setPixelInfo({ x: focusX, y: focusY, r: px.r, g: px.g, b: px.b });
-      setMagnifier(
-        magnifierPosition(
-          { x: clientX, y: clientY },
-          MAG_SIZE,
-          { width: current.logicalWidth, height: current.logicalHeight },
-        ),
-      );
+    const px = sampleRgba(data, focusX, focusY);
+    setPixelInfo({ x: focusX, y: focusY, r: px.r, g: px.g, b: px.b });
+    setMagnifier(
+      magnifierPosition(
+        client,
+        MAG_SIZE,
+        { width: current.logicalWidth, height: current.logicalHeight },
+      ),
+    );
+  }, [meta]);
+
+  // Record the latest cursor and schedule a repaint for the next frame.
+  const scheduleMagnifier = useCallback(
+    (clientX: number, clientY: number) => {
+      magPointRef.current = { x: clientX, y: clientY };
+      if (magFrameRef.current === null) {
+        magFrameRef.current = requestAnimationFrame(runMagnifier);
+      }
     },
-    [meta],
+    [runMagnifier],
   );
 
   const handlePointerDown = (event: ReactPointerEvent) => {
@@ -410,7 +442,7 @@ export default function CaptureOverlay() {
         }).catch(() => undefined);
         setCopied(true);
         setTimeout(() => {
-          setMagnifier(null);
+          hideMagnifier();
           setPixelInfo(null);
           setCopied(false);
           setPhase("selected");
@@ -466,6 +498,7 @@ export default function CaptureOverlay() {
   const handlePointerMove = (event: ReactPointerEvent) => {
     if (!meta) return;
     if (phase === "annotate") return;
+    lastPointerRef.current = { x: event.clientX, y: event.clientY };
     const bounds = { width: meta.logicalWidth, height: meta.logicalHeight };
 
     const adjust = adjustRef.current;
@@ -480,6 +513,9 @@ export default function CaptureOverlay() {
       } else {
         setRect(resizeRect(adjust.startRect, adjust.handle, pointer, bounds));
       }
+      // Keep the pixel magnifier visible while moving/resizing an existing
+      // selection, matching the new-drag behaviour.
+      scheduleMagnifier(event.clientX, event.clientY);
       return;
     }
 
@@ -494,7 +530,7 @@ export default function CaptureOverlay() {
     if (event.buttons === 0) {
       if (phase === "picking") {
         // Follow the cursor with the magnifier so every pixel can be inspected.
-        updateMagnifier(event.clientX, event.clientY);
+        scheduleMagnifier(event.clientX, event.clientY);
         return;
       }
       if (phase === "selecting" && autoDetect) {
@@ -532,14 +568,14 @@ export default function CaptureOverlay() {
     if (dragging.current) {
       const point = clampPoint(event.clientX, event.clientY);
       setRect(normalize(point.x, point.y));
-      updateMagnifier(event.clientX, event.clientY);
+      scheduleMagnifier(event.clientX, event.clientY);
     }
   };
 
   const handlePointerUp = async (event: ReactPointerEvent) => {
     if (!meta) return;
     if (phase === "annotate") return;
-    setMagnifier(null);
+    hideMagnifier();
 
     // Measuring: finish the drag but keep the ruler on screen for reading.
     if (phase === "measuring") {
@@ -707,6 +743,18 @@ export default function CaptureOverlay() {
     }
   }, [finish]);
 
+  // Copy the recognized OCR text. Declared before the keyboard effect so Enter
+  // in the OCR result can call it.
+  const handleCopyOcr = useCallback(async () => {
+    try {
+      await invoke("copy_text_to_clipboard", { text: ocrText });
+      setOcrCopied(true);
+      setTimeout(() => setOcrCopied(false), 1500);
+    } catch (error) {
+      toast.error(`复制失败：${String(error)}`);
+    }
+  }, [ocrText]);
+
   // Keyboard: Esc cancels, Enter copies, arrows move (Shift resizes) 1 unit.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -722,7 +770,7 @@ export default function CaptureOverlay() {
           return;
         }
         if (phase === "picking" || phase === "measuring") {
-          setMagnifier(null);
+          hideMagnifier();
           setPixelInfo(null);
           setMeasureLine(null);
           measuringRef.current = false;
@@ -735,7 +783,9 @@ export default function CaptureOverlay() {
       if (event.key === "Enter") {
         if (phase === "annotate") return;
         event.preventDefault();
-        void handleCopy();
+        // On the OCR result, Enter copies the recognized text, not the image.
+        if (phase === "ocr-result") void handleCopyOcr();
+        else void handleCopy();
         return;
       }
       // Annotation owns every other key while it is active.
@@ -775,7 +825,17 @@ export default function CaptureOverlay() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [finish, handleCopy, handleNudge, magnifier, pixelInfo, showHex, phase, autoDetect]);
+  }, [
+    finish,
+    handleCopy,
+    handleCopyOcr,
+    handleNudge,
+    magnifier,
+    pixelInfo,
+    showHex,
+    phase,
+    autoDetect,
+  ]);
 
   const handlePin = useCallback(async () => {
     if (!rect || !pngBytes.current || !meta) return;
@@ -846,16 +906,6 @@ export default function CaptureOverlay() {
     }
   }, []);
 
-  const handleCopyOcr = useCallback(async () => {
-    try {
-      await invoke("copy_text_to_clipboard", { text: ocrText });
-      setOcrCopied(true);
-      setTimeout(() => setOcrCopied(false), 1500);
-    } catch (error) {
-      toast.error(`复制失败：${String(error)}`);
-    }
-  }, [ocrText]);
-
   if (phase === "loading") {
     return (
       <div className="capture-loading">
@@ -899,7 +949,7 @@ export default function CaptureOverlay() {
         // Right click cancels without a context menu.
         event.preventDefault();
         if (phase === "picking" || phase === "measuring") {
-          setMagnifier(null);
+          hideMagnifier();
           setPixelInfo(null);
           setMeasureLine(null);
           measuringRef.current = false;
@@ -980,16 +1030,20 @@ export default function CaptureOverlay() {
             <div className="mag-coord">
               ({pixelInfo.x}, {pixelInfo.y})
             </div>
-            <div className="mag-color">
-              <span
-                className="mag-swatch"
-                style={{ background: rgbToHex(pixelInfo.r, pixelInfo.g, pixelInfo.b) }}
-              />
-              {showHex
-                ? rgbToHex(pixelInfo.r, pixelInfo.g, pixelInfo.b)
-                : rgbToText(pixelInfo.r, pixelInfo.g, pixelInfo.b)}
-            </div>
-            <div className="mag-hint">C 复制颜色 · Shift 切换</div>
+            {phase === "picking" && (
+              <>
+                <div className="mag-color">
+                  <span
+                    className="mag-swatch"
+                    style={{ background: rgbToHex(pixelInfo.r, pixelInfo.g, pixelInfo.b) }}
+                  />
+                  {showHex
+                    ? rgbToHex(pixelInfo.r, pixelInfo.g, pixelInfo.b)
+                    : rgbToText(pixelInfo.r, pixelInfo.g, pixelInfo.b)}
+                </div>
+                <div className="mag-hint">C 复制颜色 · Shift 切换</div>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -1098,6 +1152,9 @@ export default function CaptureOverlay() {
             title="取色"
             onClick={() => {
               setPhase("picking");
+              // Show the magnifier at once, without waiting for a mouse move.
+              const point = lastPointerRef.current;
+              if (point) scheduleMagnifier(point.x, point.y);
             }}
           >
             <IconPicker />

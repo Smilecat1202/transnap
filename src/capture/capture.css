@@ -553,3 +553,101 @@ body {
   }
 }
 
+/* ============================================================
+   Dark theme overrides. Light theme keeps the white surfaces above.
+   ============================================================ */
+:root[data-theme="dark"] .capture-toolbar {
+  background: rgba(32, 35, 44, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme="dark"] .capture-toolbar .tool-btn {
+  color: #c2c8d6;
+}
+
+:root[data-theme="dark"] .capture-toolbar .tool-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+:root[data-theme="dark"] .capture-toolbar .tool-btn:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+:root[data-theme="dark"] .capture-toolbar .tool-btn-close {
+  color: #9aa3b2;
+}
+
+:root[data-theme="dark"] .capture-toolbar .tool-btn-close:hover {
+  color: #f08a8a;
+  background: rgba(217, 72, 72, 0.16);
+}
+
+:root[data-theme="dark"] .capture-toolbar-divider {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-theme="dark"] .resize-handle {
+  background: #2a2f3c;
+  border: 1px solid #6b8dff;
+}
+
+:root[data-theme="dark"] .capture-load-error {
+  background: #20232c;
+  color: #f08a8a;
+}
+
+:root[data-theme="dark"] .ocr-panel {
+  background: rgba(32, 35, 44, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme="dark"] .ocr-head h2 {
+  color: #e8ebf2;
+}
+
+:root[data-theme="dark"] .ocr-busy p {
+  color: #c2c8d6;
+}
+
+:root[data-theme="dark"] .ocr-x {
+  color: #9aa3b2;
+}
+
+:root[data-theme="dark"] .ocr-x:hover {
+  color: #f08a8a;
+  background: rgba(217, 72, 72, 0.16);
+}
+
+:root[data-theme="dark"] .ocr-text {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #e8ebf2;
+}
+
+:root[data-theme="dark"] .ocr-text:focus {
+  border-color: #6b8dff;
+  box-shadow: 0 0 0 3px rgba(107, 141, 255, 0.18);
+}
+
+:root[data-theme="dark"] .ocr-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #c2c8d6;
+}
+
+:root[data-theme="dark"] .ocr-btn:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+:root[data-theme="dark"] .ocr-btn.primary {
+  background: #6b8dff;
+  border-color: #6b8dff;
+  color: #fff;
+}
+
+:root[data-theme="dark"] .ocr-btn.primary:hover {
+  background: #5a7df0;
+}
+
