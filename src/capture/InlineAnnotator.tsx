@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   COLORS,
+  MOSAIC_BLOCK_SIZES,
   STROKE_WIDTHS,
   TEXT_SIZES,
   moveShape,
@@ -14,7 +15,6 @@ import {
   type Tool,
 } from "./annotate";
 import {
-  IconSelect,
   IconRect,
   IconEllipse,
   IconArrow,
@@ -35,8 +35,17 @@ interface InlineAnnotatorProps {
   logicalWidth: number;
   logicalHeight: number;
   initialTool: Tool;
-  /** True places the secondary toolbar below the selection, else above it. */
-  placeBelow: boolean;
+  /** Which primary entry opened the annotator; controls the tool set shown. */
+  entry: "annotate" | "mosaic";
+  /** Screen position (logical) of the primary toolbar, used for alignment. */
+  primaryLeft: number;
+  primaryTop: number;
+  primaryHeight: number;
+  /** True when the primary toolbar sits below the selection, else above it. */
+  primaryBelow: boolean;
+  /** Offset of the owning selection from the screen origin (logical). */
+  anchorX: number;
+  anchorY: number;
   /** Logical width of the screen, used to keep the toolbar on screen. */
   screenWidth: number;
   /** Called with the annotated PNG when the user confirms. */
@@ -44,16 +53,23 @@ interface InlineAnnotatorProps {
   onCancel: () => void;
 }
 
-const TOOL_ITEMS: { id: Tool; title: string; Icon: typeof IconRect }[] = [
-  { id: "select", title: "选择", Icon: IconSelect },
+type ToolItem = { id: Tool; title: string; Icon: typeof IconRect };
+
+// Tools exposed by the "annotate" entry. The standalone select/mosaic modes are
+// intentionally omitted: mosaic has its own entry, and shape moving is handled
+// without a dedicated mode.
+const ANNOTATE_TOOLS: ToolItem[] = [
   { id: "rect", title: "矩形", Icon: IconRect },
   { id: "ellipse", title: "椭圆", Icon: IconEllipse },
   { id: "arrow", title: "箭头", Icon: IconArrow },
   { id: "pencil", title: "画笔", Icon: IconPencil },
   { id: "highlight", title: "高亮", Icon: IconHighlight },
-  { id: "mosaic", title: "马赛克", Icon: IconMosaic },
   { id: "number", title: "序号", Icon: IconNumber },
   { id: "text", title: "文字", Icon: IconText },
+];
+
+const MOSAIC_TOOLS: ToolItem[] = [
+  { id: "mosaic", title: "马赛克", Icon: IconMosaic },
 ];
 
 const STROKE_OPTIONS: { id: StrokeWeight; label: string }[] = [
@@ -73,11 +89,18 @@ export default function InlineAnnotator({
   logicalWidth,
   logicalHeight,
   initialTool,
-  placeBelow,
+  entry,
+  primaryLeft,
+  primaryTop,
+  primaryHeight,
+  primaryBelow,
+  anchorX,
+  anchorY,
   screenWidth,
   onFinish,
   onCancel,
 }: InlineAnnotatorProps) {
+  const toolItems = entry === "mosaic" ? MOSAIC_TOOLS : ANNOTATE_TOOLS;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
@@ -102,21 +125,47 @@ export default function InlineAnnotator({
     y: number;
     value: string;
   } | null>(null);
-  const [toolbarLeft, setToolbarLeft] = useState(0);
+  const [toolbarStyle, setToolbarStyle] = useState<{
+    left: number;
+    top: number;
+  }>({ left: 0, top: 0 });
 
-  // Keep the whole toolbar on screen when the selection hugs the right edge.
+  // Align the secondary toolbar flush against the outer edge of the primary
+  // toolbar (below it when the primary is under the selection, above it when it
+  // is over the selection), keeping it inside the screen horizontally.
   useLayoutEffect(() => {
     const el = toolbarRef.current;
     if (!el) return;
-    const overflow = el.offsetWidth - screenWidth;
-    setToolbarLeft(overflow > 0 ? -overflow : 0);
-  }, [screenWidth]);
+    const width = el.offsetWidth;
+    const screenLeft = Math.max(
+      0,
+      Math.min(primaryLeft, screenWidth - width),
+    );
+    const screenTop = primaryBelow
+      ? primaryTop + primaryHeight + 8
+      : primaryTop - 8 - el.offsetHeight;
+    setToolbarStyle({
+      left: screenLeft - anchorX,
+      top: screenTop - anchorY,
+    });
+  }, [
+    entry,
+    primaryLeft,
+    primaryTop,
+    primaryHeight,
+    primaryBelow,
+    anchorX,
+    anchorY,
+    screenWidth,
+  ]);
 
   // Resolve the adjustable stroke width / font size at physical resolution.
   const currentLineWidth = () =>
     Math.max(1, STROKE_WIDTHS[strokeWeight] * scaleRef.current);
   const currentFontSize = () =>
     Math.max(10, TEXT_SIZES[textSize] * scaleRef.current);
+  const currentBlockSize = () =>
+    Math.max(2, MOSAIC_BLOCK_SIZES[strokeWeight] * scaleRef.current);
 
   const repaint = useCallback(() => {
     const canvas = canvasRef.current;
@@ -291,7 +340,7 @@ export default function InlineAnnotator({
         draft = { type: "highlight", ...r };
         break;
       case "mosaic":
-        draft = { type: "mosaic", ...r };
+        draft = { type: "mosaic", ...r, blockSize: currentBlockSize() };
         break;
       case "ellipse":
         draft = { type: "ellipse", ...r, color, lineWidth };
@@ -351,7 +400,7 @@ export default function InlineAnnotator({
         commitShape({ type: "highlight", ...r });
         break;
       case "mosaic":
-        commitShape({ type: "mosaic", ...r });
+        commitShape({ type: "mosaic", ...r, blockSize: currentBlockSize() });
         break;
       case "ellipse":
         commitShape({ type: "ellipse", ...r, color, lineWidth });
@@ -463,12 +512,12 @@ export default function InlineAnnotator({
 
       <div
         ref={toolbarRef}
-        className={`inline-toolbar ${placeBelow ? "below" : "above"}`}
-        style={{ left: toolbarLeft }}
+        className="inline-toolbar"
+        style={toolbarStyle}
         onPointerDown={(event) => event.stopPropagation()}
         onPointerUp={(event) => event.stopPropagation()}
       >
-        {TOOL_ITEMS.map(({ id, title, Icon }) => (
+        {toolItems.map(({ id, title, Icon }) => (
           <button
             key={id}
             type="button"
@@ -479,24 +528,28 @@ export default function InlineAnnotator({
             <Icon />
           </button>
         ))}
-        <span className="inline-divider" />
-        {COLORS.map((value) => (
-          <button
-            key={value}
-            type="button"
-            aria-label={value}
-            className={`color-dot ${color === value ? "active" : ""}`}
-            style={{ background: value }}
-            onClick={() => setColor(value)}
-          />
-        ))}
-        <label className="custom-color" title="自定义颜色">
-          <input
-            type="color"
-            value={/^#[0-9a-f]{6}$/i.test(color) ? color : "#3b82f6"}
-            onChange={(event) => setColor(event.target.value)}
-          />
-        </label>
+        {entry === "annotate" && (
+          <>
+            <span className="inline-divider" />
+            {COLORS.map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-label={value}
+                className={`color-dot ${color === value ? "active" : ""}`}
+                style={{ background: value }}
+                onClick={() => setColor(value)}
+              />
+            ))}
+            <label className="custom-color" title="自定义颜色">
+              <input
+                type="color"
+                value={/^#[0-9a-f]{6}$/i.test(color) ? color : "#3b82f6"}
+                onChange={(event) => setColor(event.target.value)}
+              />
+            </label>
+          </>
+        )}
         <span className="inline-divider" />
         <div className="mini-segmented">
           {STROKE_OPTIONS.map((option) => (
@@ -506,28 +559,34 @@ export default function InlineAnnotator({
               className={
                 strokeWeight === option.id ? "mini-seg active" : "mini-seg"
               }
-              title={`线宽${option.label}`}
+              title={
+                entry === "mosaic"
+                  ? `块大小${option.label}`
+                  : `线宽${option.label}`
+              }
               onClick={() => setStrokeWeight(option.id)}
             >
               {option.label}
             </button>
           ))}
         </div>
-        <div className="mini-segmented">
-          {TEXT_OPTIONS.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className={
-                textSize === option.id ? "mini-seg active" : "mini-seg"
-              }
-              title={`字号${option.label}`}
-              onClick={() => setTextSize(option.id)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+        {entry === "annotate" && (
+          <div className="mini-segmented">
+            {TEXT_OPTIONS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className={
+                  textSize === option.id ? "mini-seg active" : "mini-seg"
+                }
+                title={`字号${option.label}`}
+                onClick={() => setTextSize(option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
         <span className="inline-divider" />
         <button
           type="button"

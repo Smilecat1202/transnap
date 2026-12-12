@@ -61,6 +61,8 @@ interface MosaicShape {
   y: number;
   w: number;
   h: number;
+  /** Edge length of each pixelated cell, in physical pixels. */
+  blockSize: number;
 }
 interface NumberShape {
   type: "number";
@@ -96,7 +98,13 @@ export const COLORS = [
   "#3b82f6",
   "#ffffff",
 ];
-export const MOSAIC_BLOCK = 12;
+/* Mosaic cell sizes in logical pixels; the annotator multiplies them by the
+   canvas scale to reach physical resolution, like stroke widths. */
+export const MOSAIC_BLOCK_SIZES: Record<StrokeWeight, number> = {
+  thin: 8,
+  medium: 14,
+  thick: 24,
+};
 
 /* Adjustable stroke weights, expressed in logical (CSS) pixels. The annotator
    multiplies them by the canvas scale to reach physical resolution. */
@@ -231,10 +239,11 @@ function drawMosaic(
   // Read the whole region once and sample block centres from memory.
   const frame = source.getImageData(x, y, w, h).data;
 
-  for (let bx = 0; bx < w; bx += MOSAIC_BLOCK) {
-    for (let by = 0; by < h; by += MOSAIC_BLOCK) {
-      const bw = Math.min(MOSAIC_BLOCK, w - bx);
-      const bh = Math.min(MOSAIC_BLOCK, h - by);
+  const block = Math.max(2, Math.round(s.blockSize));
+  for (let bx = 0; bx < w; bx += block) {
+    for (let by = 0; by < h; by += block) {
+      const bw = Math.min(block, w - bx);
+      const bh = Math.min(block, h - by);
       const cx = Math.min(bx + (bw >> 1), w - 1);
       const cy = Math.min(by + (bh >> 1), h - 1);
       const offset = (cy * w + cx) * 4;

@@ -292,14 +292,107 @@ pub struct WindowRect {
     pub height: u32,
 }
 
+/// Axis-aligned rectangle in global logical coordinates used for the
+/// occlusion calculation. Coordinates are signed so multi-monitor setups with
+/// negative origins work without special cases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rect {
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+}
+
+impl Rect {
+    fn right(&self) -> i32 {
+        self.x + self.w as i32
+    }
+
+    fn bottom(&self) -> i32 {
+        self.y + self.h as i32
+    }
+
+    fn intersects(&self, other: &Rect) -> bool {
+        self.x < other.right()
+            && other.x < self.right()
+            && self.y < other.bottom()
+            && other.y < self.bottom()
+    }
+
+    /// Return the parts of `self` that lie outside `other` (0–4 rectangles).
+    fn subtract(&self, other: &Rect) -> Vec<Rect> {
+        if !self.intersects(other) {
+            return vec![*self];
+        }
+        let mut out = Vec::with_capacity(4);
+        // Full-width top and bottom strips.
+        if self.y < other.y {
+            out.push(Rect {
+                x: self.x,
+                y: self.y,
+                w: self.w,
+                h: (other.y - self.y) as u32,
+            });
+        }
+        if self.bottom() > other.bottom() {
+            out.push(Rect {
+                x: self.x,
+                y: other.bottom(),
+                w: self.w,
+                h: (self.bottom() - other.bottom()) as u32,
+            });
+        }
+        // The vertical span covered by `other`, used for the side strips.
+        let span_y = self.y.max(other.y);
+        let span_bottom = self.bottom().min(other.bottom());
+        let span_h = (span_bottom - span_y) as u32;
+        if self.x < other.x {
+            out.push(Rect {
+                x: self.x,
+                y: span_y,
+                w: (other.x - self.x) as u32,
+                h: span_h,
+            });
+        }
+        if self.right() > other.right() {
+            out.push(Rect {
+                x: other.right(),
+                y: span_y,
+                w: (self.right() - other.right()) as u32,
+                h: span_h,
+            });
+        }
+        out
+    }
+}
+
+/// True when `candidate` has any area left after every higher window is
+/// subtracted. Windows returned by xcap are ordered front to back, so each
+/// previously accepted rectangle covers the candidate.
+fn is_any_part_visible(candidate: Rect, covered: &[Rect]) -> bool {
+    let mut visible = vec![candidate];
+    for blocker in covered {
+        visible = visible
+            .iter()
+            .flat_map(|piece| piece.subtract(blocker))
+            .collect();
+        if visible.is_empty() {
+            return false;
+        }
+    }
+    true
+}
+
 /// Enumerate visible, normal-level windows so the frontend can highlight the
-/// window under the cursor without a round-trip per mouse move. Our own windows
-/// and minimised/decorative ones are filtered out.
+/// window under the cursor without a round-trip per mouse move. Our own
+/// windows, minimised/decorative ones, and windows fully hidden behind higher
+/// windows are filtered out.
 #[tauri::command]
 pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
     let current_pid = std::process::id();
     let windows = xcap::Window::all().map_err(|error| error.to_string())?;
     let mut rects = Vec::new();
+    let mut covered: Vec<Rect> = Vec::new();
 
     for window in windows {
         if window.pid().map_err(|error| error.to_string())? == current_pid {
@@ -316,6 +409,18 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
         if width < 24 || height < 24 {
             continue;
         }
+        let candidate = Rect {
+            x,
+            y,
+            w: width,
+            h: height,
+        };
+        // A window completely covered by higher windows cannot be seen or
+        // clicked, so it must never be offered for automatic detection.
+        if !is_any_part_visible(candidate, &covered) {
+            continue;
+        }
+        covered.push(candidate);
         rects.push(WindowRect {
             x,
             y,
@@ -350,5 +455,100 @@ mod tests {
         // Smoke test: listing on-screen windows must succeed on this platform.
         let windows = xcap::Window::all().expect("list windows");
         assert!(!windows.is_empty(), "expected at least one window");
+    }
+
+    use super::{Rect, is_any_part_visible};
+
+    fn rect(x: i32, y: i32, w: u32, h: u32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn subtract_disjoint_is_identity() {
+        let a = rect(0, 0, 100, 100);
+        let b = rect(200, 200, 50, 50);
+        assert_eq!(a.subtract(&b), vec![a]);
+    }
+
+    #[test]
+    fn subtract_full_cover_is_empty() {
+        let a = rect(0, 0, 100, 100);
+        let b = rect(0, 0, 100, 100);
+        assert!(a.subtract(&b).is_empty());
+        // A larger blocker also fully covers the smaller rectangle.
+        let b = rect(-20, -20, 200, 200);
+        assert!(a.subtract(&b).is_empty());
+    }
+
+    #[test]
+    fn subtract_partial_cover_preserves_area() {
+        let a = rect(0, 0, 100, 100);
+        let b = rect(50, 50, 100, 100); // covers the bottom-right quadrant
+        let pieces = a.subtract(&b);
+        let remaining: u32 = pieces.iter().map(|p| p.w * p.h).sum();
+        // 10000 total minus the 50x50 overlap.
+        assert_eq!(remaining, 10_000 - 2_500);
+    }
+
+    #[test]
+    fn fully_occluded_window_is_hidden() {
+        let candidate = rect(0, 0, 100, 100);
+        // Two blockers that together cover the whole candidate.
+        let covered = vec![rect(0, 0, 100, 50), rect(0, 50, 100, 50)];
+        assert!(!is_any_part_visible(candidate, &covered));
+    }
+
+    #[test]
+    fn partially_occluded_window_stays_visible() {
+        let candidate = rect(0, 0, 100, 100);
+        let covered = vec![rect(0, 0, 100, 80)];
+        assert!(is_any_part_visible(candidate, &covered));
+    }
+
+    #[test]
+    fn negative_origin_occlusion_works() {
+        // Multi-monitor windows can have negative coordinates.
+        let candidate = rect(-200, -100, 100, 100);
+        let blocker = rect(-200, -100, 100, 100);
+        assert!(!is_any_part_visible(candidate, &[blocker]));
+    }
+
+    #[test]
+    fn real_windows_survive_occlusion_filter() {
+        // Replay the get_window_rects filtering against the live window list.
+        // The filter must never wipe out every on-screen window.
+        let current_pid = std::process::id();
+        let windows = xcap::Window::all().expect("list windows");
+        let mut eligible = 0usize;
+        let mut accepted = 0usize;
+        let mut covered: Vec<Rect> = Vec::new();
+
+        for window in windows {
+            if window.pid().unwrap_or(0) == current_pid {
+                continue;
+            }
+            if window.is_minimized().unwrap_or(false) {
+                continue;
+            }
+            let (x, y, w, h) = (
+                window.x().unwrap(),
+                window.y().unwrap(),
+                window.width().unwrap(),
+                window.height().unwrap(),
+            );
+            if w < 24 || h < 24 {
+                continue;
+            }
+            eligible += 1;
+            let candidate = Rect { x, y, w, h };
+            if is_any_part_visible(candidate, &covered) {
+                covered.push(candidate);
+                accepted += 1;
+            }
+        }
+        println!("eligible={eligible} accepted-after-occlusion={accepted}");
+        assert!(eligible > 0, "expected eligible windows on the desktop");
+        assert!(accepted > 0, "occlusion filter must not hide every window");
+        assert!(accepted <= eligible);
     }
 }

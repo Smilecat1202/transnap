@@ -1069,7 +1069,7 @@ export default function CaptureOverlay() {
         )}
       </div>
 
-      {phase === "annotate" && rect && imageUrl && meta && (
+      {phase === "annotate" && rect && imageUrl && meta && toolbarPlacement && (
         <div
           className="inline-annotator-anchor"
           style={{ left: rect.x, top: rect.y }}
@@ -1079,9 +1079,15 @@ export default function CaptureOverlay() {
             logicalWidth={rect.width}
             logicalHeight={rect.height}
             initialTool={annotateTool.current}
-            placeBelow={
+            entry={annotateTool.current === "mosaic" ? "mosaic" : "annotate"}
+            primaryLeft={toolbarPlacement.left}
+            primaryTop={toolbarPlacement.top}
+            primaryHeight={TOOLBAR_HEIGHT}
+            primaryBelow={
               rect.y + rect.height + TOOLBAR_HEIGHT <= meta.logicalHeight
             }
+            anchorX={rect.x}
+            anchorY={rect.y}
             screenWidth={meta.logicalWidth}
             onFinish={(png) => {
               // Fold the annotated result back into the selection image.
@@ -1143,7 +1149,8 @@ export default function CaptureOverlay() {
 
       {(phase === "selected" ||
         phase === "picking" ||
-        phase === "measuring") &&
+        phase === "measuring" ||
+        phase === "annotate") &&
         toolbarPlacement && (
         <div
           className="capture-toolbar"
@@ -1156,7 +1163,11 @@ export default function CaptureOverlay() {
         >
           <button
             type="button"
-            className="tool-btn"
+            className={`tool-btn ${
+              phase === "annotate" && annotateTool.current === "rect"
+                ? "active"
+                : ""
+            }`}
             title="标注"
             onClick={() => {
               exitSubTools();
@@ -1167,7 +1178,11 @@ export default function CaptureOverlay() {
           </button>
           <button
             type="button"
-            className="tool-btn"
+            className={`tool-btn ${
+              phase === "annotate" && annotateTool.current === "mosaic"
+                ? "active"
+                : ""
+            }`}
             title="马赛克"
             onClick={() => {
               exitSubTools();

@@ -123,14 +123,6 @@
   z-index: 25;
 }
 
-.inline-toolbar.below {
-  top: calc(100% + 8px);
-}
-
-.inline-toolbar.above {
-  bottom: calc(100% + 8px);
-}
-
 .inline-toolbar .tool-btn {
   display: flex;
   align-items: center;
