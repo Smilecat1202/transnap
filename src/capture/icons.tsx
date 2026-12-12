@@ -29,6 +29,14 @@ export function IconAnnotate(props: IconProps) {
   );
 }
 
+export function IconSelect(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 3l7.5 17 2.6-7.2L21 10.5z" />
+    </svg>
+  );
+}
+
 export function IconMosaic(props: IconProps) {
   return (
     <svg {...base(props)}>

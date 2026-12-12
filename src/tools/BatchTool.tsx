@@ -1,5 +1,8 @@
 import { useCallback, useRef, useState } from "react";
+import type { ChangeEvent, DragEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { openPath } from "@tauri-apps/plugin-opener";
+import { toast } from "../components/toast";
 
 interface BatchSummary {
   outputDir: string;
@@ -31,18 +34,37 @@ export default function BatchTool() {
   const [longestEdge, setLongestEdge] = useState(1920);
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<BatchSummary | null>(null);
+  const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
   const handlePick = () => fileInput.current?.click();
 
-  const handleFiles = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const picked = Array.from(event.target.files ?? []);
-    event.target.value = "";
+  // Shared by the file picker and drag-and-drop so both dedupe by name.
+  const appendFiles = (picked: File[]) => {
     setFiles((prev) => {
       const names = new Set(prev.map((file) => file.name));
       return [...prev, ...picked.filter((file) => !names.has(file.name))];
     });
     setSummary(null);
+  };
+
+  const handleFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    appendFiles(picked);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragging(false);
+    const dropped = Array.from(event.dataTransfer.files).filter((file) =>
+      file.type.startsWith("image/"),
+    );
+    if (dropped.length === 0) {
+      toast.error("请拖入图片文件");
+      return;
+    }
+    appendFiles(dropped);
   };
 
   const removeFile = (name: string) =>
@@ -69,10 +91,22 @@ export default function BatchTool() {
         },
       });
       setSummary(result);
+      toast.success(
+        `处理完成：成功 ${result.succeeded.length} 张，失败 ${result.failed.length} 张`,
+      );
+    } catch (error) {
+      toast.error(`处理失败：${String(error)}`);
     } finally {
       setBusy(false);
     }
   }, [files, format, quality, resizeMode, percent, longestEdge]);
+
+  const openOutput = () => {
+    if (!summary) return;
+    openPath(summary.outputDir).catch((error) =>
+      toast.error(`打开失败：${String(error)}`),
+    );
+  };
 
   return (
     <div className="tool-body">
@@ -86,10 +120,20 @@ export default function BatchTool() {
           hidden
           onChange={handleFiles}
         />
+        <div
+          className={`dropzone ${dragging ? "dragging" : ""}`}
+          onClick={handlePick}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={handleDrop}
+        >
+          <p className="dropzone-title">点击添加，或将图片拖到这里</p>
+          <p className="dropzone-desc">支持多张图片批量处理</p>
+        </div>
         <div className="tool-row">
-          <button type="button" className="tool-btn primary" onClick={handlePick}>
-            添加图片
-          </button>
           {files.length > 0 && (
             <button
               type="button"
@@ -174,6 +218,7 @@ export default function BatchTool() {
                   className={resizeMode === value ? "seg active" : "seg"}
                   onClick={() => setResizeMode(value)}
                 >
+
                   {label}
                 </button>
               ))}
@@ -247,6 +292,15 @@ export default function BatchTool() {
             </ul>
           )}
           <p className="tool-desc">输出目录：{summary.outputDir}</p>
+          <div className="tool-row">
+            <button
+              type="button"
+              className="tool-btn primary"
+              onClick={openOutput}
+            >
+              打开输出文件夹
+            </button>
+          </div>
         </section>
       )}
     </div>

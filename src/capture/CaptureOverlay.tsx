@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { toast } from "../components/toast";
 import InlineAnnotator from "./InlineAnnotator";
 import type { OcrBlock } from "./types";
 import type { Tool } from "./annotate";
@@ -534,7 +535,8 @@ export default function CaptureOverlay() {
         // Same region, just corrected: do not add another shelf item.
         setPhase("selected");
       } catch (error) {
-        if (seq === encodeSeq.current) setErrorMessage(String(error));
+        if (seq === encodeSeq.current)
+          toast.error(`生成截图失败：${String(error)}`);
       }
       return;
     }
@@ -560,7 +562,8 @@ export default function CaptureOverlay() {
           setDetectedRect(null);
           setPhase("selected");
         } catch (error) {
-          if (seq === encodeSeq.current) setErrorMessage(String(error));
+          if (seq === encodeSeq.current)
+          toast.error(`生成截图失败：${String(error)}`);
         }
         return;
       }
@@ -582,7 +585,8 @@ export default function CaptureOverlay() {
       // actually copies or saves the final selection.
       setPhase("selected");
     } catch (error) {
-      if (seq === encodeSeq.current) setErrorMessage(String(error));
+      if (seq === encodeSeq.current)
+        toast.error(`生成截图失败：${String(error)}`);
     }
   };
 
@@ -664,8 +668,9 @@ export default function CaptureOverlay() {
       invoke("add_image_item", { png }).catch(() => undefined);
       setCopied(true);
       setTimeout(finish, 450);
-    } catch {
-      // Keep the overlay open if copy failed.
+    } catch (error) {
+      // Keep the overlay open and surface the failure so the user can retry.
+      toast.error(`复制失败：${String(error)}`);
     }
   }, [finish]);
 
@@ -750,8 +755,9 @@ export default function CaptureOverlay() {
         height: rect.height,
       });
       finish();
-    } catch {
-      // Keep the overlay if pinning failed.
+    } catch (error) {
+      // Keep the overlay open and report why pinning failed.
+      toast.error(`贴图失败：${String(error)}`);
     }
   }, [rect, meta, finish]);
 
@@ -771,8 +777,9 @@ export default function CaptureOverlay() {
       });
       // Record the final image the user actually saved.
       invoke("add_image_item", { png }).catch(() => undefined);
-    } catch {
-      // Keep the overlay if saving failed.
+    } catch (error) {
+      // The backend keeps the overlay open on a write failure.
+      toast.error(`保存失败：${String(error)}`);
     }
   }, []);
 
@@ -811,8 +818,8 @@ export default function CaptureOverlay() {
       await invoke("copy_text_to_clipboard", { text: ocrText });
       setOcrCopied(true);
       setTimeout(() => setOcrCopied(false), 1500);
-    } catch {
-      // Keep the panel open if copy failed.
+    } catch (error) {
+      toast.error(`复制失败：${String(error)}`);
     }
   }, [ocrText]);
 
@@ -1165,6 +1172,24 @@ export default function CaptureOverlay() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {copied && (
+        <div className="copy-success">
+          <span className="copy-success-check">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M20 6L9 17l-5-5" />
+            </svg>
+          </span>
+          <span>已复制</span>
         </div>
       )}
     </div>

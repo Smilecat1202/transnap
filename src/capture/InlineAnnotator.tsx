@@ -2,12 +2,19 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   COLORS,
+  STROKE_WIDTHS,
+  TEXT_SIZES,
+  moveShape,
   normRect,
   render,
+  shapeBounds,
   type Shape,
+  type StrokeWeight,
+  type TextSize,
   type Tool,
 } from "./annotate";
 import {
+  IconSelect,
   IconRect,
   IconEllipse,
   IconArrow,
@@ -38,6 +45,7 @@ interface InlineAnnotatorProps {
 }
 
 const TOOL_ITEMS: { id: Tool; title: string; Icon: typeof IconRect }[] = [
+  { id: "select", title: "选择", Icon: IconSelect },
   { id: "rect", title: "矩形", Icon: IconRect },
   { id: "ellipse", title: "椭圆", Icon: IconEllipse },
   { id: "arrow", title: "箭头", Icon: IconArrow },
@@ -46,6 +54,18 @@ const TOOL_ITEMS: { id: Tool; title: string; Icon: typeof IconRect }[] = [
   { id: "mosaic", title: "马赛克", Icon: IconMosaic },
   { id: "number", title: "序号", Icon: IconNumber },
   { id: "text", title: "文字", Icon: IconText },
+];
+
+const STROKE_OPTIONS: { id: StrokeWeight; label: string }[] = [
+  { id: "thin", label: "细" },
+  { id: "medium", label: "中" },
+  { id: "thick", label: "粗" },
+];
+
+const TEXT_OPTIONS: { id: TextSize; label: string }[] = [
+  { id: "small", label: "小" },
+  { id: "medium", label: "中" },
+  { id: "large", label: "大" },
 ];
 
 export default function InlineAnnotator({
@@ -65,11 +85,16 @@ export default function InlineAnnotator({
   const redoRef = useRef<Shape[]>([]);
   const drawing = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
+  const lastPoint = useRef({ x: 0, y: 0 });
   const pencilRef = useRef<{ x: number; y: number }[]>([]);
+  const selectMove = useRef<{ index: number } | null>(null);
   const scaleRef = useRef(1);
 
   const [tool, setTool] = useState<Tool>(initialTool);
   const [color, setColor] = useState(COLORS[0]);
+  const [strokeWeight, setStrokeWeight] = useState<StrokeWeight>("medium");
+  const [textSize, setTextSize] = useState<TextSize>("medium");
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [shapeCount, setShapeCount] = useState(0);
   const [canRedo, setCanRedo] = useState(false);
   const [textDraft, setTextDraft] = useState<{
@@ -87,14 +112,27 @@ export default function InlineAnnotator({
     setToolbarLeft(overflow > 0 ? -overflow : 0);
   }, [screenWidth]);
 
+  // Resolve the adjustable stroke width / font size at physical resolution.
+  const currentLineWidth = () =>
+    Math.max(1, STROKE_WIDTHS[strokeWeight] * scaleRef.current);
+  const currentFontSize = () =>
+    Math.max(10, TEXT_SIZES[textSize] * scaleRef.current);
+
   const repaint = useCallback(() => {
     const canvas = canvasRef.current;
     const base = baseRef.current;
     if (!canvas || !base) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    render(ctx, base, shapesRef.current, canvas.width, canvas.height);
-  }, []);
+    render(
+      ctx,
+      base,
+      shapesRef.current,
+      canvas.width,
+      canvas.height,
+      selectedIndex,
+    );
+  }, [selectedIndex]);
 
   // Load the capture into an offscreen base at natural (physical) resolution.
   useEffect(() => {
@@ -133,14 +171,43 @@ export default function InlineAnnotator({
   const commitShape = (shape: Shape) => {
     shapesRef.current.push(shape);
     redoRef.current = [];
+    setSelectedIndex(null);
     setShapeCount(shapesRef.current.length);
     setCanRedo(false);
     repaint();
   };
 
+  // Find the topmost shape under a point, with a small hit tolerance.
+  const hitTestShape = (point: { x: number; y: number }): number | null => {
+    for (let i = shapesRef.current.length - 1; i >= 0; i--) {
+      const b = shapeBounds(shapesRef.current[i]);
+      if (
+        point.x >= b.x - 5 &&
+        point.x <= b.x + b.w + 5 &&
+        point.y >= b.y - 5 &&
+        point.y <= b.y + b.h + 5
+      ) {
+        return i;
+      }
+    }
+    return null;
+  };
+
   const handlePointerDown = (event: ReactPointerEvent) => {
     if (event.button !== 0 || !baseRef.current) return;
     const point = toCanvasPoint(event);
+
+    if (tool === "select") {
+      const hit = hitTestShape(point);
+      setSelectedIndex(hit);
+      if (hit !== null) {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        drawing.current = true;
+        lastPoint.current = point;
+        selectMove.current = { index: hit };
+      }
+      return;
+    }
 
     if (tool === "number") {
       // Place a self-incrementing badge at the click, without starting a drag.
@@ -151,7 +218,7 @@ export default function InlineAnnotator({
         x: point.x,
         y: point.y,
         value: next,
-        radius: Math.max(12, 16 * scaleRef.current),
+        radius: currentFontSize(),
         color,
       });
       return;
@@ -173,10 +240,25 @@ export default function InlineAnnotator({
   };
 
   const handlePointerMove = (event: ReactPointerEvent) => {
-    if (!drawing.current) return;
     const point = toCanvasPoint(event);
-    const scale = scaleRef.current;
-    const lineWidth = Math.max(2, 3 * scale);
+
+    // Drag the selected shape to move it.
+    if (tool === "select" && drawing.current && selectMove.current) {
+      const dx = point.x - lastPoint.current.x;
+      const dy = point.y - lastPoint.current.y;
+      lastPoint.current = point;
+      const index = selectMove.current.index;
+      shapesRef.current[index] = moveShape(
+        shapesRef.current[index],
+        dx,
+        dy,
+      );
+      repaint();
+      return;
+    }
+
+    if (!drawing.current) return;
+    const lineWidth = currentLineWidth();
 
     if (tool === "pencil") {
       pencilRef.current.push(point);
@@ -231,6 +313,9 @@ export default function InlineAnnotator({
   const handlePointerUp = (event: ReactPointerEvent) => {
     if (!drawing.current) return;
     drawing.current = false;
+    selectMove.current = null;
+
+    if (tool === "select") return;
 
     if (tool === "pencil") {
       const points = pencilRef.current;
@@ -240,7 +325,7 @@ export default function InlineAnnotator({
           type: "pencil",
           points,
           color,
-          lineWidth: Math.max(2, 3 * scaleRef.current),
+          lineWidth: currentLineWidth(),
         });
       } else {
         repaint();
@@ -250,8 +335,7 @@ export default function InlineAnnotator({
 
     const point = toCanvasPoint(event);
     const start = startPoint.current;
-    const scale = scaleRef.current;
-    const lineWidth = Math.max(2, 3 * scale);
+    const lineWidth = currentLineWidth();
     const r = normRect(start.x, start.y, point.x - start.x, point.y - start.y);
 
     if (r.w < 3 || r.h < 3) {
@@ -285,16 +369,36 @@ export default function InlineAnnotator({
         y: textDraft.y,
         text: textDraft.value,
         color,
-        fontSize: Math.max(12, 16 * scaleRef.current),
+        fontSize: currentFontSize(),
       });
     }
     setTextDraft(null);
   };
 
+  // Delete the selected shape with the keyboard.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        tool === "select" &&
+        selectedIndex !== null &&
+        (event.key === "Delete" || event.key === "Backspace")
+      ) {
+        event.preventDefault();
+        shapesRef.current.splice(selectedIndex, 1);
+        setSelectedIndex(null);
+        setShapeCount(shapesRef.current.length);
+        repaint();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [tool, selectedIndex, repaint]);
+
   const undo = () => {
     const shape = shapesRef.current.pop();
     if (shape) {
       redoRef.current.push(shape);
+      setSelectedIndex(null);
       setShapeCount(shapesRef.current.length);
       setCanRedo(true);
       repaint();
@@ -305,6 +409,7 @@ export default function InlineAnnotator({
     const shape = redoRef.current.pop();
     if (shape) {
       shapesRef.current.push(shape);
+      setSelectedIndex(null);
       setShapeCount(shapesRef.current.length);
       setCanRedo(redoRef.current.length > 0);
       repaint();
@@ -385,6 +490,44 @@ export default function InlineAnnotator({
             onClick={() => setColor(value)}
           />
         ))}
+        <label className="custom-color" title="自定义颜色">
+          <input
+            type="color"
+            value={/^#[0-9a-f]{6}$/i.test(color) ? color : "#3b82f6"}
+            onChange={(event) => setColor(event.target.value)}
+          />
+        </label>
+        <span className="inline-divider" />
+        <div className="mini-segmented">
+          {STROKE_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className={
+                strokeWeight === option.id ? "mini-seg active" : "mini-seg"
+              }
+              title={`线宽${option.label}`}
+              onClick={() => setStrokeWeight(option.id)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <div className="mini-segmented">
+          {TEXT_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className={
+                textSize === option.id ? "mini-seg active" : "mini-seg"
+              }
+              title={`字号${option.label}`}
+              onClick={() => setTextSize(option.id)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
         <span className="inline-divider" />
         <button
           type="button"

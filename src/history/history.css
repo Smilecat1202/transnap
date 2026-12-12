@@ -1,22 +1,33 @@
+/* Clipboard history window — glass surface matching the settings pane. */
+
 .history-root {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  background: var(--tn-bg);
+  height: calc(100vh - 20px);
+  margin: 10px;
+  overflow: hidden;
+  border-radius: var(--radius-window);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(var(--glass-blur))
+    saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  box-shadow: var(--glass-lift);
   color: var(--tn-text);
 }
 
+/* Extra top padding clears the overlay title bar's traffic lights. */
 .history-searchbar {
-  padding: 16px 18px 10px;
+  padding: 46px 18px 10px;
 }
 
 .history-searchbar input {
   width: 100%;
   height: 40px;
   padding: 0 14px;
-  border: 1px solid var(--tn-border);
+  border: 1px solid var(--card-border);
   border-radius: 10px;
-  background: var(--tn-card);
+  background: var(--control-bg);
   color: var(--tn-text);
   font-size: 14px;
   outline: none;
@@ -36,9 +47,9 @@
 .history-filters button {
   height: 30px;
   padding: 0 14px;
-  border: 1px solid var(--tn-border);
+  border: 1px solid var(--card-border);
   border-radius: 8px;
-  background: var(--tn-card);
+  background: var(--control-bg);
   color: var(--tn-muted);
   font-size: 12px;
   cursor: pointer;
@@ -66,10 +77,32 @@
   color: var(--tn-muted);
 }
 
+.history-empty-firstrun {
+  margin-top: 64px;
+  padding: 0 24px;
+}
+
+.empty-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--tn-text);
+}
+
+.empty-desc {
+  margin: 0 auto;
+  max-width: 300px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--tn-muted);
+}
+
 .history-item {
-  border: 1px solid var(--tn-border);
+  position: relative;
+  flex: 0 0 auto;
+  border: 1px solid var(--card-border);
   border-radius: 12px;
-  background: var(--tn-card);
+  background: var(--card-bg);
   overflow: hidden;
   cursor: pointer;
 }
@@ -108,11 +141,55 @@
   align-items: center;
   justify-content: space-between;
   padding: 7px 14px;
-  border-top: 1px solid var(--tn-border);
+  border-top: 1px solid var(--card-border);
   font-size: 11px;
   color: var(--tn-muted);
 }
 
 .history-star {
   color: #f5b731;
+}
+
+/* Hover-revealed pin / delete actions. */
+.item-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 6px;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+}
+
+.history-item:hover .item-actions,
+.item-actions:focus-within {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.item-action-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tn-text);
+  background: var(--control-bg);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  cursor: pointer;
+}
+
+.item-action-btn.danger {
+  color: var(--tn-danger);
+}
+
+.item-action-btn.confirm {
+  color: #fff;
+  background: var(--tn-danger);
 }

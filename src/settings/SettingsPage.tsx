@@ -5,6 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import type { AppSettings } from "../capture/types";
 import ShortcutRecorder from "./ShortcutRecorder";
+import { toast } from "../components/toast";
 import "./settings.css";
 
 type TabKey = "capture" | "clipboard" | "ai" | "about";
@@ -71,7 +72,9 @@ export default function SettingsPage() {
   const firstRun = useRef(true);
 
   useEffect(() => {
-    invoke<AppSettings>("get_settings").then(setSettings);
+    invoke<AppSettings>("get_settings")
+      .then(setSettings)
+      .catch((error) => toast.error(`加载设置失败：${String(error)}`));
     isEnabled().then(setAutostart).catch(() => {});
     invoke<boolean>("is_clipboard_watching")
       .then(setWatching)
@@ -89,7 +92,10 @@ export default function SettingsPage() {
     const timer = setTimeout(() => {
       invoke("save_settings", { settings })
         .then(() => setStatus("saved"))
-        .catch(() => setStatus("error"));
+        .catch((error) => {
+          setStatus("error");
+          toast.error(`保存失败：${String(error)}`);
+        });
     }, 400);
     return () => clearTimeout(timer);
   }, [settings]);
@@ -102,41 +108,68 @@ export default function SettingsPage() {
 
   const changeCaptureShortcut = useCallback(
     (captureShortcut: string) => {
+      if (!settings) return;
+      if (
+        captureShortcut === settings.historyShortcut ||
+        captureShortcut === settings.plainTextShortcut
+      ) {
+        toast.error("该快捷键已被其他功能占用");
+        return;
+      }
       invoke("update_shortcut", { shortcut: captureShortcut })
         .then(() => patch({ captureShortcut }))
-        .catch(() => {});
+        .catch((error) => toast.error(`设置失败：${String(error)}`));
     },
-    [patch],
+    [patch, settings],
   );
 
   const changeHistoryShortcut = useCallback(
     (historyShortcut: string) => {
+      if (!settings) return;
+      if (
+        historyShortcut === settings.captureShortcut ||
+        historyShortcut === settings.plainTextShortcut
+      ) {
+        toast.error("该快捷键已被其他功能占用");
+        return;
+      }
       invoke("update_history_shortcut", { shortcut: historyShortcut })
         .then(() => patch({ historyShortcut }))
-        .catch(() => {});
+        .catch((error) => toast.error(`设置失败：${String(error)}`));
     },
-    [patch],
+    [patch, settings],
   );
 
   const changePlainTextShortcut = useCallback(
     (plainTextShortcut: string) => {
+      if (!settings) return;
+      if (
+        plainTextShortcut === settings.captureShortcut ||
+        plainTextShortcut === settings.historyShortcut
+      ) {
+        toast.error("该快捷键已被其他功能占用");
+        return;
+      }
       invoke("update_plain_text_shortcut", { shortcut: plainTextShortcut })
         .then(() => patch({ plainTextShortcut }))
-        .catch(() => {});
+        .catch((error) => toast.error(`设置失败：${String(error)}`));
     },
-    [patch],
+    [patch, settings],
   );
 
   const togglePlainText = (enabled: boolean) => {
     invoke("set_plain_text_enabled", { enabled })
       .then(() => patch({ plainTextEnabled: enabled }))
-      .catch(() => {});
+      .catch((error) => toast.error(`设置失败：${String(error)}`));
   };
 
   const toggleAutostart = (checked: boolean) => {
     setAutostart(checked);
     const action = checked ? enable() : disable();
-    action.catch(() => setAutostart(!checked));
+    action.catch((error) => {
+      setAutostart(!checked);
+      toast.error(`设置失败：${String(error)}`);
+    });
   };
 
   const toggleWatching = (checked: boolean) => {
@@ -144,7 +177,10 @@ export default function SettingsPage() {
     const action = checked
       ? invoke("start_clipboard_watch")
       : invoke("stop_clipboard_watch");
-    action.catch(() => setWatching(!checked));
+    action.catch((error) => {
+      setWatching(!checked);
+      toast.error(`设置失败：${String(error)}`);
+    });
   };
 
   const saveStateText: ReactNode = (
@@ -245,18 +281,11 @@ export default function SettingsPage() {
                       }
                     />
                   </label>
-                  <div
-                    className={
-                      settings.plainTextEnabled
-                        ? "shortcut-recorder"
-                        : "shortcut-recorder disabled"
-                    }
-                  >
-                    <ShortcutRecorder
-                      current={settings.plainTextShortcut}
-                      onChange={changePlainTextShortcut}
-                    />
-                  </div>
+                  <ShortcutRecorder
+                    current={settings.plainTextShortcut}
+                    onChange={changePlainTextShortcut}
+                    disabled={!settings.plainTextEnabled}
+                  />
                 </section>
 
                 <section className="form-card">
@@ -280,8 +309,8 @@ export default function SettingsPage() {
                 <span className="placeholder-badge">即将推出</span>
                 <h2>AI 能力</h2>
                 <p>
-                  截图 OCR、翻译与解释功能正在规划中。当前先把基础截图做扎实，
-                  AI 能力会在后续版本加入。
+                  文字识别（OCR）已在截图与工具中可用。AI 翻译、解释与追问将在后续版本加入，
+                  当前先把基础截图与剪贴板能力做扎实。
                 </p>
               </div>
             )}
@@ -296,7 +325,7 @@ export default function SettingsPage() {
                   </div>
                   <div>
                     <dt>定位</dt>
-                    <dd>跨平台开源截屏工具</dd>
+                    <dd>跨平台开源屏幕效率工具箱</dd>
                   </div>
                   <div>
                     <dt>开源协议</dt>

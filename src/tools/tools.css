@@ -1,20 +1,29 @@
+/* Standalone toolbox window — glass surface matching the settings pane. */
+
 .tools-shell {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  background: var(--tn-bg);
+  height: calc(100vh - 20px);
+  margin: 10px;
+  overflow: hidden;
+  border-radius: var(--radius-window);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(var(--glass-blur))
+    saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  box-shadow: var(--glass-lift);
   color: var(--tn-text);
 }
 
-/* Header with brand and tool tabs. */
+/* Header with tool tabs; left padding clears the native traffic lights. */
 .tools-header {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  padding: 0 12px;
   height: 52px;
-  background: var(--tn-nav-bg);
-  border-bottom: 1px solid var(--tn-border);
+  padding: 0 16px 0 78px;
+  border-bottom: 1px solid var(--nav-separator);
 }
 
 .tools-tabs {
@@ -71,9 +80,10 @@
 
 .tool-card {
   padding: 20px 22px;
-  background: var(--tn-card);
-  border: 1px solid var(--tn-border);
-  border-radius: var(--tn-radius);
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--card-lift);
 }
 
 .tool-card h2 {
@@ -94,8 +104,8 @@
   padding: 11px 13px;
   font-size: 14px;
   color: var(--tn-text);
-  background: var(--tn-bg);
-  border: 1px solid var(--tn-border);
+  background: var(--content-bg);
+  border: 1px solid var(--card-border);
   border-radius: 10px;
   outline: none;
   resize: vertical;
@@ -118,14 +128,14 @@
   font-size: 14px;
   font-weight: 600;
   color: var(--tn-text);
-  background: var(--tn-card);
-  border: 1px solid var(--tn-border);
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
   border-radius: 9px;
   cursor: pointer;
 }
 
 .tool-btn:hover {
-  background: var(--tn-bg);
+  background: var(--card-bg);
 }
 
 .tool-btn:disabled {
@@ -144,6 +154,45 @@
   background: var(--tn-accent);
 }
 
+/* Drag-and-drop zone for batch processing. */
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 34px 20px;
+  border: 1.5px dashed var(--control-border);
+  border-radius: var(--radius-card);
+  background: var(--content-bg);
+  cursor: pointer;
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease;
+}
+
+.dropzone:hover {
+  border-color: var(--tn-accent);
+}
+
+.dropzone.dragging {
+  border-color: var(--tn-accent);
+  background: var(--tn-accent-soft);
+}
+
+.dropzone-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--tn-text);
+}
+
+.dropzone-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--tn-muted);
+}
+
 /* QR preview. */
 .qr-preview {
   margin-top: 16px;
@@ -151,7 +200,7 @@
   height: 220px;
   padding: 12px;
   background: #fff;
-  border: 1px solid var(--tn-border);
+  border: 1px solid var(--card-border);
   border-radius: 12px;
   object-fit: contain;
 }
@@ -176,8 +225,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  background: var(--tn-bg);
-  border: 1px solid var(--tn-border);
+  background: var(--content-bg);
+  border: 1px solid var(--card-border);
   border-radius: 9px;
 }
 
@@ -230,8 +279,8 @@
   align-self: flex-start;
   padding: 3px;
   gap: 2px;
-  background: var(--tn-bg);
-  border: 1px solid var(--tn-border);
+  background: var(--content-bg);
+  border: 1px solid var(--card-border);
   border-radius: 10px;
 }
 
@@ -248,7 +297,7 @@
 
 .seg.active {
   color: var(--tn-text);
-  background: var(--tn-card);
+  background: var(--card-bg);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
@@ -265,8 +314,8 @@
   padding: 8px 10px;
   font-size: 14px;
   color: var(--tn-text);
-  background: var(--tn-bg);
-  border: 1px solid var(--tn-border);
+  background: var(--content-bg);
+  border: 1px solid var(--card-border);
   border-radius: 8px;
   outline: none;
 }
@@ -302,7 +351,7 @@
   line-height: 1.6;
 }
 
-/* Toast. */
+/* Inline flash notice (local to a tool, kept for lightweight feedback). */
 .tool-toast {
   position: fixed;
   left: 50%;

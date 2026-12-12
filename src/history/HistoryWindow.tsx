@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { toast } from "../components/toast";
 import "./history.css";
 
 interface HistoryItem {
@@ -47,14 +48,25 @@ function ResultThumb({ file }: { file: string }) {
 
 export default function HistoryWindow() {
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [results, setResults] = useState<HistoryItem[]>([]);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Debounce the search term so typing does not hit the backend on every key.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query), 280);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   const runSearch = useCallback(() => {
-    invoke<HistoryItem[]>("search_items", { query, kind: filter })
+    invoke<HistoryItem[]>("search_items", {
+      query: debouncedQuery,
+      kind: filter,
+    })
       .then(setResults)
-      .catch(() => {});
-  }, [query, filter]);
+      .catch((error) => toast.error(`加载失败：${String(error)}`));
+  }, [debouncedQuery, filter]);
 
   useEffect(() => {
     runSearch();
@@ -68,31 +80,53 @@ export default function HistoryWindow() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  // Auto-cancel an armed delete confirmation after a short window.
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const timer = setTimeout(() => setConfirmDeleteId(null), 3000);
+    return () => clearTimeout(timer);
+  }, [confirmDeleteId]);
+
   const copyItem = async (item: HistoryItem) => {
     try {
       if (item.kind === "text" && item.text) {
         await navigator.clipboard.writeText(item.text);
       } else if (item.imageFile) {
-        const path = await invoke<string>("image_path", {
-          file: item.imageFile,
-        });
+        const path = await invoke<string>("image_path", { file: item.imageFile });
         const buffer = await (await fetch(convertFileSrc(path))).arrayBuffer();
         // Copy through the Rust backend for reliable image clipboard writes.
         await invoke("copy_png_to_clipboard", {
           png: Array.from(new Uint8Array(buffer)),
         });
       }
+      toast.success("已复制");
     } catch {
-      /* refocus and retry if needed */
+      toast.error("复制失败，请重试");
     }
   };
 
-  const removeItem = async (id: string) => {
+  const togglePin = async (item: HistoryItem) => {
     try {
-      await invoke("delete_item", { id });
+      await invoke("set_item_pinned", { id: item.id, pinned: !item.pinned });
+      toast.success(item.pinned ? "已取消置顶" : "已置顶");
       runSearch();
     } catch {
-      /* ignore */
+      toast.error("操作失败");
+    }
+  };
+
+  const handleDelete = async (item: HistoryItem) => {
+    if (confirmDeleteId !== item.id) {
+      setConfirmDeleteId(item.id);
+      return;
+    }
+    try {
+      await invoke("delete_item", { id: item.id });
+      setConfirmDeleteId(null);
+      toast.success("已删除");
+      runSearch();
+    } catch {
+      toast.error("删除失败");
     }
   };
 
@@ -101,6 +135,9 @@ export default function HistoryWindow() {
     { value: "text", label: "文本" },
     { value: "image", label: "图片" },
   ];
+
+  const isFirstRunEmpty =
+    results.length === 0 && debouncedQuery === "" && filter === "all";
 
   return (
     <div className="history-root">
@@ -126,17 +163,23 @@ export default function HistoryWindow() {
       </div>
 
       <div className="history-list">
-        {results.length === 0 && (
+        {isFirstRunEmpty ? (
+          <div className="history-empty history-empty-firstrun">
+            <p className="empty-title">还没有剪贴板历史</p>
+            <p className="empty-desc">
+              在设置中开启「自动保存剪贴板历史」后，复制的内容会汇总在这里。
+            </p>
+          </div>
+        ) : results.length === 0 ? (
           <div className="history-empty">没有匹配的内容</div>
-        )}
+        ) : null}
 
         {results.map((item) => (
           <div
             key={item.id}
             className="history-item"
             onClick={() => copyItem(item)}
-            onDoubleClick={() => removeItem(item.id)}
-            title="单击复制 · 双击移除"
+            title="单击复制"
           >
             {item.kind === "image" && item.imageFile ? (
               <ResultThumb file={item.imageFile} />
@@ -151,6 +194,35 @@ export default function HistoryWindow() {
                 {item.sourceApp ? ` · ${item.sourceApp}` : ""}
               </span>
               {item.pinned && <span className="history-star">★</span>}
+            </div>
+
+            <div className="item-actions">
+              <button
+                type="button"
+                className="item-action-btn"
+                title={item.pinned ? "取消置顶" : "置顶"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void togglePin(item);
+                }}
+              >
+                {item.pinned ? "已置顶" : "置顶"}
+              </button>
+              <button
+                type="button"
+                className={
+                  confirmDeleteId === item.id
+                    ? "item-action-btn danger confirm"
+                    : "item-action-btn danger"
+                }
+                title={confirmDeleteId === item.id ? "再次点击确认" : "删除"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void handleDelete(item);
+                }}
+              >
+                {confirmDeleteId === item.id ? "确认删除" : "删除"}
+              </button>
             </div>
           </div>
         ))}

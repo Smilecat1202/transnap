@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import QrTool from "./QrTool";
 import BatchTool from "./BatchTool";
 import OcrTool from "./OcrTool";
@@ -19,6 +20,14 @@ function keyFromHash(): ToolKey {
 
 export default function ToolsWindow() {
   const [active, setActive] = useState<ToolKey>(keyFromHash);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") getCurrentWindow().close();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const select = (key: ToolKey) => {
     window.location.hash = `#/tools/${key}`;

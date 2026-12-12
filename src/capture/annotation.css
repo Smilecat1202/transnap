@@ -184,3 +184,60 @@
   margin: 0 3px;
   background: #e2e8f0;
 }
+
+/* Custom color picker: native color input presented as a small swatch. */
+.custom-color {
+  position: relative;
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  margin: 0 2px;
+  border-radius: 50%;
+  border: 2px dashed #94a3b8;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.custom-color input[type="color"] {
+  position: absolute;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  padding: 0;
+  border: none;
+  cursor: pointer;
+}
+
+/* Mini segmented controls for stroke weight and text size. */
+.mini-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  margin: 0 2px;
+  background: #f1f5f9;
+  border-radius: 7px;
+}
+
+.mini-seg {
+  height: 24px;
+  min-width: 26px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mini-seg:hover {
+  color: #1d2433;
+}
+
+.mini-seg.active {
+  color: #3b82f6;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.15);
+}

@@ -6,6 +6,7 @@ import PinWindow from "./pin/PinWindow";
 import ShelfWindow from "./shelf/ShelfWindow";
 import HistoryWindow from "./history/HistoryWindow";
 import ToolsWindow from "./tools/ToolsWindow";
+import "./theme.css";
 import "./index.css";
 
 const hash = window.location.hash;

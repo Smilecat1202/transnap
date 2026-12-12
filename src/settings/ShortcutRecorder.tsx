@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 interface ShortcutRecorderProps {
   current: string;
   onChange: (shortcut: string) => void;
+  disabled?: boolean;
 }
 
 const isMac = /mac/i.test(
@@ -52,11 +53,17 @@ function acceleratorFromEvent(event: KeyboardEvent): string | null {
 export default function ShortcutRecorder({
   current,
   onChange,
+  disabled = false,
 }: ShortcutRecorderProps) {
   const [recording, setRecording] = useState(false);
 
+  // Stop listening immediately if the recorder becomes disabled mid-session.
   useEffect(() => {
-    if (!recording) return;
+    if (disabled) setRecording(false);
+  }, [disabled]);
+
+  useEffect(() => {
+    if (!recording || disabled) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
@@ -72,18 +79,28 @@ export default function ShortcutRecorder({
 
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [recording, onChange]);
+  }, [recording, onChange, disabled]);
 
   return (
-    <div className="shortcut-recorder">
+    <div
+      className={
+        disabled ? "shortcut-recorder disabled" : "shortcut-recorder"
+      }
+    >
       <button
         type="button"
+        disabled={disabled}
         className={recording ? "shortcut-box recording" : "shortcut-box"}
-        onClick={() => setRecording((value) => !value)}
+        onClick={() => {
+          if (disabled) return;
+          setRecording((value) => !value);
+        }}
       >
         {recording ? "请按下快捷键…" : formatAccelerator(current)}
       </button>
-      <div className="shortcut-hint">点击后按下组合键，Esc 取消</div>
+      <div className="shortcut-hint">
+        {disabled ? "启用纯文本粘贴后可设置" : "点击后按下组合键，Esc 取消"}
+      </div>
     </div>
   );
 }

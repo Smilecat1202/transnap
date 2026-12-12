@@ -1,0 +1,103 @@
+/* ============================================================
+   Transnap — shared design tokens (Liquid Glass)
+   Layers: tint · blur+saturate · specular rim · sheen
+   Loaded globally so every window shares the same variables.
+   ============================================================ */
+
+:root {
+  /* Brand / text */
+  --tn-text: #1d2433;
+  --tn-muted: #6b7280;
+  --tn-accent: #3b6cf6;
+  --tn-accent-soft: rgba(59, 108, 246, 0.14);
+  --tn-danger: #d94848;
+
+  /* Primary glass — the whole window pane */
+  --glass-bg: rgba(255, 255, 255, 0.46);
+  --glass-border: rgba(255, 255, 255, 0.5);
+  --glass-blur: 30px;
+  --glass-saturate: 175%;
+  --glass-hairline: rgba(15, 23, 42, 0.06);
+  --glass-rim: rgba(255, 255, 255, 0.4);
+  --glass-rim-top: rgba(255, 255, 255, 0.7);
+  --glass-lift:
+    0 10px 40px rgba(15, 23, 42, 0.12),
+    0 2px 14px rgba(15, 23, 42, 0.07);
+
+  /* Content pane sits a touch more opaque than the see-through nav */
+  --content-bg: rgba(255, 255, 255, 0.22);
+
+  /* Secondary glass — cards float above the pane */
+  --card-bg: rgba(255, 255, 255, 0.55);
+  --card-border: rgba(255, 255, 255, 0.7);
+  --card-hairline: rgba(15, 23, 42, 0.05);
+  --card-rim: rgba(255, 255, 255, 0.5);
+  --card-rim-top: rgba(255, 255, 255, 0.8);
+  --card-lift: 0 6px 18px rgba(15, 23, 42, 0.08);
+
+  /* Control surfaces — nav pills / switches */
+  --control-bg: rgba(255, 255, 255, 0.5);
+  --control-border: rgba(255, 255, 255, 0.7);
+  --nav-separator: rgba(15, 23, 42, 0.08);
+  --track-off: rgba(120, 120, 128, 0.32);
+
+  --radius-window: 22px;
+  --radius-card: 17px;
+  --radius-control: 11px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tn-text: #e8ebf2;
+    --tn-muted: #9aa3b2;
+    --tn-accent: #6b8dff;
+    --tn-accent-soft: rgba(107, 141, 255, 0.18);
+
+    --glass-bg: rgba(22, 24, 31, 0.5);
+    --glass-border: rgba(255, 255, 255, 0.1);
+    --glass-hairline: rgba(255, 255, 255, 0.12);
+    --glass-rim: rgba(255, 255, 255, 0.12);
+    --glass-rim-top: rgba(255, 255, 255, 0.2);
+    --glass-lift:
+      0 12px 42px rgba(0, 0, 0, 0.45),
+      0 2px 14px rgba(0, 0, 0, 0.3);
+
+    --content-bg: rgba(255, 255, 255, 0.04);
+
+    --card-bg: rgba(255, 255, 255, 0.075);
+    --card-border: rgba(255, 255, 255, 0.12);
+    --card-hairline: rgba(255, 255, 255, 0.09);
+    --card-rim: rgba(255, 255, 255, 0.1);
+    --card-rim-top: rgba(255, 255, 255, 0.16);
+    --card-lift: 0 6px 18px rgba(0, 0, 0, 0.3);
+
+    --control-bg: rgba(255, 255, 255, 0.1);
+    --control-border: rgba(255, 255, 255, 0.14);
+    --nav-separator: rgba(255, 255, 255, 0.1);
+    --track-off: rgba(120, 120, 128, 0.32);
+  }
+}
+
+/* Fall back to near-opaque panels when the user reduces transparency */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-bg: rgba(246, 247, 249, 0.97);
+    --content-bg: rgba(255, 255, 255, 0.6);
+    --card-bg: rgba(255, 255, 255, 0.95);
+    --control-bg: rgba(255, 255, 255, 0.9);
+  }
+}
+@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
+  :root {
+    --glass-bg: rgba(24, 26, 33, 0.97);
+    --content-bg: rgba(255, 255, 255, 0.08);
+    --card-bg: rgba(34, 37, 46, 0.95);
+    --control-bg: rgba(48, 52, 63, 0.9);
+  }
+}
+
+/* Transparent windows rely on the page itself having no solid background. */
+html,
+body {
+  background: transparent;
+}

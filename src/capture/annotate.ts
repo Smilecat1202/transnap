@@ -5,6 +5,7 @@
  */
 
 export type Tool =
+  | "select"
   | "rect"
   | "ellipse"
   | "arrow"
@@ -97,6 +98,95 @@ export const COLORS = [
 ];
 export const MOSAIC_BLOCK = 12;
 
+/* Adjustable stroke weights, expressed in logical (CSS) pixels. The annotator
+   multiplies them by the canvas scale to reach physical resolution. */
+export type StrokeWeight = "thin" | "medium" | "thick";
+export const STROKE_WIDTHS: Record<StrokeWeight, number> = {
+  thin: 1.5,
+  medium: 3,
+  thick: 6,
+};
+
+/* Adjustable text sizes for the text and number tools, in logical pixels. */
+export type TextSize = "small" | "medium" | "large";
+export const TEXT_SIZES: Record<TextSize, number> = {
+  small: 12,
+  medium: 16,
+  large: 24,
+};
+
+/* Return the bounding box of a shape in canvas coordinates, used for hit
+   testing when the user selects an already-committed shape. */
+export function shapeBounds(shape: Shape): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+} {
+  switch (shape.type) {
+    case "rect":
+    case "ellipse":
+    case "highlight":
+    case "mosaic":
+      return { x: shape.x, y: shape.y, w: shape.w, h: shape.h };
+    case "number":
+      return {
+        x: shape.x - shape.radius,
+        y: shape.y - shape.radius,
+        w: shape.radius * 2,
+        h: shape.radius * 2,
+      };
+    case "text":
+      return { x: shape.x, y: shape.y, w: 200, h: shape.fontSize * 1.4 };
+    case "arrow":
+      return normRect(
+        shape.x1,
+        shape.y1,
+        shape.x2 - shape.x1,
+        shape.y2 - shape.y1,
+      );
+    case "pencil": {
+      const xs = shape.points.map((p) => p.x);
+      const ys = shape.points.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const minY = Math.min(...ys);
+      return {
+        x: minX,
+        w: Math.max(...xs) - minX,
+        y: minY,
+        h: Math.max(...ys) - minY,
+      };
+    }
+  }
+}
+
+/** Translate a shape by a delta, returning a moved copy. Shapes hold only plain
+    data, so a JSON round trip is a safe deep copy here. */
+export function moveShape(shape: Shape, dx: number, dy: number): Shape {
+  const moved = JSON.parse(JSON.stringify(shape)) as Shape;
+  switch (moved.type) {
+    case "rect":
+    case "ellipse":
+    case "highlight":
+    case "mosaic":
+    case "number":
+    case "text":
+      moved.x += dx;
+      moved.y += dy;
+      break;
+    case "arrow":
+      moved.x1 += dx;
+      moved.y1 += dy;
+      moved.x2 += dx;
+      moved.y2 += dy;
+      break;
+    case "pencil":
+      moved.points = moved.points.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+      break;
+  }
+  return moved;
+}
+
 export function normRect(x: number, y: number, w: number, h: number) {
   return {
     x: Math.min(x, x + w),
@@ -161,6 +251,7 @@ export function render(
   shapes: Shape[],
   canvasWidth: number,
   canvasHeight: number,
+  selectedIndex: number | null = null,
 ) {
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
   ctx.drawImage(base, 0, 0);
@@ -232,6 +323,17 @@ export function render(
         ctx.fillText(shape.text, shape.x, shape.y);
         break;
     }
+    ctx.restore();
+  }
+
+  // Dashed selection outline around the shape the user is editing.
+  if (selectedIndex !== null && shapes[selectedIndex]) {
+    const b = shapeBounds(shapes[selectedIndex]);
+    ctx.save();
+    ctx.strokeStyle = "#3b6cf6";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(b.x - 5, b.y - 5, b.w + 10, b.h + 10);
     ctx.restore();
   }
 }

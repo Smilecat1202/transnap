@@ -119,12 +119,14 @@ fn quick_save_capture(
     png: Vec<u8>,
     default_name: String,
 ) -> Result<String, String> {
-    dismiss_capture(&app);
-    activate_app();
-
     let dir = quick_save_dir(&app)?;
     let path = unique_path(&dir, &default_name);
+    // Write first: a failure keeps the overlay open so the user can retry
+    // instead of silently losing the capture.
     std::fs::write(&path, &png).map_err(|e| e.to_string())?;
+    // Only dismiss the overlay once the file is safely on disk.
+    dismiss_capture(&app);
+    activate_app();
     Ok(path
         .file_name()
         .and_then(|s| s.to_str())
@@ -689,6 +691,27 @@ fn handle_shortcut(
     start_capture(app);
 }
 
+/// Apply the shared translucent glass treatment to a window builder: a
+/// transparent surface and, on macOS, an overlay title bar so the glass pane
+/// extends under the traffic lights. Keeps the native window controls.
+fn apply_glass(
+    builder: WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
+) -> WebviewWindowBuilder<'_, tauri::Wry, AppHandle> {
+    let builder = builder.transparent(true);
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::{LogicalPosition, TitleBarStyle};
+        builder
+            .title_bar_style(TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .traffic_light_position(LogicalPosition::new(18.0, 19.0))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder
+    }
+}
+
 /// Open the clipboard history search window, recreating it if needed.
 pub(crate) fn open_history_window(app: &AppHandle) {
     if let Some(existing) = app.get_webview_window("history") {
@@ -697,11 +720,11 @@ pub(crate) fn open_history_window(app: &AppHandle) {
         return;
     }
 
-    let result = WebviewWindowBuilder::new(
+    let result = apply_glass(WebviewWindowBuilder::new(
         app,
         "history",
         WebviewUrl::App("index.html#/history".into()),
-    )
+    ))
     .title("历史搜索")
     .inner_size(560.0, 620.0)
     .center()
@@ -734,11 +757,11 @@ pub(crate) fn open_tools_window(app: &AppHandle, tab: &str) {
         return;
     }
 
-    let result = WebviewWindowBuilder::new(
+    let result = apply_glass(WebviewWindowBuilder::new(
         app,
         "tools",
         WebviewUrl::App(format!("index.html{route}").into()),
-    )
+    ))
     .title("Transnap 工具箱")
     .inner_size(840.0, 660.0)
     .min_inner_size(680.0, 520.0)
