@@ -627,3 +627,90 @@
 .sleep-reapply {
   margin-top: 12px;
 }
+
+/* ---- Rename tool ---- */
+.rename-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.rename-number {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.rename-number label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--tn-muted);
+}
+
+.rename-number input {
+  width: 72px;
+  padding: 7px 9px;
+  font-size: 13px;
+  color: var(--tn-text);
+  background: var(--content-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+}
+
+.rename-preview-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rename-preview-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--content-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+.rename-preview-list li.unchanged {
+  opacity: 0.55;
+}
+
+.rename-preview-list li.bad {
+  border-color: var(--tn-danger);
+}
+
+.rename-old,
+.rename-new {
+  min-width: 0;
+  word-break: break-all;
+}
+
+.rename-old {
+  flex: 1 1 0;
+  color: var(--tn-muted);
+}
+
+.rename-arrow {
+  flex: 0 0 auto;
+  color: var(--tn-muted);
+}
+
+.rename-new {
+  flex: 1 1 0;
+  font-weight: 600;
+}
+
+.rename-flag {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tn-danger);
+}

@@ -53,6 +53,7 @@
 | F24 | 文本工具箱：JSON、Base64/URL、大小写、简繁 | ✅ | P2 | 纯前端离线，见 tools/text.md |
 | F25 | 安全工具：密码生成 + 文件哈希校验 | ✅ | P2 | 全程本地离线，见 tools/security.md |
 | F26 | 防休眠（咖啡因）：阻止系统/显示器睡眠，可定时 | ✅ | P2 | 本地系统 API，见 tools/sleep.md |
+| F28 | 批量重命名：查找替换/正则/序号/大小写，可预览 | ✅ | P3 | 本地两阶段提交，见 tools/rename.md |
 | F7 | 设置页（截图/剪贴板/AI/关于四类） | ✅ | P1 | AI 区占位 |
 | F8 | 凭据安全（Keychain/Credential Manager） | ✅ | P1 | 不写明文 |
 | F9 | 权限引导 | ✅ | P1 | 屏幕录制授权 |
@@ -108,7 +109,7 @@
 | ~~F25~~ | 密码生成 + 文件哈希校验 | ✅ 已完成 | 已提前交付，见总台账 |
 | ~~F26~~ | 防休眠（咖啡因） | ✅ 已完成 | 已提前交付，见总台账 |
 | F27 | 窗口置顶 | P3 | 让任意窗口保持最前 |
-| F28 | 批量重命名 | P3 | 对标 PowerToys PowerRename |
+| F28 | ~~批量重命名~~ | ✅ | 已完成，见 tools/rename.md |
 | F29 | 窗口分屏布局 | P3 | macOS 对标 Rectangle，Windows 对标 FancyZones |
 
 ---

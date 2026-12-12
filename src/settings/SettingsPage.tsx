@@ -85,6 +85,7 @@ const TOOLBOX: ToolEntry[] = [
   { key: "text", title: "文本工具", desc: "JSON、Base64、大小写、简繁" },
   { key: "security", title: "安全工具", desc: "密码生成、文件哈希校验" },
   { key: "sleep", title: "防休眠", desc: "阻止系统睡眠，可定时" },
+  { key: "rename", title: "批量重命名", desc: "规则化批量改名，可预览" },
   { key: "history", title: "历史记录", desc: "查找复制过的内容" },
   { key: "shelf", title: "置物架", desc: "常驻贴图与片段" },
 ];
@@ -162,6 +163,15 @@ function ToolGlyph({ name }: { name: string }) {
     return (
       <svg {...common}>
         <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z" />
+      </svg>
+    );
+  }
+  if (name === "rename") {
+    return (
+      <svg {...common}>
+        <path d="M14 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <path d="M14 4v4h4" />
+        <path d="M9 14l4-4 2 2-4 4H9z" />
       </svg>
     );
   }

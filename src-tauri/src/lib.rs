@@ -8,6 +8,7 @@ mod ocr;
 mod paste;
 mod pin;
 mod qr;
+mod rename;
 mod secrets;
 mod sleep;
 mod store;
@@ -350,6 +351,7 @@ fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
         "text" => open_tools_window(&app, "text"),
         "security" => open_tools_window(&app, "security"),
         "sleep" => open_tools_window(&app, "sleep"),
+        "rename" => open_tools_window(&app, "rename"),
         other => return Err(format!("未知工具：{other}")),
     }
     Ok(())
@@ -650,6 +652,7 @@ pub fn run() {
             decode_qr,
             save_image_to_pictures,
             process_images,
+            rename::rename_files,
             hashing::hash_file,
             sleep::prevent_sleep,
             sleep::allow_sleep,
@@ -831,6 +834,7 @@ pub(crate) fn open_tools_window(app: &AppHandle, tab: &str) {
         "text" => "#/tools/text",
         "security" => "#/tools/security",
         "sleep" => "#/tools/sleep",
+        "rename" => "#/tools/rename",
         _ => "#/tools/qr",
     };
 

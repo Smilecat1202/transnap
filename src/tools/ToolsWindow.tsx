@@ -6,9 +6,10 @@ import OcrTool from "./OcrTool";
 import TextTool from "./TextTool";
 import SecurityTool from "./SecurityTool";
 import SleepTool from "./SleepTool";
+import RenameTool from "./RenameTool";
 import "./tools.css";
 
-type ToolKey = "qr" | "batch" | "ocr" | "text" | "security" | "sleep";
+type ToolKey = "qr" | "batch" | "ocr" | "text" | "security" | "sleep" | "rename";
 
 const TABS: { key: ToolKey; label: string }[] = [
   { key: "qr", label: "二维码" },
@@ -17,6 +18,7 @@ const TABS: { key: ToolKey; label: string }[] = [
   { key: "text", label: "文本工具" },
   { key: "security", label: "安全工具" },
   { key: "sleep", label: "防休眠" },
+  { key: "rename", label: "批量重命名" },
 ];
 
 function keyFromHash(): ToolKey {
@@ -71,6 +73,7 @@ export default function ToolsWindow() {
         {active === "text" && <TextTool />}
         {active === "security" && <SecurityTool />}
         {active === "sleep" && <SleepTool />}
+        {active === "rename" && <RenameTool />}
       </main>
     </div>
   );
