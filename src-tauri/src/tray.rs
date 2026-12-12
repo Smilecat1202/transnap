@@ -3,6 +3,8 @@ use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{TrayIconBuilder, TrayIconEvent},
 };
+#[cfg(target_os = "macos")]
+use tauri::{LogicalPosition, TitleBarStyle};
 
 const MAIN_WINDOW: &str = "main";
 
@@ -15,11 +17,24 @@ pub(crate) fn open_settings_window(app: &AppHandle) {
         return;
     }
 
-    let result = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
-        .title("Transnap")
-        .inner_size(860.0, 620.0)
-        .min_inner_size(760.0, 560.0)
-        .build();
+    let mut builder =
+        WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
+            .title("Transnap")
+            .inner_size(860.0, 620.0)
+            .min_inner_size(760.0, 560.0)
+            .transparent(true);
+
+    // Keep the native traffic lights but let the HTML glass surface extend
+    // under a transparent title bar (macOS only).
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .title_bar_style(TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .traffic_light_position(LogicalPosition::new(18.0, 19.0));
+    }
+
+    let result = builder.build();
 
     if let Err(error) = result {
         eprintln!("[transnap] failed to recreate settings window: {error}");

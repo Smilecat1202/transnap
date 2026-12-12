@@ -16,7 +16,11 @@
         "width": 860,
         "height": 620,
         "minWidth": 760,
-        "minHeight": 560
+        "minHeight": 560,
+        "transparent": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 18, "y": 19 }
       }
     ],
     "macOSPrivateApi": true,

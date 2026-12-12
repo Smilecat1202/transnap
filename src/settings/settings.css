@@ -1,26 +1,97 @@
+/* ============================================================
+   Transnap — Liquid Glass settings
+   Layers: tint · blur+saturate · specular rim · sheen
+   ============================================================ */
+
 :root {
-  --tn-bg: #f5f6f8;
-  --tn-card: #ffffff;
-  --tn-border: #e4e7ec;
+  /* Brand / text */
   --tn-text: #1d2433;
   --tn-muted: #6b7280;
   --tn-accent: #3b6cf6;
-  --tn-accent-soft: #eaf0ff;
+  --tn-accent-soft: rgba(59, 108, 246, 0.14);
   --tn-danger: #d94848;
-  --tn-radius: 14px;
-  --tn-nav-bg: #ffffff;
+
+  /* Primary glass — the whole window pane */
+  --glass-bg: rgba(255, 255, 255, 0.46);
+  --glass-border: rgba(255, 255, 255, 0.5);
+  --glass-blur: 30px;
+  --glass-saturate: 175%;
+  --glass-hairline: rgba(15, 23, 42, 0.06);
+  --glass-rim: rgba(255, 255, 255, 0.4);
+  --glass-rim-top: rgba(255, 255, 255, 0.7);
+  --glass-lift:
+    0 10px 40px rgba(15, 23, 42, 0.12),
+    0 2px 14px rgba(15, 23, 42, 0.07);
+
+  /* Content pane sits a touch more opaque than the see-through nav */
+  --content-bg: rgba(255, 255, 255, 0.22);
+
+  /* Secondary glass — cards float above the pane */
+  --card-bg: rgba(255, 255, 255, 0.55);
+  --card-border: rgba(255, 255, 255, 0.7);
+  --card-hairline: rgba(15, 23, 42, 0.05);
+  --card-rim: rgba(255, 255, 255, 0.5);
+  --card-rim-top: rgba(255, 255, 255, 0.8);
+  --card-lift: 0 6px 18px rgba(15, 23, 42, 0.08);
+
+  /* Control surfaces — nav pills / switches */
+  --control-bg: rgba(255, 255, 255, 0.5);
+  --control-border: rgba(255, 255, 255, 0.7);
+  --nav-separator: rgba(15, 23, 42, 0.08);
+  --track-off: rgba(120, 120, 128, 0.32);
+
+  --radius-window: 22px;
+  --radius-card: 17px;
+  --radius-control: 11px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --tn-bg: #16181d;
-    --tn-card: #1f232b;
-    --tn-border: #2c313c;
-    --tn-text: #e6e9ef;
+    --tn-text: #e8ebf2;
     --tn-muted: #9aa3b2;
     --tn-accent: #6b8dff;
-    --tn-accent-soft: #24304f;
-    --tn-nav-bg: #1c1f27;
+    --tn-accent-soft: rgba(107, 141, 255, 0.18);
+
+    --glass-bg: rgba(22, 24, 31, 0.5);
+    --glass-border: rgba(255, 255, 255, 0.1);
+    --glass-hairline: rgba(255, 255, 255, 0.12);
+    --glass-rim: rgba(255, 255, 255, 0.12);
+    --glass-rim-top: rgba(255, 255, 255, 0.2);
+    --glass-lift:
+      0 12px 42px rgba(0, 0, 0, 0.45),
+      0 2px 14px rgba(0, 0, 0, 0.3);
+
+    --content-bg: rgba(255, 255, 255, 0.04);
+
+    --card-bg: rgba(255, 255, 255, 0.075);
+    --card-border: rgba(255, 255, 255, 0.12);
+    --card-hairline: rgba(255, 255, 255, 0.09);
+    --card-rim: rgba(255, 255, 255, 0.1);
+    --card-rim-top: rgba(255, 255, 255, 0.16);
+    --card-lift: 0 6px 18px rgba(0, 0, 0, 0.3);
+
+    --control-bg: rgba(255, 255, 255, 0.1);
+    --control-border: rgba(255, 255, 255, 0.14);
+    --nav-separator: rgba(255, 255, 255, 0.1);
+    --track-off: rgba(120, 120, 128, 0.32);
+  }
+}
+
+/* Fall back to near-opaque panels when the user reduces transparency */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-bg: rgba(246, 247, 249, 0.97);
+    --content-bg: rgba(255, 255, 255, 0.6);
+    --card-bg: rgba(255, 255, 255, 0.95);
+    --control-bg: rgba(255, 255, 255, 0.9);
+  }
+}
+@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
+  :root {
+    --glass-bg: rgba(24, 26, 33, 0.97);
+    --content-bg: rgba(255, 255, 255, 0.08);
+    --card-bg: rgba(34, 37, 46, 0.95);
+    --control-bg: rgba(48, 52, 63, 0.9);
   }
 }
 
@@ -32,32 +103,81 @@ html,
 body {
   margin: 0;
   padding: 0;
+  background: transparent;
 }
 
-/* Shell: left navigation + right content */
+/* Shell */
 
 .settings-shell {
-  display: flex;
   height: 100vh;
-  background: var(--tn-bg);
+  padding: 10px;
+  background: transparent;
   color: var(--tn-text);
   font-size: 14px;
 }
 
+.glass-window {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-window);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  box-shadow:
+    0 0 0 0.5px var(--glass-hairline),
+    var(--glass-lift),
+    inset 0 0 0 1px var(--glass-rim),
+    inset 0 1px 1px var(--glass-rim-top);
+}
+
+/* Diagonal sheen across the whole pane */
+.glass-window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.4) 0%,
+    rgba(255, 255, 255, 0.08) 28%,
+    transparent 55%
+  );
+}
+@media (prefers-color-scheme: dark) {
+  .glass-window::after {
+    background: linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.03) 30%,
+      transparent 58%
+    );
+  }
+}
+
+/* Navigation */
+
 .settings-nav {
-  flex: 0 0 176px;
+  position: relative;
+  z-index: 1;
+  flex: 0 0 184px;
   display: flex;
   flex-direction: column;
-  padding: 20px 12px;
-  background: var(--tn-nav-bg);
-  border-right: 1px solid var(--tn-border);
+  padding: 14px 12px 18px;
+  border-right: 1px solid var(--nav-separator);
 }
 
 .settings-brand {
-  padding: 6px 12px 18px;
+  padding: 34px 12px 18px;
   font-size: 17px;
   font-weight: 700;
   letter-spacing: 0.3px;
+  cursor: default;
 }
 
 .settings-nav nav {
@@ -70,40 +190,50 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
-  border: none;
-  border-radius: 10px;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--tn-muted);
   font-size: 14px;
   cursor: pointer;
   text-align: left;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .nav-item:hover {
-  background: var(--tn-bg);
   color: var(--tn-text);
+  background: var(--control-bg);
+  border-color: var(--control-border);
 }
 
 .nav-item.active {
-  background: var(--tn-accent-soft);
   color: var(--tn-accent);
   font-weight: 600;
+  background: var(--control-bg);
+  border-color: var(--control-border);
+  box-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.08),
+    inset 0 1px 1px var(--glass-rim-top);
 }
 
 /* Content */
 
 .settings-content {
+  position: relative;
+  z-index: 1;
   flex: 1;
   overflow-y: auto;
-  padding: 0 28px 36px;
+  padding: 0 28px 32px;
+  background: var(--content-bg);
 }
 
 .content-topbar {
   display: flex;
   justify-content: flex-end;
-  height: 48px;
+  height: 46px;
   align-items: center;
+  cursor: default;
 }
 
 .content-save-state {
@@ -114,7 +244,7 @@ body {
 .card-stack {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
   max-width: 560px;
 }
 
@@ -124,21 +254,31 @@ body {
   color: var(--tn-muted);
 }
 
+/* Glass cards */
+
 .form-card {
-  background: var(--tn-card);
-  border: 1px solid var(--tn-border);
-  border-radius: var(--tn-radius);
-  padding: 22px 24px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-card);
+  padding: 20px 22px;
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: blur(12px) saturate(150%);
+  box-shadow:
+    0 0 0 0.5px var(--card-hairline),
+    var(--card-lift),
+    inset 0 0 0 1px var(--card-rim),
+    inset 0 1px 1px var(--card-rim-top);
 }
 
 .form-card h2 {
   margin: 0 0 6px;
-  font-size: 16px;
+  font-size: 15px;
 }
 
 .card-desc {
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   color: var(--tn-muted);
+  line-height: 1.6;
 }
 
 /* Shortcut recorder */
@@ -157,15 +297,16 @@ body {
 .shortcut-box {
   align-self: flex-start;
   min-width: 180px;
-  padding: 14px 26px;
-  font-size: 24px;
+  padding: 12px 24px;
+  font-size: 22px;
   font-weight: 700;
   letter-spacing: 2px;
   color: var(--tn-accent);
-  background: var(--tn-card);
-  border: 2px dashed var(--tn-accent);
-  border-radius: 12px;
+  background: var(--card-bg);
+  border: 1.5px dashed var(--tn-accent);
+  border-radius: var(--radius-control);
   cursor: pointer;
+  box-shadow: inset 0 1px 1px var(--card-rim-top);
 }
 
 .shortcut-box.recording {
@@ -189,7 +330,7 @@ body {
   color: var(--tn-muted);
 }
 
-/* Toggles */
+/* Toggles — iOS-style glass switches */
 
 .toggle-row {
   display: flex;
@@ -209,11 +350,41 @@ body {
 }
 
 .toggle-row input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  width: 42px;
+  height: 26px;
   margin: 0;
-  accent-color: var(--tn-accent);
+  border-radius: 999px;
+  background: var(--track-off);
+  border: 1px solid var(--control-border);
   cursor: pointer;
+  position: relative;
+  transition: background 0.2s ease;
+}
+
+.toggle-row input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.28),
+    inset 0 1px 1px rgba(255, 255, 255, 0.9);
+  transition: transform 0.2s ease;
+}
+
+.toggle-row input[type="checkbox"]:checked {
+  background: var(--tn-accent);
+}
+
+.toggle-row input[type="checkbox"]:checked::after {
+  transform: translateX(16px);
 }
 
 /* AI placeholder */
@@ -221,11 +392,12 @@ body {
 .placeholder-card {
   max-width: 560px;
   margin-top: 8px;
-  padding: 40px 32px;
-  border: 1px dashed var(--tn-border);
-  border-radius: var(--tn-radius);
-  background: var(--tn-card);
+  padding: 44px 32px;
+  border: 1px dashed var(--control-border);
+  border-radius: var(--radius-card);
+  background: var(--card-bg);
   text-align: center;
+  box-shadow: var(--card-lift);
 }
 
 .placeholder-badge {
@@ -240,7 +412,7 @@ body {
 
 .placeholder-card h2 {
   margin: 16px 0 8px;
-  font-size: 18px;
+  font-size: 17px;
 }
 
 .placeholder-card p {
@@ -264,7 +436,7 @@ body {
 .about-list > div {
   display: flex;
   padding: 11px 0;
-  border-bottom: 1px solid var(--tn-border);
+  border-bottom: 1px solid var(--nav-separator);
 }
 
 .about-list dt {
@@ -284,4 +456,27 @@ body {
   color: var(--tn-muted);
   font-size: 13px;
   line-height: 1.7;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-window,
+  .form-card {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Thin glass scrollbar */
+
+.settings-content::-webkit-scrollbar {
+  width: 8px;
+}
+.settings-content::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--track-off);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.settings-content::-webkit-scrollbar-track {
+  background: transparent;
 }

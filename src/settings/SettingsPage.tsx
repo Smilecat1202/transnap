@@ -157,8 +157,11 @@ export default function SettingsPage() {
 
   return (
     <div className="settings-shell">
+      <div className="glass-window">
       <aside className="settings-nav">
-        <div className="settings-brand">Transnap</div>
+        <div className="settings-brand" data-tauri-drag-region>
+          Transnap
+        </div>
         <nav>
           {TABS.map((item) => (
             <button
@@ -181,7 +184,9 @@ export default function SettingsPage() {
           <div className="settings-loading">加载中…</div>
         ) : (
           <>
-            <div className="content-topbar">{saveStateText}</div>
+            <div className="content-topbar" data-tauri-drag-region>
+              {saveStateText}
+            </div>
 
             {tab === "capture" && (
               <div className="card-stack">
@@ -310,6 +315,7 @@ export default function SettingsPage() {
           </>
         )}
       </main>
+      </div>
     </div>
   );
 }
