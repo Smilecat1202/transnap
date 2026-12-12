@@ -29,10 +29,10 @@ body {
   height: 100%;
   overflow: hidden;
   border-radius: var(--radius-window);
-  background: var(--glass-bg);
+  /* The blur comes from the native NSVisualEffectView applied in Rust; the
+     pane stays transparent so that system material stays visible. */
+  background: transparent;
   border: 1px solid var(--glass-border);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   box-shadow:
     inset 0 0 0 0.5px var(--glass-hairline),
     inset 0 0 0 1px var(--glass-rim),

@@ -57,6 +57,7 @@ futures-util = "0.3.34"
 qrcode = { version = "0.15", default-features = false }
 # QR code decoding over an embedded quirc C library (no extra image version).
 quircs = "0.10.3"
+window-vibrancy = "0.8.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

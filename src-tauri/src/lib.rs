@@ -531,6 +531,9 @@ pub fn run() {
         .manage(clipboard_watch::ClipboardWatcher::default())
         .manage(explain::ExplainState::default())
         .setup(|app| {
+            if let Some(main) = app.get_webview_window("main") {
+                apply_window_material(&main);
+            }
             let settings = config::load(app.handle());
             register_accelerator(app.handle(), &settings.capture_shortcut);
             register_accelerator(app.handle(), &settings.history_shortcut);
@@ -712,6 +715,31 @@ fn apply_glass(
     }
 }
 
+/// Apply the native blurred material behind a window. The page stays
+/// transparent so this system view — rather than CSS — produces the blur.
+/// The `Active` state keeps the material identical on focus and blur.
+fn apply_window_material(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        use window_vibrancy::{NSVisualEffectMaterial, NSVisualEffectState, apply_vibrancy};
+        if let Err(error) = apply_vibrancy(
+            window,
+            NSVisualEffectMaterial::Sidebar,
+            Some(NSVisualEffectState::Active),
+            Some(14.0),
+        ) {
+            eprintln!("[transnap] failed to apply vibrancy: {error}");
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use window_vibrancy::apply_acrylic;
+        if let Err(error) = apply_acrylic(window, Some((255, 255, 255, 80))) {
+            eprintln!("[transnap] failed to apply acrylic: {error}");
+        }
+    }
+}
+
 /// Open the clipboard history search window, recreating it if needed.
 pub(crate) fn open_history_window(app: &AppHandle) {
     if let Some(existing) = app.get_webview_window("history") {
@@ -735,6 +763,7 @@ pub(crate) fn open_history_window(app: &AppHandle) {
 
     match result {
         Ok(window) => {
+            apply_window_material(&window);
             let _ = window.set_focus();
         }
         Err(error) => eprintln!("[transnap] failed to open history window: {error}"),
@@ -768,8 +797,9 @@ pub(crate) fn open_tools_window(app: &AppHandle, tab: &str) {
     .center()
     .build();
 
-    if let Err(error) = result {
-        eprintln!("[transnap] failed to open tools window: {error}");
+    match result {
+        Ok(window) => apply_window_material(&window),
+        Err(error) => eprintln!("[transnap] failed to open tools window: {error}"),
     }
 }
 

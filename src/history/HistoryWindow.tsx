@@ -188,18 +188,25 @@ export default function HistoryWindow() {
             onClick={() => copyItem(item)}
             title="单击复制"
           >
+            <div className="item-header">
+              <span className="item-kind">
+                {item.kind === "image" ? "图片" : "文本"}
+              </span>
+              {item.sourceApp && (
+                <span className="item-source">{item.sourceApp}</span>
+              )}
+            </div>
+
             {item.kind === "image" && item.imageFile ? (
               <ResultThumb file={item.imageFile} />
             ) : (
-              <div className="history-text">
+              <div className="item-body">
                 {item.text ?? item.ocrText ?? ""}
               </div>
             )}
-            <div className="history-meta">
-              <span>
-                {relativeTime(item.createdAt)}
-                {item.sourceApp ? ` · ${item.sourceApp}` : ""}
-              </span>
+
+            <div className="item-footer">
+              <span>{relativeTime(item.createdAt)}</span>
               {item.pinned && <span className="history-star">★</span>}
             </div>
 

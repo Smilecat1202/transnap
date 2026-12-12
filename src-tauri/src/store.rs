@@ -182,7 +182,7 @@ pub fn add_text_item(
 #[tauri::command]
 pub fn search_items(app: AppHandle, query: String, kind: String) -> Vec<HistoryItem> {
     let needle = query.trim().to_lowercase();
-    load_items(&app)
+    let mut results: Vec<HistoryItem> = load_items(&app)
         .into_iter()
         .filter(|item| kind == "all" || item.kind == kind)
         .filter(|item| {
@@ -194,18 +194,26 @@ pub fn search_items(app: AppHandle, query: String, kind: String) -> Vec<HistoryI
                 .filter_map(|value| *value)
                 .any(|value| value.to_lowercase().contains(&needle))
         })
-        .collect()
+        .collect();
+    // Match list_items: pinned first, then newest first.
+    sort_items(&mut results);
+    results
+}
+
+/// Sort pinned items first, then newest first. Shared by every read path.
+fn sort_items(items: &mut [HistoryItem]) {
+    items.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| b.created_at.cmp(&a.created_at))
+    });
 }
 
 /// List items, pinned first then newest first.
 #[tauri::command]
 pub fn list_items(app: AppHandle) -> Vec<HistoryItem> {
     let mut items = load_items(&app);
-    items.sort_by(|a, b| {
-        b.pinned
-            .cmp(&a.pinned)
-            .then_with(|| b.created_at.cmp(&a.created_at))
-    });
+    sort_items(&mut items);
     items
 }
 
