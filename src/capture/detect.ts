@@ -66,3 +66,10 @@ export function detectWindow(
     height: best.height,
   };
 }
+
+/** Whether two rectangles describe the exact same region. */
+export function rectsEqual(a: LocalRect, b: LocalRect): boolean {
+  return (
+    a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+  );
+}

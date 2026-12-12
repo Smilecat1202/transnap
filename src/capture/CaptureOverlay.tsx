@@ -22,7 +22,7 @@ import {
   midpoint,
   type MeasureLine,
 } from "./measure";
-import { detectWindow, type GlobalRect } from "./detect";
+import { detectWindow, rectsEqual, type GlobalRect } from "./detect";
 import {
   IconAnnotate,
   IconMosaic,
@@ -150,6 +150,10 @@ export default function CaptureOverlay() {
   const [detectedRect, setDetectedRect] = useState<LogicalRect | null>(null);
   const detectedRef = useRef<LogicalRect | null>(null);
   const [autoDetect, setAutoDetect] = useState(true);
+  // rAF coalescing for hover detection: a flood of mouse-move events schedules
+  // at most one window-detect and state update per display frame.
+  const hoverFrameRef = useRef<number | null>(null);
+  const hoverPointRef = useRef<{ x: number; y: number } | null>(null);
 
   // Overlay windows are created once and kept hidden; frames only exist after a
   // hotkey. Load on mount and reload whenever a fresh session opens, instead of
@@ -249,6 +253,17 @@ export default function CaptureOverlay() {
   useEffect(() => {
     detectedRef.current = detectedRect;
   }, [detectedRect]);
+
+  // Cancel a pending hover-detect frame if the overlay unmounts mid-flight.
+  useEffect(
+    () => () => {
+      if (hoverFrameRef.current !== null) {
+        cancelAnimationFrame(hoverFrameRef.current);
+        hoverFrameRef.current = null;
+      }
+    },
+    [],
+  );
 
   const finish = useCallback(() => {
     invoke("cancel_capture").catch(() => undefined);
@@ -371,6 +386,9 @@ export default function CaptureOverlay() {
 
   const handlePointerDown = (event: ReactPointerEvent) => {
     if (event.button !== 0 || !meta) return;
+    // The inline annotator owns every pointer event while it is open; letting
+    // these bubble through would tear the annotator down and reset the selection.
+    if (phase === "annotate") return;
     // Route every subsequent pointer event, including a release outside the
     // window, back to this element so the drag can never get stuck.
     event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -447,6 +465,7 @@ export default function CaptureOverlay() {
 
   const handlePointerMove = (event: ReactPointerEvent) => {
     if (!meta) return;
+    if (phase === "annotate") return;
     const bounds = { width: meta.logicalWidth, height: meta.logicalHeight };
 
     const adjust = adjustRef.current;
@@ -479,15 +498,28 @@ export default function CaptureOverlay() {
         return;
       }
       if (phase === "selecting" && autoDetect) {
-        // Detect the window under the cursor (local -> global -> local).
-        const found = detectWindow(
-          windowRects,
-          event.clientX + meta.x,
-          event.clientY + meta.y,
-          meta.x,
-          meta.y,
-        );
-        setDetectedRect(found);
+        // Coalesce detection to one update per frame; the frame callback reads
+        // the latest cursor position, so intermediate moves are never rendered.
+        hoverPointRef.current = { x: event.clientX, y: event.clientY };
+        if (hoverFrameRef.current === null) {
+          hoverFrameRef.current = requestAnimationFrame(() => {
+            hoverFrameRef.current = null;
+            const point = hoverPointRef.current;
+            const screen = meta;
+            if (!point || !screen) return;
+            const found = detectWindow(
+              windowRects,
+              point.x + screen.x,
+              point.y + screen.y,
+              screen.x,
+              screen.y,
+            );
+            // Bail out of the render when the highlighted window is unchanged.
+            setDetectedRect((prev) =>
+              prev && found && rectsEqual(prev, found) ? prev : found,
+            );
+          });
+        }
         return;
       }
       if (rectRef.current && phase === "selected") {
@@ -506,6 +538,7 @@ export default function CaptureOverlay() {
 
   const handlePointerUp = async (event: ReactPointerEvent) => {
     if (!meta) return;
+    if (phase === "annotate") return;
     setMagnifier(null);
 
     // Measuring: finish the drag but keep the ruler on screen for reading.
