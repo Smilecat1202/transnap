@@ -3,7 +3,10 @@
 **Translate + Snap — press a hotkey, snip any region of your screen, and run AI actions on it: translate the text in place, ask what the image means, annotate it, pin it on top, or drop it onto a screen-edge shelf. Built with Tauri 2 and Rust. Open source under the MIT license.**
 
 > Status: v0.1 in active development. No release yet.
-> Docs (Chinese): [Project Plan](docs/PROJECT_PLAN.md) · [Product Requirements](docs/PRD.md) · [Competitive Analysis](docs/competitive-analysis.md) · [Post-capture Actions](docs/post-capture-actions.md) · [Clipboard & Shelf](docs/clipboard-shelf.md) · [Clipboard Research](docs/clipboard-research.md) · [UI Design Drafts](docs/design/README.md)
+>
+> Docs (Chinese): [文档总索引](docs/README.md) · [开发总览](docs/development/README.md) · [发版流程](docs/development/release.md) · [更新日志](CHANGELOG.md) · [UI Design Drafts](docs/design/README.md)
+>
+> Early planning & research: [Project Plan](docs/PROJECT_PLAN.md) · [Product Requirements](docs/PRD.md) · [Competitive Analysis](docs/competitive-analysis.md) · [Post-capture Actions](docs/post-capture-actions.md) · [Clipboard & Shelf](docs/clipboard-shelf.md) · [Clipboard Research](docs/clipboard-research.md)
 
 ## Why Transnap
 

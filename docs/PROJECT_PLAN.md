@@ -1,7 +1,13 @@
 # Transnap 项目规划书
 
-> Transnap = Translate + Snap。开源、跨平台、隐私友好的截屏翻译工具。
-> 最后更新：2026-12-11
+> Transnap = Translate + Snap。开源、跨平台、隐私友好的屏幕效率工具箱。
+> 最后更新：2026-12-12
+
+> **演进说明（先读）**：本文是项目立项时的早期规划，作为决策背景保留；部分内容已被后续实现更新，日常开发以[开发总览](development/README.md)为准。主要变化：
+> - 定位已从单一「截屏翻译工具」扩展为「屏幕效率工具箱」，截图、OCR、剪贴板、贴图、置物架、二维码、批处理等按小工具组织，翻译只是其中之一。
+> - 屏幕捕获在 macOS 上主用 ScreenCaptureKit，xcap 作为回退（见第 3 节）。
+> - 第 5 节目录结构为立项时的设想，与当前实际目录不同，真实结构看[开发总览的目录地图](development/README.md)。
+> - 发版步骤与 CI/Release 以[发版流程](development/release.md)为准。
 
 ## 1. 项目定位
 
@@ -36,7 +42,7 @@
 | 应用框架 | Tauri 2.x + Rust | 团队熟悉、包体小、内存占用低，系统 API 调用能力强 |
 | 前端 | React + TypeScript + Vite | 生态成熟，多窗口（选区/结果/设置）开发简单 |
 | 全局快捷键 | tauri-plugin-global-shortcut | 官方维护，双端行为一致 |
-| 屏幕捕获 | `xcap`（备选 `screenshots`） | 纯 Rust 跨平台截图，覆盖多显示器 |
+| 屏幕捕获 | macOS 主用 ScreenCaptureKit，xcap 作为回退 | 原生抓帧更快（<50ms/屏），xcap 提供跨平台兜底 |
 | 选区交互 | 全屏透明置顶窗口（前端自绘） | 跨平台一致的框选体验，避免各端原生实现差异 |
 | OCR（macOS） | Vision 框架（VNRecognizeTextRequest） | 系统自带、免费、离线、中文准确率高 |
 | OCR（Windows） | Windows.Media.Ocr | 系统自带、免费、离线，Win10 1809+ 可用 |
