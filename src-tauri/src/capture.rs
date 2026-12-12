@@ -207,6 +207,15 @@ fn capture_with_screencapturekit() -> Result<Vec<RawScreen>, String> {
     }
     let content = guard.as_ref().expect("shareable content populated above");
 
+    // Exclude our own process so the just-shown loading overlay (and any other
+    // Transnap window) is never captured into the frame it is about to display.
+    let current_pid = std::process::id() as i32;
+    let applications = content.applications();
+    let own_apps: Vec<_> = applications
+        .iter()
+        .filter(|app| app.process_id() == current_pid)
+        .collect();
+
     let mut screens = Vec::with_capacity(monitors.len());
     for (index, monitor) in monitors.iter().enumerate() {
         let meta = monitor_meta(monitor, index)?;
@@ -222,7 +231,7 @@ fn capture_with_screencapturekit() -> Result<Vec<RawScreen>, String> {
 
         let filter = SCContentFilter::create()
             .with_display(display)
-            .with_excluding_windows(&[])
+            .with_excluding_applications(&own_apps, &[])
             .build()
             .map_err(|e| e.to_string())?;
 
