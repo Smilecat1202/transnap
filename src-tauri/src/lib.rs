@@ -354,6 +354,16 @@ fn copy_as_plain_text() -> Result<String, String> {
     Ok(text)
 }
 
+/// Write an arbitrary string (e.g. a picked HEX/RGB colour) to the clipboard.
+#[tauri::command]
+fn copy_text_to_clipboard(text: String) -> Result<(), String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+    clipboard
+        .set_text(text)
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 /// Register the new accelerator first, then unregister the old one.
 fn replace_shortcut(app: &AppHandle, old: &str, new: &str) -> Result<(), String> {
     let new_parsed: Shortcut = new.parse::<Shortcut>().map_err(|error| error.to_string())?;
@@ -519,6 +529,7 @@ pub fn run() {
             stop_clipboard_watch,
             is_clipboard_watching,
             copy_as_plain_text,
+            copy_text_to_clipboard,
             update_history_shortcut,
             explain::explain_capture
         ])

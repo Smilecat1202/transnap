@@ -12,6 +12,23 @@ import {
   nudgeRect,
 } from "./selection";
 import type { HandleId, Point } from "./selection";
+import { rgbToHex, rgbToText, sampleRgba } from "./color";
+import {
+  formatDistance,
+  formatDelta,
+  midpoint,
+  type MeasureLine,
+} from "./measure";
+import {
+  IconAnnotate,
+  IconMosaic,
+  IconPicker,
+  IconRuler,
+  IconCopy,
+  IconPin,
+  IconSave,
+  IconClose,
+} from "./icons";
 import "./capture.css";
 
 interface ScreenMeta {
@@ -27,7 +44,13 @@ interface ScreenMeta {
   frameUrl: string;
 }
 
-type Phase = "loading" | "selecting" | "selected" | "annotate";
+type Phase =
+  | "loading"
+  | "selecting"
+  | "selected"
+  | "picking"
+  | "measuring"
+  | "annotate";
 
 interface LogicalRect {
   x: number;
@@ -41,7 +64,7 @@ type AdjustState =
   | { mode: "resize"; handle: HandleId; startRect: LogicalRect };
 
 const MIN_SIZE = 3;
-const TOOLBAR_WIDTH = 348;
+const TOOLBAR_WIDTH = 296;
 const TOOLBAR_HEIGHT = 44;
 // Pixel magnifier shown while dragging (QQ/Snipaste style).
 const MAG_ZOOM = 8; // physical pixels are enlarged this many times
@@ -98,6 +121,19 @@ export default function CaptureOverlay() {
     null,
   );
   const magCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Physical coordinate and colour of the pixel under the magnifier centre.
+  const [pixelInfo, setPixelInfo] = useState<{
+    x: number;
+    y: number;
+    r: number;
+    g: number;
+    b: number;
+  } | null>(null);
+  // True shows HEX, false shows RGB; Shift toggles (Snipaste convention).
+  const [showHex, setShowHex] = useState(true);
+  // Active ruler line while the measurement tool is in use.
+  const [measureLine, setMeasureLine] = useState<MeasureLine | null>(null);
+  const measuringRef = useRef(false);
 
   // Overlay windows are created once and kept hidden; frames only exist after a
   // hotkey. Load on mount and reload whenever a fresh session opens, instead of
@@ -128,6 +164,9 @@ export default function CaptureOverlay() {
         setImageUrl(null);
         setCopied(false);
         setMagnifier(null);
+        setPixelInfo(null);
+        setMeasureLine(null);
+        measuringRef.current = false;
         setPhase("selecting");
       } catch (error) {
         const detail = String(error);
@@ -151,6 +190,9 @@ export default function CaptureOverlay() {
       setRect(null);
       setImageUrl(null);
       setMagnifier(null);
+      setPixelInfo(null);
+      setMeasureLine(null);
+      measuringRef.current = false;
       setErrorMessage("");
       setPhase("loading");
     });
@@ -282,6 +324,8 @@ export default function CaptureOverlay() {
         }
       }
 
+      const px = sampleRgba(data, focusX, focusY);
+      setPixelInfo({ x: focusX, y: focusY, r: px.r, g: px.g, b: px.b });
       setMagnifier(
         magnifierPosition(
           { x: clientX, y: clientY },
@@ -301,6 +345,36 @@ export default function CaptureOverlay() {
     encodeSeq.current += 1;
 
     const pointer = { x: event.clientX, y: event.clientY };
+
+    // Picking mode: a left click copies the colour under the cursor and exits.
+    if (phase === "picking") {
+      const data = frameData.current;
+      if (data) {
+        const px = sampleRgba(
+          data,
+          Math.round(event.clientX * meta.scaleFactor),
+          Math.round(event.clientY * meta.scaleFactor),
+        );
+        invoke("copy_text_to_clipboard", {
+          text: rgbToHex(px.r, px.g, px.b),
+        }).catch(() => undefined);
+        setCopied(true);
+        setTimeout(() => {
+          setMagnifier(null);
+          setPixelInfo(null);
+          setCopied(false);
+          setPhase("selected");
+        }, 500);
+      }
+      return;
+    }
+
+    // Measuring mode: each press starts a fresh ruler line.
+    if (phase === "measuring") {
+      measuringRef.current = true;
+      setMeasureLine({ start: pointer, end: pointer });
+      return;
+    }
 
     // An existing selection can be moved or resized; a press outside it starts
     // a fresh rectangle.
@@ -357,11 +431,25 @@ export default function CaptureOverlay() {
       return;
     }
 
-    // Hover with no button pressed: signal what a press at this spot will do.
-    if (event.buttons === 0 && rectRef.current && phase === "selected") {
-      const hit = hitTest({ x: event.clientX, y: event.clientY }, rectRef.current);
-      setHoverCursor(cursorForHit(hit));
+    // Measuring: extend the ruler line while the button is held.
+    if (phase === "measuring" && measuringRef.current) {
+      const point = clampPoint(event.clientX, event.clientY);
+      setMeasureLine((line) => (line ? { ...line, end: point } : line));
       return;
+    }
+
+    // Hover with no button pressed.
+    if (event.buttons === 0) {
+      if (phase === "picking") {
+        // Follow the cursor with the magnifier so every pixel can be inspected.
+        updateMagnifier(event.clientX, event.clientY);
+        return;
+      }
+      if (rectRef.current && phase === "selected") {
+        // Signal what a press at this spot will do.
+        const hit = hitTest({ x: event.clientX, y: event.clientY }, rectRef.current);
+        setHoverCursor(cursorForHit(hit));
+      }
     }
 
     if (dragging.current) {
@@ -374,6 +462,12 @@ export default function CaptureOverlay() {
   const handlePointerUp = async (event: ReactPointerEvent) => {
     if (!meta) return;
     setMagnifier(null);
+
+    // Measuring: finish the drag but keep the ruler on screen for reading.
+    if (phase === "measuring") {
+      measuringRef.current = false;
+      return;
+    }
 
     const adjust = adjustRef.current;
     if (adjust) {
@@ -511,12 +605,34 @@ export default function CaptureOverlay() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        finish();
+        if (phase === "picking" || phase === "measuring") {
+          setMagnifier(null);
+          setPixelInfo(null);
+          setMeasureLine(null);
+          measuringRef.current = false;
+          setPhase("selected");
+        } else {
+          finish();
+        }
         return;
       }
       if (event.key === "Enter") {
         event.preventDefault();
         void handleCopy();
+        return;
+      }
+      // Shift toggles HEX/RGB while the magnifier is on screen.
+      if (event.key === "Shift" && magnifier) {
+        setShowHex((value) => !value);
+        return;
+      }
+      // C copies the colour under the magnifier centre.
+      if (event.key.toLowerCase() === "c" && pixelInfo) {
+        event.preventDefault();
+        const value = showHex
+          ? rgbToHex(pixelInfo.r, pixelInfo.g, pixelInfo.b)
+          : rgbToText(pixelInfo.r, pixelInfo.g, pixelInfo.b);
+        invoke("copy_text_to_clipboard", { text: value }).catch(() => undefined);
         return;
       }
       const arrows: Record<string, [number, number]> = {
@@ -533,7 +649,7 @@ export default function CaptureOverlay() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [finish, handleCopy, handleNudge]);
+  }, [finish, handleCopy, handleNudge, magnifier, pixelInfo, showHex, phase]);
 
   const handlePin = useCallback(async () => {
     if (!rect || !pngBytes.current || !meta) return;
@@ -604,7 +720,12 @@ export default function CaptureOverlay() {
   return (
     <div
       className="capture-root"
-      style={{ cursor: hoverCursor }}
+      style={{
+        cursor:
+          phase === "picking" || phase === "measuring"
+            ? "crosshair"
+            : hoverCursor,
+      }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -623,7 +744,15 @@ export default function CaptureOverlay() {
       onContextMenu={(event) => {
         // Right click cancels without a context menu.
         event.preventDefault();
-        finish();
+        if (phase === "picking" || phase === "measuring") {
+          setMagnifier(null);
+          setPixelInfo(null);
+          setMeasureLine(null);
+          measuringRef.current = false;
+          setPhase("selected");
+        } else {
+          finish();
+        }
       }}
     >
       {/* Frozen frame for this screen, painted at physical resolution */}
@@ -634,13 +763,16 @@ export default function CaptureOverlay() {
         height={meta?.physicalHeight}
       />
 
-      {/* Four dim blocks leave the selection bright (cut-out) */}
-      {dimBlocks.map((block, index) => (
-        <div key={index} className="dim-block" style={block} />
-      ))}
+      {/* Four dim blocks leave the selection bright (cut-out); hidden while
+          picking so the whole screen is visible for colour inspection */}
+      {phase !== "picking" &&
+        phase !== "measuring" &&
+        dimBlocks.map((block, index) => (
+          <div key={index} className="dim-block" style={block} />
+        ))}
 
       {/* Selection border + size bubble */}
-      {rect && meta && (
+      {rect && meta && phase !== "picking" && phase !== "measuring" && (
         <div
           className="selection-border"
           style={{
@@ -672,9 +804,70 @@ export default function CaptureOverlay() {
         className={`magnifier ${magnifier ? "visible" : ""}`}
         style={magnifier ? { left: magnifier.x, top: magnifier.y } : undefined}
       >
-        <canvas ref={magCanvasRef} width={MAG_SIZE} height={MAG_SIZE} />
-        <div className="magnifier-cross" />
+        <div className="magnifier-view">
+          <canvas ref={magCanvasRef} width={MAG_SIZE} height={MAG_SIZE} />
+          <div className="magnifier-cross" />
+        </div>
+        {pixelInfo && (
+          <div className="magnifier-info">
+            <div className="mag-coord">
+              ({pixelInfo.x}, {pixelInfo.y})
+            </div>
+            <div className="mag-color">
+              <span
+                className="mag-swatch"
+                style={{ background: rgbToHex(pixelInfo.r, pixelInfo.g, pixelInfo.b) }}
+              />
+              {showHex
+                ? rgbToHex(pixelInfo.r, pixelInfo.g, pixelInfo.b)
+                : rgbToText(pixelInfo.r, pixelInfo.g, pixelInfo.b)}
+            </div>
+            <div className="mag-hint">C 复制颜色 · Shift 切换</div>
+          </div>
+        )}
       </div>
+
+      {phase === "picking" && (
+        <div className="picking-tip">点击复制该点颜色 · Esc 取消</div>
+      )}
+
+      {phase === "measuring" && measureLine && (
+        <>
+          <svg className="measure-layer">
+            <line
+              x1={measureLine.start.x}
+              y1={measureLine.start.y}
+              x2={measureLine.end.x}
+              y2={measureLine.end.y}
+              className="measure-line"
+            />
+            <circle
+              cx={measureLine.start.x}
+              cy={measureLine.start.y}
+              r={3}
+              className="measure-dot"
+            />
+            <circle
+              cx={measureLine.end.x}
+              cy={measureLine.end.y}
+              r={3}
+              className="measure-dot"
+            />
+          </svg>
+          {(() => {
+            const mid = midpoint(measureLine);
+            return (
+              <div className="measure-label" style={{ left: mid.x, top: mid.y }}>
+                <div className="measure-length">
+                  {formatDistance(measureLine)}
+                </div>
+                <div className="measure-delta">{formatDelta(measureLine)}</div>
+              </div>
+            );
+          })()}
+          <div className="measure-tip">拖动测量距离 · Esc 退出</div>
+        </>
+      )}
 
       {phase === "selected" && toolbarPlacement && (
         <div
@@ -686,29 +879,75 @@ export default function CaptureOverlay() {
           onPointerDown={(event) => event.stopPropagation()}
           onPointerUp={(event) => event.stopPropagation()}
         >
-          <button type="button" onClick={() => openAnnotate("rect")}>
-            标注
-          </button>
-          <button type="button" onClick={() => openAnnotate("mosaic")}>
-            马赛克
-          </button>
-          <span className="capture-toolbar-divider" />
-          <button type="button" onClick={handleCopy}>
-            {copied ? "已复制" : "复制"}
-          </button>
-          <button type="button" onClick={handlePin}>
-            贴图
-          </button>
-          <button type="button" onClick={handleSave}>
-            保存
+          <button
+            type="button"
+            className="tool-btn"
+            title="标注"
+            onClick={() => openAnnotate("rect")}
+          >
+            <IconAnnotate />
           </button>
           <button
             type="button"
-            className="capture-toolbar-close"
+            className="tool-btn"
+            title="马赛克"
+            onClick={() => openAnnotate("mosaic")}
+          >
+            <IconMosaic />
+          </button>
+          <button
+            type="button"
+            className="tool-btn"
+            title="取色"
+            onClick={() => {
+              setPhase("picking");
+            }}
+          >
+            <IconPicker />
+          </button>
+          <button
+            type="button"
+            className="tool-btn"
+            title="测距"
+            onClick={() => {
+              setPhase("measuring");
+            }}
+          >
+            <IconRuler />
+          </button>
+          <span className="capture-toolbar-divider" />
+          <button
+            type="button"
+            className="tool-btn"
+            title={copied ? "已复制" : "复制"}
+            onClick={handleCopy}
+          >
+            <IconCopy />
+          </button>
+          <button
+            type="button"
+            className="tool-btn"
+            title="贴图"
+            onClick={handlePin}
+          >
+            <IconPin />
+          </button>
+          <button
+            type="button"
+            className="tool-btn"
+            title="保存"
+            onClick={handleSave}
+          >
+            <IconSave />
+          </button>
+          <button
+            type="button"
+            className="tool-btn tool-btn-close"
+            title="关闭"
             onClick={finish}
             aria-label="关闭"
           >
-            ×
+            <IconClose />
           </button>
         </div>
       )}
