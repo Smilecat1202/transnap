@@ -10,7 +10,7 @@ import ShortcutRecorder from "./ShortcutRecorder";
 import { toast } from "../components/toast";
 import "./settings.css";
 
-type TabKey = "capture" | "clipboard" | "ai" | "about";
+type TabKey = "toolbox" | "capture" | "clipboard" | "ai" | "about";
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 function Icon({ name }: { name: TabKey }) {
@@ -24,6 +24,16 @@ function Icon({ name }: { name: TabKey }) {
     strokeLinecap: "round" as const,
     strokeLinejoin: "round" as const,
   };
+  if (name === "toolbox") {
+    return (
+      <svg {...common}>
+        <rect x="3" y="3" width="7" height="7" rx="1.6" />
+        <rect x="14" y="3" width="7" height="7" rx="1.6" />
+        <rect x="3" y="14" width="7" height="7" rx="1.6" />
+        <rect x="14" y="14" width="7" height="7" rx="1.6" />
+      </svg>
+    );
+  }
   if (name === "capture") {
     return (
       <svg {...common}>
@@ -58,14 +68,87 @@ function Icon({ name }: { name: TabKey }) {
 }
 
 const TABS: { key: TabKey; label: string }[] = [
+  { key: "toolbox", label: "工具箱" },
   { key: "capture", label: "截图" },
   { key: "clipboard", label: "剪贴板" },
   { key: "ai", label: "AI" },
   { key: "about", label: "关于" },
 ];
 
+type ToolEntry = { key: string; title: string; desc: string };
+
+const TOOLBOX: ToolEntry[] = [
+  { key: "capture", title: "截图", desc: "框选、标注、贴图，松手即复制" },
+  { key: "ocr", title: "文字识别", desc: "提取截图里的文字" },
+  { key: "qr", title: "二维码", desc: "生成与识别二维码" },
+  { key: "batch", title: "图片批处理", desc: "压缩、转格式、改尺寸" },
+  { key: "history", title: "历史记录", desc: "查找复制过的内容" },
+  { key: "shelf", title: "置物架", desc: "常驻贴图与片段" },
+];
+
+function ToolGlyph({ name }: { name: string }) {
+  const common = {
+    width: 22,
+    height: 22,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
+  if (name === "capture") {
+    return (
+      <svg {...common}>
+        <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+    );
+  }
+  if (name === "ocr") {
+    return (
+      <svg {...common}>
+        <path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2" />
+        <path d="M8 10h8M8 14h5" />
+      </svg>
+    );
+  }
+  if (name === "qr") {
+    return (
+      <svg {...common}>
+        <rect x="4" y="4" width="6" height="6" rx="1" />
+        <path d="M14 4h6v6h-6zM4 14h6v6H4z" />
+        <path d="M14 14h2v2h-2zM18 18h2v2h-2z" />
+      </svg>
+    );
+  }
+  if (name === "batch") {
+    return (
+      <svg {...common}>
+        <rect x="3" y="5" width="18" height="14" rx="2" />
+        <path d="M3 10h18M8 5v14" />
+      </svg>
+    );
+  }
+  if (name === "history") {
+    return (
+      <svg {...common}>
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+        <path d="M3 4v4h4" />
+        <path d="M12 8v4l3 2" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M4 4h16v5H4zM4 13h16v7H4z" />
+      <path d="M8 9v4M16 9v4" />
+    </svg>
+  );
+}
+
 export default function SettingsPage() {
-  const [tab, setTab] = useState<TabKey>("capture");
+  const [tab, setTab] = useState<TabKey>("toolbox");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [autostart, setAutostart] = useState(false);
   const [watching, setWatching] = useState(false);
@@ -194,6 +277,12 @@ export default function SettingsPage() {
     void getCurrentWindow().startDragging();
   }, []);
 
+  const launchTool = (key: string) => {
+    invoke("open_tool", { tool: key }).catch((error) =>
+      toast.error(`打开失败：${String(error)}`),
+    );
+  };
+
   const saveStateText: ReactNode = (
     <span className="content-save-state">
       {status === "saving" && "保存中…"}
@@ -205,45 +294,59 @@ export default function SettingsPage() {
   return (
     <div className="settings-shell">
       <div className="glass-window">
-      <aside className="settings-nav">
-        <div
-          className="settings-brand"
+        <header
+          className="app-titlebar"
           data-tauri-drag-region
           onMouseDown={beginDrag}
         >
-          Transnap
-        </div>
-        <nav>
-          {TABS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={
-                tab === item.key ? "nav-item active" : "nav-item"
-              }
-              onClick={() => setTab(item.key)}
-            >
-              <Icon name={item.key} />
-              {item.label}
-            </button>
-          ))}
-        </nav>
-      </aside>
+          <span className="titlebar-brand">Transnap</span>
+          {saveStateText}
+        </header>
 
-      <main className="settings-content">
-        {!settings ? (
-          <div className="settings-loading">加载中…</div>
-        ) : (
-          <>
-            <div
-              className="content-topbar"
-              data-tauri-drag-region
-              onMouseDown={beginDrag}
-            >
-              {saveStateText}
-            </div>
+        <div className="app-body">
+          <aside className="settings-nav">
+            <nav>
+              {TABS.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={tab === item.key ? "nav-item active" : "nav-item"}
+                  onClick={() => setTab(item.key)}
+                >
+                  <Icon name={item.key} />
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+          </aside>
 
-            {tab === "capture" && (
+          <main className="settings-content">
+            {!settings ? (
+              <div className="settings-loading">加载中…</div>
+            ) : (
+              <>
+                {tab === "toolbox" && (
+                  <div className="toolbox-grid">
+                    {TOOLBOX.map((entry) => (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        className="tool-card"
+                        onClick={() => launchTool(entry.key)}
+                      >
+                        <span className="tool-card-icon">
+                          <ToolGlyph name={entry.key} />
+                        </span>
+                        <span className="tool-card-text">
+                          <span className="tool-card-title">{entry.title}</span>
+                          <span className="tool-card-desc">{entry.desc}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {tab === "capture" && (
               <div className="card-stack">
                 <section className="form-card">
                   <h2>外观</h2>
@@ -387,9 +490,10 @@ export default function SettingsPage() {
                 </p>
               </section>
             )}
-          </>
-        )}
-      </main>
+              </>
+            )}
+          </main>
+        </div>
       </div>
     </div>
   );

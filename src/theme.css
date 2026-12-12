@@ -29,6 +29,9 @@
   /* Content pane sits a touch more opaque than the see-through nav */
   --content-bg: rgba(255, 255, 255, 0.3);
 
+  /* Title bar gets a faint stable tint so the title stays readable */
+  --titlebar-bg: rgba(255, 255, 255, 0.42);
+
   /* Secondary glass — cards stay readable above the blurred pane */
   --card-bg: rgba(255, 255, 255, 0.72);
   --card-border: rgba(255, 255, 255, 0.75);
@@ -64,6 +67,8 @@
       0 2px 14px rgba(0, 0, 0, 0.35);
 
     --content-bg: rgba(255, 255, 255, 0.05);
+
+    --titlebar-bg: rgba(255, 255, 255, 0.08);
 
     --card-bg: rgba(255, 255, 255, 0.11);
     --card-border: rgba(255, 255, 255, 0.16);

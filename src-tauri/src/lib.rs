@@ -335,6 +335,21 @@ fn set_native_theme(app: AppHandle, theme: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Open one of the tool windows from the in-app toolbox.
+#[tauri::command]
+fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
+    match tool.as_str() {
+        "capture" => start_capture(&app),
+        "shelf" => open_shelf_window(&app),
+        "history" => open_history_window(&app),
+        "qr" => open_tools_window(&app, "qr"),
+        "batch" => open_tools_window(&app, "batch"),
+        "ocr" => open_tools_window(&app, "ocr"),
+        other => return Err(format!("未知工具：{other}")),
+    }
+    Ok(())
+}
+
 /// List selectable target languages as `(code, display name)` pairs.
 #[tauri::command]
 fn target_languages() -> Vec<(String, String)> {
@@ -631,7 +646,8 @@ pub fn run() {
             save_image_to_pictures,
             process_images,
             explain::explain_capture,
-            set_native_theme
+            set_native_theme,
+            open_tool
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
