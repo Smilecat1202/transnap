@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,6 +12,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "../components/toast";
 import InlineAnnotator from "./InlineAnnotator";
+import ErrorBoundary from "./ErrorBoundary";
 import type { OcrBlock } from "./types";
 import type { Tool } from "./annotate";
 import {
@@ -97,18 +99,23 @@ const ANNOTATE_TOOL_ITEMS: {
   id: Tool;
   title: string;
   Icon: typeof IconRect;
+  group: "shape" | "text" | "cover" | "edit";
 }[] = [
   // Rectangle and ellipse are two shapes of the same tool; the secondary bar
   // switches between them, mirroring Snipaste's combined shape button.
-  { id: "rect", title: "形状", Icon: IconRect },
-  { id: "arrow", title: "箭头", Icon: IconArrow },
-  { id: "pencil", title: "画笔", Icon: IconPencil },
-  { id: "highlight", title: "高亮", Icon: IconHighlight },
-  { id: "number", title: "序号", Icon: IconNumber },
-  { id: "text", title: "文字", Icon: IconText },
-  { id: "mosaic", title: "马赛克", Icon: IconMosaic },
-  { id: "blur", title: "模糊", Icon: IconBlur },
-  { id: "eraser", title: "橡皮擦", Icon: IconEraser },
+  // —— 图形组：形状、箭头、画笔、序号
+  { id: "rect", title: "形状", Icon: IconRect, group: "shape" },
+  { id: "arrow", title: "箭头", Icon: IconArrow, group: "shape" },
+  { id: "pencil", title: "画笔", Icon: IconPencil, group: "shape" },
+  { id: "number", title: "序号", Icon: IconNumber, group: "shape" },
+  // —— 文字组
+  { id: "text", title: "文字", Icon: IconText, group: "text" },
+  // —— 遮盖组：高亮、马赛克、模糊
+  { id: "highlight", title: "高亮", Icon: IconHighlight, group: "cover" },
+  { id: "mosaic", title: "马赛克", Icon: IconMosaic, group: "cover" },
+  { id: "blur", title: "模糊", Icon: IconBlur, group: "cover" },
+  // —— 编辑组
+  { id: "eraser", title: "橡皮擦", Icon: IconEraser, group: "edit" },
 ];
 // Pixel magnifier shown while dragging (QQ/Snipaste style).
 const MAG_ZOOM = 8; // physical pixels are enlarged this many times
@@ -1129,7 +1136,8 @@ export default function CaptureOverlay() {
           className="inline-annotator-anchor"
           style={{ left: rect.x, top: rect.y }}
         >
-          <InlineAnnotator
+          <ErrorBoundary>
+            <InlineAnnotator
             imageUrl={imageUrl}
             logicalWidth={rect.width}
             logicalHeight={rect.height}
@@ -1153,7 +1161,8 @@ export default function CaptureOverlay() {
               setPhase("selected");
             }}
             onCancel={() => setPhase("selected")}
-          />
+            />
+          </ErrorBoundary>
         </div>
       )}
 
@@ -1214,23 +1223,25 @@ export default function CaptureOverlay() {
           onPointerDown={(event) => event.stopPropagation()}
           onPointerUp={(event) => event.stopPropagation()}
         >
-          {ANNOTATE_TOOL_ITEMS.map(({ id, title, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              className={`tool-btn ${
-                phase === "annotate" && annotateTool === id
-                  ? "active"
-                  : ""
-              }`}
-              title={title}
-              onClick={() => {
-                exitSubTools();
-                openAnnotate(id);
-              }}
-            >
-              <Icon />
-            </button>
+          {ANNOTATE_TOOL_ITEMS.map(({ id, title, Icon, group }, index) => (
+            <Fragment key={id}>
+              {index > 0 && group !== ANNOTATE_TOOL_ITEMS[index - 1].group && (
+                <span className="capture-toolbar-divider" />
+              )}
+              <button
+                type="button"
+                className={`tool-btn ${
+                  phase === "annotate" && annotateTool === id ? "active" : ""
+                }`}
+                title={title}
+                onClick={() => {
+                  exitSubTools();
+                  openAnnotate(id);
+                }}
+              >
+                <Icon />
+              </button>
+            </Fragment>
           ))}
           <span className="capture-toolbar-divider" />
           <button

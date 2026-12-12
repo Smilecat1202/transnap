@@ -70,21 +70,25 @@ export function IconHighlight(props: IconProps) {
   );
 }
 
+// Number badge: a circle with an explicit "1" inside, so it reads as a
+// sequence marker rather than a generic circle.
 export function IconNumber(props: IconProps) {
   return (
     <svg {...base(props)}>
       <circle cx="12" cy="12" r="9" />
-      <path d="M10.6 9.4 12 8.4l1.4 1" />
-      <line x1="12" y1="8.6" x2="12" y2="15.6" />
+      <path d="M12 9v7" />
+      <path d="M10.5 10.2 12 9" />
+      <path d="M10 16h4" />
     </svg>
   );
 }
 
+// Text: the standard "T" glyph, instantly recognised as adding text.
 export function IconText(props: IconProps) {
   return (
     <svg {...base(props)}>
-      <path d="M5 5h14" />
-      <line x1="12" y1="5" x2="12" y2="19" />
+      <path d="M5 6h14" />
+      <path d="M12 6v13" />
     </svg>
   );
 }
@@ -121,14 +125,12 @@ export function IconMosaic(props: IconProps) {
   );
 }
 
-// Blur: a solid centre with two softening rings, the standard "out of focus"
-// glyph that reads distinctly from the colour-picker eyedropper.
+// Blur: a water droplet, the conventional "soften / out of focus" glyph,
+// which stays distinct from the colour-picker eyedropper.
 export function IconBlur(props: IconProps) {
   return (
     <svg {...base(props)}>
-      <circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none" />
-      <circle cx="12" cy="12" r="7.5" />
-      <circle cx="12" cy="12" r="10.5" opacity={0.45} />
+      <path d="M12 3s6 6.5 6 10.5a6 6 0 0 1-12 0C6 9.5 12 3 12 3Z" />
     </svg>
   );
 }

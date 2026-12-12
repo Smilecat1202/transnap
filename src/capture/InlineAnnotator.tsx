@@ -51,6 +51,18 @@ const STROKE_OPTIONS: { id: StrokeWeight; label: string }[] = [
   { id: "thick", label: "粗" },
 ];
 
+// A small rubber glyph with a dark outline so it stays visible on both light
+// and dark frames; the hotspot (6,6) sits at the eraser's working corner.
+const ERASER_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+  '<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21Z" ' +
+  'fill="#f1f5f9" stroke="#0f172a" stroke-width="1.6" stroke-linejoin="round"/>' +
+  '<path d="M22 21H7" stroke="#0f172a" stroke-width="1.6"/>' +
+  '<path d="m5 11 9 9" stroke="#0f172a" stroke-width="1.4"/></svg>';
+const ERASER_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  ERASER_SVG,
+)}") 6 6, default`;
+
 const TEXT_OPTIONS: { id: TextSize; label: string }[] = [
   { id: "small", label: "小" },
   { id: "medium", label: "中" },
@@ -434,7 +446,7 @@ export default function InlineAnnotator({
         <canvas
           ref={canvasRef}
           className="annotation-canvas"
-          style={{ cursor: tool === "eraser" ? "default" : "crosshair" }}
+          style={{ cursor: tool === "eraser" ? ERASER_CURSOR : "crosshair" }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
