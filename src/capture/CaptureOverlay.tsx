@@ -126,6 +126,9 @@ export default function CaptureOverlay() {
   const adjustRef = useRef<AdjustState | null>(null);
   // Always mirrors the latest rect so event handlers avoid stale state closures.
   const rectRef = useRef<LogicalRect | null>(null);
+  // Holds the selection before a new drag, so a plain click outside can restore
+  // it instead of leaving an empty, stuck selection.
+  const previousRectRef = useRef<LogicalRect | null>(null);
   const [hoverCursor, setHoverCursor] = useState("crosshair");
   const [magnifier, setMagnifier] = useState<{ x: number; y: number } | null>(
     null,
@@ -483,6 +486,7 @@ export default function CaptureOverlay() {
 
     // Press outside (or no selection yet): draw a new rectangle.
     adjustRef.current = null;
+    previousRectRef.current = rectRef.current;
     dragging.current = true;
     startPoint.current = pointer;
     setDetectedRect(null);
@@ -636,7 +640,15 @@ export default function CaptureOverlay() {
         }
         return;
       }
-      setRect(null);
+      // No detected window: restore the previous selection instead of leaving
+      // an empty rectangle stuck in the selecting phase.
+      const previous = previousRectRef.current;
+      if (previous) {
+        setRect(previous);
+        setPhase("selected");
+      } else {
+        setRect(null);
+      }
       return;
     }
     setRect(region);
@@ -663,6 +675,15 @@ export default function CaptureOverlay() {
     annotateTool.current = tool;
     setPhase("annotate");
   };
+
+  // Clear transient colour-picker / ruler state when switching away from those
+  // sub-modes, so a hidden magnifier or ruler never lingers on the next tool.
+  const exitSubTools = useCallback(() => {
+    hideMagnifier();
+    setPixelInfo(null);
+    setMeasureLine(null);
+    measuringRef.current = false;
+  }, [hideMagnifier]);
 
   // Dim blocks leave the selection bright (cut-out). Before a selection exists
   // a single full-screen block dims everything, so the overlay already reads as
@@ -1120,7 +1141,10 @@ export default function CaptureOverlay() {
         </>
       )}
 
-      {phase === "selected" && toolbarPlacement && (
+      {(phase === "selected" ||
+        phase === "picking" ||
+        phase === "measuring") &&
+        toolbarPlacement && (
         <div
           className="capture-toolbar"
           style={{
@@ -1134,7 +1158,10 @@ export default function CaptureOverlay() {
             type="button"
             className="tool-btn"
             title="标注"
-            onClick={() => openAnnotate("rect")}
+            onClick={() => {
+              exitSubTools();
+              openAnnotate("rect");
+            }}
           >
             <IconAnnotate />
           </button>
@@ -1142,15 +1169,24 @@ export default function CaptureOverlay() {
             type="button"
             className="tool-btn"
             title="马赛克"
-            onClick={() => openAnnotate("mosaic")}
+            onClick={() => {
+              exitSubTools();
+              openAnnotate("mosaic");
+            }}
           >
             <IconMosaic />
           </button>
           <button
             type="button"
-            className="tool-btn"
+            className={`tool-btn ${phase === "picking" ? "active" : ""}`}
             title="取色"
             onClick={() => {
+              // Toggle: clicking the active picker returns to the selection.
+              if (phase === "picking") {
+                exitSubTools();
+                setPhase("selected");
+                return;
+              }
               setPhase("picking");
               // Show the magnifier at once, without waiting for a mouse move.
               const point = lastPointerRef.current;
@@ -1161,9 +1197,15 @@ export default function CaptureOverlay() {
           </button>
           <button
             type="button"
-            className="tool-btn"
+            className={`tool-btn ${phase === "measuring" ? "active" : ""}`}
             title="测距"
             onClick={() => {
+              // Toggle: clicking the active ruler returns to the selection.
+              if (phase === "measuring") {
+                exitSubTools();
+                setPhase("selected");
+                return;
+              }
               setPhase("measuring");
             }}
           >
@@ -1173,7 +1215,10 @@ export default function CaptureOverlay() {
             type="button"
             className="tool-btn"
             title="提取文字"
-            onClick={handleExtractText}
+            onClick={() => {
+              exitSubTools();
+              void handleExtractText();
+            }}
           >
             <IconOcr />
           </button>
@@ -1182,7 +1227,11 @@ export default function CaptureOverlay() {
             type="button"
             className="tool-btn"
             title={copied ? "已复制" : "复制"}
-            onClick={handleCopy}
+            onClick={() => {
+              exitSubTools();
+              setPhase("selected");
+              void handleCopy();
+            }}
           >
             <IconCopy />
           </button>
@@ -1190,7 +1239,11 @@ export default function CaptureOverlay() {
             type="button"
             className="tool-btn"
             title="贴图"
-            onClick={handlePin}
+            onClick={() => {
+              exitSubTools();
+              setPhase("selected");
+              void handlePin();
+            }}
           >
             <IconPin />
           </button>
@@ -1198,7 +1251,10 @@ export default function CaptureOverlay() {
             type="button"
             className="tool-btn"
             title="保存"
-            onClick={handleSave}
+            onClick={() => {
+              exitSubTools();
+              void handleSave();
+            }}
           >
             <IconSave />
           </button>
