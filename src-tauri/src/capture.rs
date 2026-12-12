@@ -286,6 +286,47 @@ pub fn get_capture_meta(
         .ok_or_else(|| "capture frame is not ready; invoke the shortcut again".to_string())
 }
 
+/// A top-level window rectangle in global logical coordinates, used for the
+/// Snipaste-style automatic window detection on entry.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Enumerate visible, normal-level windows so the frontend can highlight the
+/// window under the cursor without a round-trip per mouse move. Our own windows
+/// and minimised/decorative ones are filtered out.
+#[tauri::command]
+pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
+    let current_pid = std::process::id();
+    let windows = xcap::Window::all().map_err(|error| error.to_string())?;
+    let mut rects = Vec::new();
+
+    for window in windows {
+        if window.pid().map_err(|error| error.to_string())? == current_pid {
+            continue;
+        }
+        if window.is_minimized().unwrap_or(false) {
+            continue;
+        }
+        let x = window.x().map_err(|error| error.to_string())?;
+        let y = window.y().map_err(|error| error.to_string())?;
+        let width = window.width().map_err(|error| error.to_string())?;
+        let height = window.height().map_err(|error| error.to_string())?;
+        // Skip tiny decorative/helper windows that are not useful to capture.
+        if width < 24 || height < 24 {
+            continue;
+        }
+        rects.push(WindowRect { x, y, width, height });
+    }
+
+    Ok(rects)
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_frame_index;
@@ -302,5 +343,12 @@ mod tests {
         assert_eq!(parse_frame_index("/other/1"), None);
         assert_eq!(parse_frame_index("/frame/"), None);
         assert_eq!(parse_frame_index("/frame/abc"), None);
+    }
+
+    #[test]
+    fn window_enumeration_works() {
+        // Smoke test: listing on-screen windows must succeed on this platform.
+        let windows = xcap::Window::all().expect("list windows");
+        assert!(!windows.is_empty(), "expected at least one window");
     }
 }

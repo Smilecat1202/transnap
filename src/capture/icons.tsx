@@ -98,3 +98,83 @@ export function IconClose(props: IconProps) {
     </svg>
   );
 }
+
+export function IconRect(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="3" y="5" width="18" height="14" rx="1" />
+    </svg>
+  );
+}
+
+export function IconEllipse(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <ellipse cx="12" cy="12" rx="9" ry="7" />
+    </svg>
+  );
+}
+
+export function IconArrow(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <line x1="5" y1="19" x2="19" y2="5" />
+      <polyline points="9 5 19 5 19 15" />
+    </svg>
+  );
+}
+
+export function IconPencil(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" />
+    </svg>
+  );
+}
+
+export function IconHighlight(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M9 11l-4 4v3h3l4-4" />
+      <path d="M9 11l7-7 4 4-7 7" />
+      <line x1="4" y1="21" x2="21" y2="21" />
+    </svg>
+  );
+}
+
+export function IconText(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="4 7 4 4 20 4 20 7" />
+      <line x1="9" y1="20" x2="15" y2="20" />
+      <line x1="12" y1="4" x2="12" y2="20" />
+    </svg>
+  );
+}
+
+export function IconUndo(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M3 7v6h6" />
+      <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
+    </svg>
+  );
+}
+
+export function IconRedo(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M21 7v6h-6" />
+      <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13" />
+    </svg>
+  );
+}
+
+export function IconCheck(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}

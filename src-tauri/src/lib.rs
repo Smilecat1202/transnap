@@ -502,6 +502,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             capture::get_capture_meta,
+            capture::get_window_rects,
             save_capture_png,
             quick_save_capture,
             copy_png_to_clipboard,

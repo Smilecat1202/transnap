@@ -94,6 +94,16 @@ body {
   pointer-events: none;
 }
 
+/* Window detected under the cursor; slightly heavier outline to distinguish
+   the automatic suggestion from a rectangle the user has committed. */
+.detected-border {
+  position: absolute;
+  border: 2px solid #3b82f6;
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 12;
+}
+
 /* Eight resize handles. Centred on the selection edges/corners; pointer events
    are disabled because the overlay root hit-tests their geometry directly. */
 .resize-handle {
@@ -234,6 +244,11 @@ body {
   pointer-events: none;
 }
 
+.inline-annotator-anchor {
+  position: absolute;
+  z-index: 24;
+}
+
 .measure-layer {
   position: absolute;
   inset: 0;
@@ -345,12 +360,3 @@ body {
   background: #e2e8f0;
 }
 
-/* Full-screen backing behind the annotation editor. */
-.capture-annotation {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-  background: rgba(20, 20, 22, 0.96);
-  z-index: 30;
-}

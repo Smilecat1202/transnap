@@ -1,0 +1,216 @@
+/**
+ * Shared annotation model and canvas rendering. These are plain TypeScript
+ * helpers with no React dependency, so both the inline annotator and unit tests
+ * can use the exact same shape drawing and undo data model.
+ */
+
+export type Tool =
+  | "rect"
+  | "ellipse"
+  | "arrow"
+  | "pencil"
+  | "highlight"
+  | "mosaic"
+  | "text";
+
+interface RectShape {
+  type: "rect";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: string;
+  lineWidth: number;
+}
+interface EllipseShape {
+  type: "ellipse";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: string;
+  lineWidth: number;
+}
+interface PencilShape {
+  type: "pencil";
+  points: { x: number; y: number }[];
+  color: string;
+  lineWidth: number;
+}
+interface ArrowShape {
+  type: "arrow";
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  lineWidth: number;
+}
+interface HighlightShape {
+  type: "highlight";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+interface MosaicShape {
+  type: "mosaic";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+interface TextShape {
+  type: "text";
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  fontSize: number;
+}
+
+export type Shape =
+  | RectShape
+  | EllipseShape
+  | PencilShape
+  | ArrowShape
+  | MosaicShape
+  | HighlightShape
+  | TextShape;
+
+export const COLORS = [
+  "#ef4444",
+  "#f59e0b",
+  "#22c55e",
+  "#3b82f6",
+  "#ffffff",
+];
+export const MOSAIC_BLOCK = 12;
+
+export function normRect(x: number, y: number, w: number, h: number) {
+  return {
+    x: Math.min(x, x + w),
+    y: Math.min(y, y + h),
+    w: Math.abs(w),
+    h: Math.abs(h),
+  };
+}
+
+function drawArrow(ctx: CanvasRenderingContext2D, s: ArrowShape) {
+  const angle = Math.atan2(s.y2 - s.y1, s.x2 - s.x1);
+  const head = 10 + s.lineWidth * 2;
+  ctx.beginPath();
+  ctx.moveTo(s.x1, s.y1);
+  ctx.lineTo(s.x2, s.y2);
+  ctx.lineTo(
+    s.x2 - head * Math.cos(angle - Math.PI / 6),
+    s.y2 - head * Math.sin(angle - Math.PI / 6),
+  );
+  ctx.moveTo(s.x2, s.y2);
+  ctx.lineTo(
+    s.x2 - head * Math.cos(angle + Math.PI / 6),
+    s.y2 - head * Math.sin(angle + Math.PI / 6),
+  );
+  ctx.stroke();
+}
+
+function drawMosaic(
+  ctx: CanvasRenderingContext2D,
+  base: HTMLCanvasElement,
+  s: MosaicShape,
+) {
+  const source = base.getContext("2d");
+  if (!source) return;
+
+  const x = Math.max(0, Math.round(s.x));
+  const y = Math.max(0, Math.round(s.y));
+  const w = Math.min(base.width - x, Math.round(s.w));
+  const h = Math.min(base.height - y, Math.round(s.h));
+  if (w <= 0 || h <= 0) return;
+
+  // Read the whole region once and sample block centres from memory.
+  const frame = source.getImageData(x, y, w, h).data;
+
+  for (let bx = 0; bx < w; bx += MOSAIC_BLOCK) {
+    for (let by = 0; by < h; by += MOSAIC_BLOCK) {
+      const bw = Math.min(MOSAIC_BLOCK, w - bx);
+      const bh = Math.min(MOSAIC_BLOCK, h - by);
+      const cx = Math.min(bx + (bw >> 1), w - 1);
+      const cy = Math.min(by + (bh >> 1), h - 1);
+      const offset = (cy * w + cx) * 4;
+      ctx.fillStyle = `rgb(${frame[offset]},${frame[offset + 1]},${frame[offset + 2]})`;
+      ctx.fillRect(x + bx, y + by, bw, bh);
+    }
+  }
+}
+
+/** Paint the base image then every committed shape onto the annotation canvas. */
+export function render(
+  ctx: CanvasRenderingContext2D,
+  base: HTMLCanvasElement,
+  shapes: Shape[],
+  canvasWidth: number,
+  canvasHeight: number,
+) {
+  ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+  ctx.drawImage(base, 0, 0);
+
+  for (const shape of shapes) {
+    ctx.save();
+    switch (shape.type) {
+      case "rect":
+        ctx.strokeStyle = shape.color;
+        ctx.lineWidth = shape.lineWidth;
+        ctx.strokeRect(shape.x, shape.y, shape.w, shape.h);
+        break;
+      case "ellipse":
+        ctx.strokeStyle = shape.color;
+        ctx.lineWidth = shape.lineWidth;
+        ctx.beginPath();
+        ctx.ellipse(
+          shape.x + shape.w / 2,
+          shape.y + shape.h / 2,
+          shape.w / 2,
+          shape.h / 2,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+        break;
+      case "pencil":
+        if (shape.points.length > 0) {
+          ctx.strokeStyle = shape.color;
+          ctx.lineWidth = shape.lineWidth;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          ctx.moveTo(shape.points[0].x, shape.points[0].y);
+          for (const p of shape.points.slice(1)) ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        }
+        break;
+      case "arrow":
+        ctx.strokeStyle = shape.color;
+        ctx.lineWidth = shape.lineWidth;
+        ctx.lineCap = "round";
+        drawArrow(ctx, shape);
+        break;
+      case "highlight":
+        ctx.globalAlpha = 0.4;
+        ctx.fillStyle = "#facc15";
+        ctx.fillRect(shape.x, shape.y, shape.w, shape.h);
+        break;
+      case "mosaic":
+        drawMosaic(ctx, base, shape);
+        break;
+      case "text":
+        ctx.fillStyle = shape.color;
+        ctx.font = `${shape.fontSize}px -apple-system, sans-serif`;
+        ctx.textBaseline = "top";
+        ctx.fillText(shape.text, shape.x, shape.y);
+        break;
+    }
+    ctx.restore();
+  }
+}

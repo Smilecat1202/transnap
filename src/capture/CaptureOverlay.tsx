@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import AnnotationEditor from "./AnnotationEditor";
+import InlineAnnotator from "./InlineAnnotator";
+import type { Tool } from "./annotate";
 import {
   hitTest,
   moveRect,
@@ -19,6 +20,7 @@ import {
   midpoint,
   type MeasureLine,
 } from "./measure";
+import { detectWindow, type GlobalRect } from "./detect";
 import {
   IconAnnotate,
   IconMosaic,
@@ -106,7 +108,7 @@ export default function CaptureOverlay() {
   const pngBytes = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const dragging = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
-  const annotateTool = useRef<"rect" | "mosaic">("rect");
+  const annotateTool = useRef<Tool>("rect");
   // Bumped on every new drag so a stale async encode from a previous selection
   // can never overwrite the current one.
   const encodeSeq = useRef(0);
@@ -134,6 +136,12 @@ export default function CaptureOverlay() {
   // Active ruler line while the measurement tool is in use.
   const [measureLine, setMeasureLine] = useState<MeasureLine | null>(null);
   const measuringRef = useRef(false);
+  // All top-level windows in global coordinates, plus the window currently
+  // detected under the cursor. autoDetect is toggled with Tab (Snipaste).
+  const [windowRects, setWindowRects] = useState<GlobalRect[]>([]);
+  const [detectedRect, setDetectedRect] = useState<LogicalRect | null>(null);
+  const detectedRef = useRef<LogicalRect | null>(null);
+  const [autoDetect, setAutoDetect] = useState(true);
 
   // Overlay windows are created once and kept hidden; frames only exist after a
   // hotkey. Load on mount and reload whenever a fresh session opens, instead of
@@ -167,6 +175,14 @@ export default function CaptureOverlay() {
         setPixelInfo(null);
         setMeasureLine(null);
         measuringRef.current = false;
+        setDetectedRect(null);
+        // Window geometry drives automatic detection; a failure is non-fatal.
+        try {
+          setWindowRects(await invoke<GlobalRect[]>("get_window_rects"));
+        } catch {
+          setWindowRects([]);
+        }
+        setAutoDetect(true);
         setPhase("selecting");
       } catch (error) {
         const detail = String(error);
@@ -193,6 +209,9 @@ export default function CaptureOverlay() {
       setPixelInfo(null);
       setMeasureLine(null);
       measuringRef.current = false;
+      setDetectedRect(null);
+      setWindowRects([]);
+      setAutoDetect(true);
       setErrorMessage("");
       setPhase("loading");
     });
@@ -217,6 +236,11 @@ export default function CaptureOverlay() {
   useEffect(() => {
     rectRef.current = rect;
   }, [rect]);
+
+  // Mirror the detected window the same way pointer handlers can read it.
+  useEffect(() => {
+    detectedRef.current = detectedRect;
+  }, [detectedRect]);
 
   const finish = useCallback(() => {
     invoke("cancel_capture").catch(() => undefined);
@@ -403,6 +427,7 @@ export default function CaptureOverlay() {
     adjustRef.current = null;
     dragging.current = true;
     startPoint.current = pointer;
+    setDetectedRect(null);
     setRect({ x: pointer.x, y: pointer.y, width: 0, height: 0 });
     setPhase("selecting");
     setCopied(false);
@@ -443,6 +468,18 @@ export default function CaptureOverlay() {
       if (phase === "picking") {
         // Follow the cursor with the magnifier so every pixel can be inspected.
         updateMagnifier(event.clientX, event.clientY);
+        return;
+      }
+      if (phase === "selecting" && autoDetect) {
+        // Detect the window under the cursor (local -> global -> local).
+        const found = detectWindow(
+          windowRects,
+          event.clientX + meta.x,
+          event.clientY + meta.y,
+          meta.x,
+          meta.y,
+        );
+        setDetectedRect(found);
         return;
       }
       if (rectRef.current && phase === "selected") {
@@ -501,6 +538,25 @@ export default function CaptureOverlay() {
     const region = normalize(point.x, point.y);
 
     if (region.width < MIN_SIZE || region.height < MIN_SIZE) {
+      // A plain click (no drag): accept the detected window if one is active.
+      const detected = detectedRef.current;
+      if (detected && autoDetect) {
+        setRect(detected);
+        const seq = encodeSeq.current;
+        try {
+          const png = await encodeRegion(detected);
+          if (seq !== encodeSeq.current) return;
+          pngBytes.current = png;
+          setImageUrl(
+            URL.createObjectURL(new Blob([png], { type: "image/png" })),
+          );
+          setDetectedRect(null);
+          setPhase("selected");
+        } catch (error) {
+          if (seq === encodeSeq.current) setErrorMessage(String(error));
+        }
+        return;
+      }
       setRect(null);
       return;
     }
@@ -523,7 +579,7 @@ export default function CaptureOverlay() {
     }
   };
 
-  const openAnnotate = (tool: "rect" | "mosaic") => {
+  const openAnnotate = (tool: Tool) => {
     annotateTool.current = tool;
     setPhase("annotate");
   };
@@ -536,18 +592,19 @@ export default function CaptureOverlay() {
     if (!meta) return [];
     const W = meta.logicalWidth;
     const H = meta.logicalHeight;
-    if (!rect) {
+    const active = phase === "selecting" ? rect ?? detectedRect : rect;
+    if (!active) {
       return [{ left: 0, top: 0, width: W, height: H }];
     }
-    const right = rect.x + rect.width;
-    const bottom = rect.y + rect.height;
+    const right = active.x + active.width;
+    const bottom = active.y + active.height;
     return [
-      { left: 0, top: 0, width: W, height: rect.y },
+      { left: 0, top: 0, width: W, height: active.y },
       { left: 0, top: bottom, width: W, height: H - bottom },
-      { left: 0, top: rect.y, width: rect.x, height: rect.height },
-      { left: right, top: rect.y, width: W - right, height: rect.height },
+      { left: 0, top: active.y, width: active.x, height: active.height },
+      { left: right, top: active.y, width: W - right, height: active.height },
     ];
-  }, [rect, meta]);
+  }, [rect, detectedRect, meta, phase]);
 
   const toolbarPlacement = useMemo(() => {
     if (!rect || !meta) return null;
@@ -626,6 +683,13 @@ export default function CaptureOverlay() {
         void handleCopy();
         return;
       }
+      // Tab toggles automatic window detection on/off (Snipaste).
+      if (event.key === "Tab") {
+        event.preventDefault();
+        setAutoDetect((value) => !value);
+        setDetectedRect(null);
+        return;
+      }
       // Shift toggles HEX/RGB while the magnifier is on screen.
       if (event.key === "Shift" && magnifier) {
         setShowHex((value) => !value);
@@ -654,7 +718,7 @@ export default function CaptureOverlay() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [finish, handleCopy, handleNudge, magnifier, pixelInfo, showHex, phase]);
+  }, [finish, handleCopy, handleNudge, magnifier, pixelInfo, showHex, phase, autoDetect]);
 
   const handlePin = useCallback(async () => {
     if (!rect || !pngBytes.current || !meta) return;
@@ -704,20 +768,6 @@ export default function CaptureOverlay() {
             </button>
           </div>
         )}
-      </div>
-    );
-  }
-
-  if (phase === "annotate" && imageUrl && rect) {
-    return (
-      <div className="capture-annotation">
-        <AnnotationEditor
-          imageUrl={imageUrl}
-          logicalWidth={rect.width}
-          logicalHeight={rect.height}
-          initialTool={annotateTool.current}
-          onClose={finish}
-        />
       </div>
     );
   }
@@ -794,6 +844,19 @@ export default function CaptureOverlay() {
         </div>
       )}
 
+      {/* Detected window highlight while hovering (no dragged rectangle yet) */}
+      {phase === "selecting" && !rect && detectedRect && (
+        <div
+          className="detected-border"
+          style={{
+            left: detectedRect.x,
+            top: detectedRect.y,
+            width: detectedRect.width,
+            height: detectedRect.height,
+          }}
+        />
+      )}
+
       {/* Resize handles; visual only, the root press handler hit-tests geometry */}
       {phase === "selected" && rect && meta &&
         handlePositions(rect).map((position) => (
@@ -831,6 +894,35 @@ export default function CaptureOverlay() {
           </div>
         )}
       </div>
+
+      {phase === "annotate" && rect && imageUrl && meta && (
+        <div
+          className="inline-annotator-anchor"
+          style={{ left: rect.x, top: rect.y }}
+        >
+          <InlineAnnotator
+            imageUrl={imageUrl}
+            logicalWidth={rect.width}
+            logicalHeight={rect.height}
+            initialTool={annotateTool.current}
+            placeBelow={
+              rect.y + rect.height + TOOLBAR_HEIGHT <= meta.logicalHeight
+            }
+            onFinish={(png) => {
+              // Fold the annotated result back into the selection image.
+              pngBytes.current = png;
+              setImageUrl((url) => {
+                if (url) URL.revokeObjectURL(url);
+                return URL.createObjectURL(
+                  new Blob([png], { type: "image/png" }),
+                );
+              });
+              setPhase("selected");
+            }}
+            onCancel={() => setPhase("selected")}
+          />
+        </div>
+      )}
 
       {phase === "picking" && (
         <div className="picking-tip">点击复制该点颜色 · Esc 取消</div>
