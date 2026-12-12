@@ -26,12 +26,13 @@ body {
 }
 
 /* Shown the instant the overlays order in, while the frozen frames are being
-   grabbed. Must be opaque so the live desktop never shows through; the real
-   frame replaces it on capture-ready. */
+   grabbed. The window is transparent, so a translucent grey dims the live
+   desktop instead of flashing an opaque black screen; the same colour is used
+   over the frozen frame so the transition is seamless. */
 .capture-loading {
   position: fixed;
   inset: 0;
-  background: #1b2027;
+  background: rgba(15, 23, 42, 0.55);
 }
 
 .capture-load-error {

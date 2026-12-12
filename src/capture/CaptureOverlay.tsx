@@ -528,12 +528,17 @@ export default function CaptureOverlay() {
     setPhase("annotate");
   };
 
-  // Four dim blocks around the selection so the inside stays bright (cut-out),
-  // with no second canvas that has to be re-painted at the right moment.
+  // Dim blocks leave the selection bright (cut-out). Before a selection exists
+  // a single full-screen block dims everything, so the overlay already reads as
+  // active on entry; once a rectangle exists it splits into four surrounding
+  // blocks with no second canvas to repaint.
   const dimBlocks = useMemo(() => {
-    if (!rect || !meta) return [];
+    if (!meta) return [];
     const W = meta.logicalWidth;
     const H = meta.logicalHeight;
+    if (!rect) {
+      return [{ left: 0, top: 0, width: W, height: H }];
+    }
     const right = rect.x + rect.width;
     const bottom = rect.y + rect.height;
     return [
