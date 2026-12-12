@@ -238,11 +238,3 @@ export function IconRedo(props: IconProps) {
     </svg>
   );
 }
-
-export function IconCheck(props: IconProps) {
-  return (
-    <svg {...base(props)}>
-      <polyline points="20 6 9 17 4 12" />
-    </svg>
-  );
-}

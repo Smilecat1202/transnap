@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   BLUR_RADII,
@@ -14,14 +22,7 @@ import {
   type TextSize,
   type Tool,
 } from "./annotate";
-import {
-  IconRect,
-  IconEllipse,
-  IconUndo,
-  IconRedo,
-  IconCheck,
-  IconClose,
-} from "./icons";
+import { IconRect, IconEllipse, IconUndo, IconRedo } from "./icons";
 import "./annotation.css";
 
 interface InlineAnnotatorProps {
@@ -40,9 +41,14 @@ interface InlineAnnotatorProps {
   anchorY: number;
   /** Logical width of the screen, used to keep the toolbar on screen. */
   screenWidth: number;
-  /** Called with the annotated PNG when the user confirms. */
+  /** Called with the composited PNG when the annotator is left (Esc/back). */
   onFinish: (png: Uint8Array<ArrayBuffer>) => void;
-  onCancel: () => void;
+}
+
+/** Imperative surface the parent uses to flush the current composite. */
+export interface InlineAnnotatorHandle {
+  /** Export the current canvas (base + annotations) as a PNG. */
+  commit: () => Promise<Uint8Array<ArrayBuffer> | null>;
 }
 
 const STROKE_OPTIONS: { id: StrokeWeight; label: string }[] = [
@@ -83,22 +89,25 @@ const TOOLS_WITH_STROKE: Tool[] = ["rect", "ellipse", "arrow", "pencil"];
 const TOOLS_WITH_FONT: Tool[] = ["number", "text"];
 // Highlight has a fixed style and mosaic only adjusts its block size.
 
-export default function InlineAnnotator({
-  imageUrl,
-  logicalWidth,
-  logicalHeight,
-  initialTool,
-  primaryLeft,
-  primaryTop,
-  primaryHeight,
-  primaryBelow,
-  anchorX,
-  anchorY,
-  screenWidth,
-  onFinish,
-  onCancel,
-}: InlineAnnotatorProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
+  function InlineAnnotator(
+    {
+      imageUrl,
+      logicalWidth,
+      logicalHeight,
+      initialTool,
+      primaryLeft,
+      primaryTop,
+      primaryHeight,
+      primaryBelow,
+      anchorX,
+      anchorY,
+      screenWidth,
+      onFinish,
+    },
+    ref,
+  ) {
+    const canvasRef = useRef<HTMLCanvasElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const shapesRef = useRef<Shape[]>([]);
@@ -107,6 +116,24 @@ export default function InlineAnnotator({
   const startPoint = useRef({ x: 0, y: 0 });
   const pencilRef = useRef<{ x: number; y: number }[]>([]);
   const scaleRef = useRef(1);
+  // Keep the latest onFinish without re-running the unmount effect below.
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
+
+  // Export the current canvas — base image plus every annotation — as PNG.
+  const commit = useCallback(async (): Promise<
+    Uint8Array<ArrayBuffer> | null
+  > => {
+    const canvas = canvasRef.current;
+    if (!canvas || !baseRef.current) return null;
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/png"),
+    );
+    if (!blob) return null;
+    return new Uint8Array(await blob.arrayBuffer());
+  }, []);
+
+  useImperativeHandle(ref, () => ({ commit }), [commit]);
 
   const [tool, setTool] = useState<Tool>(initialTool);
   // The primary toolbar owns tool selection. Follow it without remounting, so
@@ -212,6 +239,17 @@ export default function InlineAnnotator({
       cancelled = true;
     };
   }, [imageUrl, logicalWidth, repaint]);
+
+  // On unmount (Esc returns to the selection), composite the current canvas —
+  // base plus every annotation — back to the parent so the work is preserved.
+  // There is no separate confirm button; leaving the annotator commits it.
+  useEffect(() => {
+    return () => {
+      void commit().then((png) => {
+        if (png) onFinishRef.current(png);
+      });
+    };
+  }, [commit]);
 
   const toCanvasPoint = (event: ReactPointerEvent) => {
     const box = canvasRef.current!.getBoundingClientRect();
@@ -426,16 +464,33 @@ export default function InlineAnnotator({
     }
   };
 
-  const confirm = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      void blob.arrayBuffer().then((buffer) => {
-        onFinish(new Uint8Array(buffer));
-      });
-    }, "image/png");
-  };
+  // Highlight has a fixed style and the eraser takes no parameters; neither
+  // owns any settings, so no secondary toolbar is shown for them.
+  const hasSettings = tool !== "highlight" && tool !== "eraser";
+
+  // Keyboard undo/redo always work, even for tools whose secondary toolbar
+  // (which carries the buttons) is hidden. Cmd on macOS, Ctrl elsewhere.
+  const undoFnRef = useRef(undo);
+  undoFnRef.current = undo;
+  const redoFnRef = useRef(redo);
+  redoFnRef.current = redo;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        undoFnRef.current();
+      } else if (key === "y" || (key === "z" && event.shiftKey)) {
+        event.preventDefault();
+        event.stopPropagation();
+        redoFnRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
 
   return (
     <div className="inline-annotator">
@@ -474,13 +529,14 @@ export default function InlineAnnotator({
         )}
       </div>
 
-      <div
-        ref={toolbarRef}
-        className="inline-toolbar"
-        style={toolbarStyle}
-        onPointerDown={(event) => event.stopPropagation()}
-        onPointerUp={(event) => event.stopPropagation()}
-      >
+      {hasSettings && (
+        <div
+          ref={toolbarRef}
+          className="inline-toolbar"
+          style={toolbarStyle}
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
+        >
         {tool === "rect" && (
           <div className="mini-segmented">
             <button
@@ -615,24 +671,11 @@ export default function InlineAnnotator({
         >
           <IconRedo />
         </button>
-        <span className="inline-divider" />
-        <button
-          type="button"
-          className="tool-btn confirm"
-          title="完成"
-          onClick={confirm}
-        >
-          <IconCheck />
-        </button>
-        <button
-          type="button"
-          className="tool-btn"
-          title="取消"
-          onClick={onCancel}
-        >
-          <IconClose />
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
-}
+  }
+);
+
+export default InlineAnnotator;

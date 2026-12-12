@@ -12,6 +12,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "../components/toast";
 import InlineAnnotator from "./InlineAnnotator";
+import type { InlineAnnotatorHandle } from "./InlineAnnotator";
 import ErrorBoundary from "./ErrorBoundary";
 import type { OcrBlock } from "./types";
 import type { Tool } from "./annotate";
@@ -166,6 +167,8 @@ export default function CaptureOverlay() {
   // Primary toolbar element, measured so placement clamps on its real width
   // regardless of how many tools are shown.
   const primaryToolbarRef = useRef<HTMLDivElement | null>(null);
+  // Imperative handle to flush the in-progress annotation before copy/save.
+  const annotatorRef = useRef<InlineAnnotatorHandle | null>(null);
   const [toolbarWidth, setToolbarWidth] = useState(TOOLBAR_WIDTH);
   // Bumped on every new drag so a stale async encode from a previous selection
   // can never overwrite the current one.
@@ -811,7 +814,15 @@ export default function CaptureOverlay() {
     [meta, phase, encodeRegion],
   );
 
+  // Flush any in-progress annotations into pngBytes before a final action.
+  // Outside the annotate phase the handle is null and this is a no-op.
+  const commitAnnotations = useCallback(async () => {
+    const png = await annotatorRef.current?.commit();
+    if (png) pngBytes.current = png;
+  }, []);
+
   const handleCopy = useCallback(async () => {
+    await commitAnnotations();
     if (!pngBytes.current) return;
     const png = Array.from(pngBytes.current);
     try {
@@ -824,7 +835,7 @@ export default function CaptureOverlay() {
       // Keep the overlay open and surface the failure so the user can retry.
       toast.error(`复制失败：${String(error)}`);
     }
-  }, [finish]);
+  }, [commitAnnotations, finish]);
 
   // Copy the recognized OCR text. Declared before the keyboard effect so Enter
   // in the OCR result can call it.
@@ -921,6 +932,7 @@ export default function CaptureOverlay() {
   ]);
 
   const handlePin = useCallback(async () => {
+    await commitAnnotations();
     if (!rect || !pngBytes.current || !meta) return;
     try {
       await invoke("pin_capture", {
@@ -935,9 +947,10 @@ export default function CaptureOverlay() {
       // Keep the overlay open and report why pinning failed.
       toast.error(`贴图失败：${String(error)}`);
     }
-  }, [rect, meta, finish]);
+  }, [commitAnnotations, rect, meta, finish]);
 
   const handleSave = useCallback(async () => {
+    await commitAnnotations();
     if (!pngBytes.current) return;
     const png = Array.from(pngBytes.current);
     try {
@@ -957,7 +970,7 @@ export default function CaptureOverlay() {
       // The backend keeps the overlay open on a write failure.
       toast.error(`保存失败：${String(error)}`);
     }
-  }, []);
+  }, [commitAnnotations]);
 
   // Extract text from the current selection using native on-device OCR.
   const handleExtractText = useCallback(async () => {
@@ -1138,6 +1151,7 @@ export default function CaptureOverlay() {
         >
           <ErrorBoundary>
             <InlineAnnotator
+            ref={annotatorRef}
             imageUrl={imageUrl}
             logicalWidth={rect.width}
             logicalHeight={rect.height}
@@ -1160,7 +1174,6 @@ export default function CaptureOverlay() {
               });
               setPhase("selected");
             }}
-            onCancel={() => setPhase("selected")}
             />
           </ErrorBoundary>
         </div>
