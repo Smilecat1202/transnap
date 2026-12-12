@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -24,7 +31,13 @@ import {
 } from "./measure";
 import { detectWindow, rectsEqual, type GlobalRect } from "./detect";
 import {
-  IconAnnotate,
+  IconRect,
+  IconEllipse,
+  IconArrow,
+  IconPencil,
+  IconHighlight,
+  IconNumber,
+  IconText,
   IconMosaic,
   IconPicker,
   IconRuler,
@@ -71,8 +84,28 @@ type AdjustState =
   | { mode: "resize"; handle: HandleId; startRect: LogicalRect };
 
 const MIN_SIZE = 3;
-const TOOLBAR_WIDTH = 326;
+// The primary toolbar now lays every annotation tool out flat. Its width is
+// measured at runtime, so this is only a fallback used before the first measure.
+const TOOLBAR_WIDTH = 530;
 const TOOLBAR_HEIGHT = 44;
+
+// Annotation tools are first-class, peer buttons on the primary toolbar rather
+// than children hidden behind a single "annotate" entry. Order matches the
+// natural flow of marking up a screenshot.
+const ANNOTATE_TOOL_ITEMS: {
+  id: Tool;
+  title: string;
+  Icon: typeof IconRect;
+}[] = [
+  { id: "rect", title: "矩形", Icon: IconRect },
+  { id: "ellipse", title: "椭圆", Icon: IconEllipse },
+  { id: "arrow", title: "箭头", Icon: IconArrow },
+  { id: "pencil", title: "画笔", Icon: IconPencil },
+  { id: "highlight", title: "高亮", Icon: IconHighlight },
+  { id: "number", title: "序号", Icon: IconNumber },
+  { id: "text", title: "文字", Icon: IconText },
+  { id: "mosaic", title: "马赛克", Icon: IconMosaic },
+];
 // Pixel magnifier shown while dragging (QQ/Snipaste style).
 const MAG_ZOOM = 8; // physical pixels are enlarged this many times
 const MAG_SAMPLE = 15; // physical pixels sampled around the cursor (odd)
@@ -117,6 +150,10 @@ export default function CaptureOverlay() {
   const dragging = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
   const annotateTool = useRef<Tool>("rect");
+  // Primary toolbar element, measured so placement clamps on its real width
+  // regardless of how many tools are shown.
+  const primaryToolbarRef = useRef<HTMLDivElement | null>(null);
+  const [toolbarWidth, setToolbarWidth] = useState(TOOLBAR_WIDTH);
   // Bumped on every new drag so a stale async encode from a previous selection
   // can never overwrite the current one.
   const encodeSeq = useRef(0);
@@ -716,10 +753,22 @@ export default function CaptureOverlay() {
       : rect.y - TOOLBAR_HEIGHT - 8;
     const left = Math.max(
       0,
-      Math.min(rect.x, meta.logicalWidth - TOOLBAR_WIDTH - 8),
+      Math.min(rect.x, meta.logicalWidth - toolbarWidth - 8),
     );
-    return { top, left };
-  }, [rect, meta]);
+    return { top, left, placeBelow };
+  }, [rect, meta, toolbarWidth]);
+
+  // Measure the rendered primary toolbar so its placement uses the actual width.
+  useLayoutEffect(() => {
+    const el = primaryToolbarRef.current;
+    if (!el) return;
+    const update = () => setToolbarWidth(el.offsetWidth);
+    update();
+    // Re-measure when fonts or the window finish loading.
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   // Arrow-key nudge: move or resize the selection, then re-encode so the
   // copied/saved output always reflects the adjusted geometry.
@@ -1079,13 +1128,10 @@ export default function CaptureOverlay() {
             logicalWidth={rect.width}
             logicalHeight={rect.height}
             initialTool={annotateTool.current}
-            entry={annotateTool.current === "mosaic" ? "mosaic" : "annotate"}
             primaryLeft={toolbarPlacement.left}
             primaryTop={toolbarPlacement.top}
             primaryHeight={TOOLBAR_HEIGHT}
-            primaryBelow={
-              rect.y + rect.height + TOOLBAR_HEIGHT <= meta.logicalHeight
-            }
+            primaryBelow={toolbarPlacement.placeBelow}
             anchorX={rect.x}
             anchorY={rect.y}
             screenWidth={meta.logicalWidth}
@@ -1153,6 +1199,7 @@ export default function CaptureOverlay() {
         phase === "annotate") &&
         toolbarPlacement && (
         <div
+          ref={primaryToolbarRef}
           className="capture-toolbar"
           style={{
             top: toolbarPlacement.top,
@@ -1161,36 +1208,25 @@ export default function CaptureOverlay() {
           onPointerDown={(event) => event.stopPropagation()}
           onPointerUp={(event) => event.stopPropagation()}
         >
-          <button
-            type="button"
-            className={`tool-btn ${
-              phase === "annotate" && annotateTool.current === "rect"
-                ? "active"
-                : ""
-            }`}
-            title="标注"
-            onClick={() => {
-              exitSubTools();
-              openAnnotate("rect");
-            }}
-          >
-            <IconAnnotate />
-          </button>
-          <button
-            type="button"
-            className={`tool-btn ${
-              phase === "annotate" && annotateTool.current === "mosaic"
-                ? "active"
-                : ""
-            }`}
-            title="马赛克"
-            onClick={() => {
-              exitSubTools();
-              openAnnotate("mosaic");
-            }}
-          >
-            <IconMosaic />
-          </button>
+          {ANNOTATE_TOOL_ITEMS.map(({ id, title, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`tool-btn ${
+                phase === "annotate" && annotateTool.current === id
+                  ? "active"
+                  : ""
+              }`}
+              title={title}
+              onClick={() => {
+                exitSubTools();
+                openAnnotate(id);
+              }}
+            >
+              <Icon />
+            </button>
+          ))}
+          <span className="capture-toolbar-divider" />
           <button
             type="button"
             className={`tool-btn ${phase === "picking" ? "active" : ""}`}

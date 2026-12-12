@@ -5,29 +5,14 @@ import {
   MOSAIC_BLOCK_SIZES,
   STROKE_WIDTHS,
   TEXT_SIZES,
-  moveShape,
   normRect,
   render,
-  shapeBounds,
   type Shape,
   type StrokeWeight,
   type TextSize,
   type Tool,
 } from "./annotate";
-import {
-  IconRect,
-  IconEllipse,
-  IconArrow,
-  IconPencil,
-  IconHighlight,
-  IconMosaic,
-  IconNumber,
-  IconText,
-  IconUndo,
-  IconRedo,
-  IconCheck,
-  IconClose,
-} from "./icons";
+import { IconUndo, IconRedo, IconCheck, IconClose } from "./icons";
 import "./annotation.css";
 
 interface InlineAnnotatorProps {
@@ -35,8 +20,6 @@ interface InlineAnnotatorProps {
   logicalWidth: number;
   logicalHeight: number;
   initialTool: Tool;
-  /** Which primary entry opened the annotator; controls the tool set shown. */
-  entry: "annotate" | "mosaic";
   /** Screen position (logical) of the primary toolbar, used for alignment. */
   primaryLeft: number;
   primaryTop: number;
@@ -53,25 +36,6 @@ interface InlineAnnotatorProps {
   onCancel: () => void;
 }
 
-type ToolItem = { id: Tool; title: string; Icon: typeof IconRect };
-
-// Tools exposed by the "annotate" entry. The standalone select/mosaic modes are
-// intentionally omitted: mosaic has its own entry, and shape moving is handled
-// without a dedicated mode.
-const ANNOTATE_TOOLS: ToolItem[] = [
-  { id: "rect", title: "矩形", Icon: IconRect },
-  { id: "ellipse", title: "椭圆", Icon: IconEllipse },
-  { id: "arrow", title: "箭头", Icon: IconArrow },
-  { id: "pencil", title: "画笔", Icon: IconPencil },
-  { id: "highlight", title: "高亮", Icon: IconHighlight },
-  { id: "number", title: "序号", Icon: IconNumber },
-  { id: "text", title: "文字", Icon: IconText },
-];
-
-const MOSAIC_TOOLS: ToolItem[] = [
-  { id: "mosaic", title: "马赛克", Icon: IconMosaic },
-];
-
 const STROKE_OPTIONS: { id: StrokeWeight; label: string }[] = [
   { id: "thin", label: "细" },
   { id: "medium", label: "中" },
@@ -84,12 +48,25 @@ const TEXT_OPTIONS: { id: TextSize; label: string }[] = [
   { id: "large", label: "大" },
 ];
 
+// Which settings each tool exposes. The secondary toolbar shows only the
+// controls relevant to the active tool, so it never lists unrelated options.
+const TOOLS_WITH_COLOR: Tool[] = [
+  "rect",
+  "ellipse",
+  "arrow",
+  "pencil",
+  "number",
+  "text",
+];
+const TOOLS_WITH_STROKE: Tool[] = ["rect", "ellipse", "arrow", "pencil"];
+const TOOLS_WITH_FONT: Tool[] = ["number", "text"];
+// Highlight has a fixed style and mosaic only adjusts its block size.
+
 export default function InlineAnnotator({
   imageUrl,
   logicalWidth,
   logicalHeight,
   initialTool,
-  entry,
   primaryLeft,
   primaryTop,
   primaryHeight,
@@ -100,7 +77,6 @@ export default function InlineAnnotator({
   onFinish,
   onCancel,
 }: InlineAnnotatorProps) {
-  const toolItems = entry === "mosaic" ? MOSAIC_TOOLS : ANNOTATE_TOOLS;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
@@ -108,16 +84,18 @@ export default function InlineAnnotator({
   const redoRef = useRef<Shape[]>([]);
   const drawing = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
-  const lastPoint = useRef({ x: 0, y: 0 });
   const pencilRef = useRef<{ x: number; y: number }[]>([]);
-  const selectMove = useRef<{ index: number } | null>(null);
   const scaleRef = useRef(1);
 
   const [tool, setTool] = useState<Tool>(initialTool);
+  // The primary toolbar owns tool selection. Follow it without remounting, so
+  // already-drawn shapes and the undo history are preserved on switch.
+  useEffect(() => {
+    setTool(initialTool);
+  }, [initialTool]);
   const [color, setColor] = useState(COLORS[0]);
   const [strokeWeight, setStrokeWeight] = useState<StrokeWeight>("medium");
   const [textSize, setTextSize] = useState<TextSize>("medium");
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [shapeCount, setShapeCount] = useState(0);
   const [canRedo, setCanRedo] = useState(false);
   const [textDraft, setTextDraft] = useState<{
@@ -149,7 +127,7 @@ export default function InlineAnnotator({
       top: screenTop - anchorY,
     });
   }, [
-    entry,
+    tool,
     primaryLeft,
     primaryTop,
     primaryHeight,
@@ -179,9 +157,8 @@ export default function InlineAnnotator({
       shapesRef.current,
       canvas.width,
       canvas.height,
-      selectedIndex,
     );
-  }, [selectedIndex]);
+  }, []);
 
   // Load the capture into an offscreen base at natural (physical) resolution.
   useEffect(() => {
@@ -220,43 +197,14 @@ export default function InlineAnnotator({
   const commitShape = (shape: Shape) => {
     shapesRef.current.push(shape);
     redoRef.current = [];
-    setSelectedIndex(null);
     setShapeCount(shapesRef.current.length);
     setCanRedo(false);
     repaint();
   };
 
-  // Find the topmost shape under a point, with a small hit tolerance.
-  const hitTestShape = (point: { x: number; y: number }): number | null => {
-    for (let i = shapesRef.current.length - 1; i >= 0; i--) {
-      const b = shapeBounds(shapesRef.current[i]);
-      if (
-        point.x >= b.x - 5 &&
-        point.x <= b.x + b.w + 5 &&
-        point.y >= b.y - 5 &&
-        point.y <= b.y + b.h + 5
-      ) {
-        return i;
-      }
-    }
-    return null;
-  };
-
   const handlePointerDown = (event: ReactPointerEvent) => {
     if (event.button !== 0 || !baseRef.current) return;
     const point = toCanvasPoint(event);
-
-    if (tool === "select") {
-      const hit = hitTestShape(point);
-      setSelectedIndex(hit);
-      if (hit !== null) {
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-        drawing.current = true;
-        lastPoint.current = point;
-        selectMove.current = { index: hit };
-      }
-      return;
-    }
 
     if (tool === "number") {
       // Place a self-incrementing badge at the click, without starting a drag.
@@ -290,21 +238,6 @@ export default function InlineAnnotator({
 
   const handlePointerMove = (event: ReactPointerEvent) => {
     const point = toCanvasPoint(event);
-
-    // Drag the selected shape to move it.
-    if (tool === "select" && drawing.current && selectMove.current) {
-      const dx = point.x - lastPoint.current.x;
-      const dy = point.y - lastPoint.current.y;
-      lastPoint.current = point;
-      const index = selectMove.current.index;
-      shapesRef.current[index] = moveShape(
-        shapesRef.current[index],
-        dx,
-        dy,
-      );
-      repaint();
-      return;
-    }
 
     if (!drawing.current) return;
     const lineWidth = currentLineWidth();
@@ -362,9 +295,6 @@ export default function InlineAnnotator({
   const handlePointerUp = (event: ReactPointerEvent) => {
     if (!drawing.current) return;
     drawing.current = false;
-    selectMove.current = null;
-
-    if (tool === "select") return;
 
     if (tool === "pencil") {
       const points = pencilRef.current;
@@ -424,30 +354,10 @@ export default function InlineAnnotator({
     setTextDraft(null);
   };
 
-  // Delete the selected shape with the keyboard.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        tool === "select" &&
-        selectedIndex !== null &&
-        (event.key === "Delete" || event.key === "Backspace")
-      ) {
-        event.preventDefault();
-        shapesRef.current.splice(selectedIndex, 1);
-        setSelectedIndex(null);
-        setShapeCount(shapesRef.current.length);
-        repaint();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [tool, selectedIndex, repaint]);
-
   const undo = () => {
     const shape = shapesRef.current.pop();
     if (shape) {
       redoRef.current.push(shape);
-      setSelectedIndex(null);
       setShapeCount(shapesRef.current.length);
       setCanRedo(true);
       repaint();
@@ -458,7 +368,6 @@ export default function InlineAnnotator({
     const shape = redoRef.current.pop();
     if (shape) {
       shapesRef.current.push(shape);
-      setSelectedIndex(null);
       setShapeCount(shapesRef.current.length);
       setCanRedo(redoRef.current.length > 0);
       repaint();
@@ -517,20 +426,8 @@ export default function InlineAnnotator({
         onPointerDown={(event) => event.stopPropagation()}
         onPointerUp={(event) => event.stopPropagation()}
       >
-        {toolItems.map(({ id, title, Icon }) => (
-          <button
-            key={id}
-            type="button"
-            className={`tool-btn ${tool === id ? "active" : ""}`}
-            title={title}
-            onClick={() => setTool(id)}
-          >
-            <Icon />
-          </button>
-        ))}
-        {entry === "annotate" && (
+        {TOOLS_WITH_COLOR.includes(tool) && (
           <>
-            <span className="inline-divider" />
             {COLORS.map((value) => (
               <button
                 key={value}
@@ -548,29 +445,44 @@ export default function InlineAnnotator({
                 onChange={(event) => setColor(event.target.value)}
               />
             </label>
+            <span className="inline-divider" />
           </>
         )}
-        <span className="inline-divider" />
-        <div className="mini-segmented">
-          {STROKE_OPTIONS.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className={
-                strokeWeight === option.id ? "mini-seg active" : "mini-seg"
-              }
-              title={
-                entry === "mosaic"
-                  ? `块大小${option.label}`
-                  : `线宽${option.label}`
-              }
-              onClick={() => setStrokeWeight(option.id)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-        {entry === "annotate" && (
+        {TOOLS_WITH_STROKE.includes(tool) && (
+          <div className="mini-segmented">
+            {STROKE_OPTIONS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className={
+                  strokeWeight === option.id ? "mini-seg active" : "mini-seg"
+                }
+                title={`线宽${option.label}`}
+                onClick={() => setStrokeWeight(option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {tool === "mosaic" && (
+          <div className="mini-segmented">
+            {STROKE_OPTIONS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className={
+                  strokeWeight === option.id ? "mini-seg active" : "mini-seg"
+                }
+                title={`块大小${option.label}`}
+                onClick={() => setStrokeWeight(option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {TOOLS_WITH_FONT.includes(tool) && (
           <div className="mini-segmented">
             {TEXT_OPTIONS.map((option) => (
               <button

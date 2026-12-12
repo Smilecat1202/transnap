@@ -383,10 +383,62 @@ fn is_any_part_visible(candidate: Rect, covered: &[Rect]) -> bool {
     true
 }
 
-/// Enumerate visible, normal-level windows so the frontend can highlight the
-/// window under the cursor without a round-trip per mouse move. Our own
-/// windows, minimised/decorative ones, and windows fully hidden behind higher
-/// windows are filtered out.
+/// Minimum usable window edge in logical pixels. Smaller rectangles are UI
+/// chrome (pop-up menus, tooltips, candidate strips), not capture targets.
+const MIN_WINDOW_EDGE: u32 = 50;
+/// A wide, short strip is a menu bar or input-method candidate bar rather than
+/// an application window, even when its owner is not on the system list.
+const STRIP_MAX_HEIGHT: u32 = 90;
+const STRIP_MIN_WIDTH: u32 = 400;
+
+/// System-level owners that paint the menu bar, Dock and desktop widgets. Their
+/// windows cover whole screens but are never something the user wants to snip,
+/// so they are filtered by owner name (matched case-insensitively, with both
+/// English and the localized Chinese labels).
+fn is_system_owner(owner: &str) -> bool {
+    let name = owner.to_lowercase();
+    const SYSTEM_OWNERS: [&str; 6] = [
+        "window server",
+        "dock",
+        "程序坞",
+        "notification center",
+        "通知中心",
+        "control center",
+    ];
+    SYSTEM_OWNERS.iter().any(|item| name == *item)
+}
+
+/// Decide whether a window is eligible for automatic detection. The rules, in
+/// order:
+/// 1. our own overlay windows are excluded;
+/// 2. minimised windows are excluded;
+/// 3. system chrome (menu bar / Dock / desktop widgets) is excluded by owner;
+/// 4. tiny windows and wide, short strips (input candidate bars) are excluded;
+/// 5. windows fully covered by higher windows are excluded separately.
+fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, height: u32) -> bool {
+    if window.pid().unwrap_or(0) == current_pid {
+        return false;
+    }
+    if window.is_minimized().unwrap_or(false) {
+        return false;
+    }
+    let owner = window.app_name().unwrap_or_default();
+    if is_system_owner(&owner) {
+        return false;
+    }
+    if width < MIN_WINDOW_EDGE || height < MIN_WINDOW_EDGE {
+        return false;
+    }
+    if height < STRIP_MAX_HEIGHT && width > STRIP_MIN_WIDTH {
+        return false;
+    }
+    true
+}
+
+/// Enumerate visible, normal-level application windows so the frontend can
+/// highlight the window under the cursor without a round-trip per mouse move.
+/// Our own windows, system chrome, tiny/strip windows and windows fully hidden
+/// behind higher windows are filtered out.
 #[tauri::command]
 pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
     let current_pid = std::process::id();
@@ -395,18 +447,11 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
     let mut covered: Vec<Rect> = Vec::new();
 
     for window in windows {
-        if window.pid().map_err(|error| error.to_string())? == current_pid {
-            continue;
-        }
-        if window.is_minimized().unwrap_or(false) {
-            continue;
-        }
         let x = window.x().map_err(|error| error.to_string())?;
         let y = window.y().map_err(|error| error.to_string())?;
         let width = window.width().map_err(|error| error.to_string())?;
         let height = window.height().map_err(|error| error.to_string())?;
-        // Skip tiny decorative/helper windows that are not useful to capture.
-        if width < 24 || height < 24 {
+        if !is_eligible_window(&window, current_pid, width, height) {
             continue;
         }
         let candidate = Rect {
@@ -457,7 +502,7 @@ mod tests {
         assert!(!windows.is_empty(), "expected at least one window");
     }
 
-    use super::{Rect, is_any_part_visible};
+    use super::{Rect, is_any_part_visible, is_eligible_window, is_system_owner};
 
     fn rect(x: i32, y: i32, w: u32, h: u32) -> Rect {
         Rect { x, y, w, h }
@@ -515,8 +560,8 @@ mod tests {
 
     #[test]
     fn real_windows_survive_occlusion_filter() {
-        // Replay the get_window_rects filtering against the live window list.
-        // The filter must never wipe out every on-screen window.
+        // Replay the full get_window_rects pipeline against the live window
+        // list. The filter must never wipe out every on-screen window.
         let current_pid = std::process::id();
         let windows = xcap::Window::all().expect("list windows");
         let mut eligible = 0usize;
@@ -524,19 +569,13 @@ mod tests {
         let mut covered: Vec<Rect> = Vec::new();
 
         for window in windows {
-            if window.pid().unwrap_or(0) == current_pid {
-                continue;
-            }
-            if window.is_minimized().unwrap_or(false) {
-                continue;
-            }
             let (x, y, w, h) = (
                 window.x().unwrap(),
                 window.y().unwrap(),
                 window.width().unwrap(),
                 window.height().unwrap(),
             );
-            if w < 24 || h < 24 {
+            if !is_eligible_window(&window, current_pid, w, h) {
                 continue;
             }
             eligible += 1;
@@ -550,5 +589,18 @@ mod tests {
         assert!(eligible > 0, "expected eligible windows on the desktop");
         assert!(accepted > 0, "occlusion filter must not hide every window");
         assert!(accepted <= eligible);
+    }
+
+    #[test]
+    fn system_owners_are_recognized() {
+        assert!(is_system_owner("Window Server"));
+        assert!(is_system_owner("程序坞"));
+        assert!(is_system_owner("Dock"));
+        assert!(is_system_owner("通知中心"));
+        assert!(is_system_owner("Notification Center"));
+        // Normal applications and unrelated names are not system owners.
+        assert!(!is_system_owner("Microsoft Edge"));
+        assert!(!is_system_owner("微信"));
+        assert!(!is_system_owner("Happy Type"));
     }
 }
