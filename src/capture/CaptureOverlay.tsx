@@ -3,7 +3,13 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import AnnotationEditor from "./AnnotationEditor";
-import { hitTest, moveRect, resizeRect, handlePositions } from "./selection";
+import {
+  hitTest,
+  moveRect,
+  resizeRect,
+  handlePositions,
+  magnifierPosition,
+} from "./selection";
 import type { HandleId, Point } from "./selection";
 import "./capture.css";
 
@@ -36,6 +42,10 @@ type AdjustState =
 const MIN_SIZE = 3;
 const TOOLBAR_WIDTH = 348;
 const TOOLBAR_HEIGHT = 44;
+// Pixel magnifier shown while dragging (QQ/Snipaste style).
+const MAG_ZOOM = 8; // physical pixels are enlarged this many times
+const MAG_SAMPLE = 15; // physical pixels sampled around the cursor (odd)
+const MAG_SIZE = MAG_SAMPLE * MAG_ZOOM; // logical px, square (120)
 
 /** Map a hit-test result to the cursor that previews the resulting action. */
 function cursorForHit(
@@ -83,6 +93,10 @@ export default function CaptureOverlay() {
   // Always mirrors the latest rect so event handlers avoid stale state closures.
   const rectRef = useRef<LogicalRect | null>(null);
   const [hoverCursor, setHoverCursor] = useState("crosshair");
+  const [magnifier, setMagnifier] = useState<{ x: number; y: number } | null>(
+    null,
+  );
+  const magCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Overlay windows are created once and kept hidden; frames only exist after a
   // hotkey. Load on mount and reload whenever a fresh session opens, instead of
@@ -112,6 +126,7 @@ export default function CaptureOverlay() {
         setRect(null);
         setImageUrl(null);
         setCopied(false);
+        setMagnifier(null);
         setPhase("selecting");
       } catch (error) {
         const detail = String(error);
@@ -134,6 +149,7 @@ export default function CaptureOverlay() {
       setMeta(null);
       setRect(null);
       setImageUrl(null);
+      setMagnifier(null);
       setErrorMessage("");
       setPhase("loading");
     });
@@ -243,6 +259,51 @@ export default function CaptureOverlay() {
     [meta],
   );
 
+  // Read the physical pixels around the cursor and paint an enlarged, blocky
+  // preview so the selection edge can be aligned to an exact pixel.
+  const updateMagnifier = useCallback(
+    (clientX: number, clientY: number) => {
+      const current = meta;
+      const data = frameData.current;
+      const canvas = magCanvasRef.current;
+      if (!current || !data || !canvas) return;
+      const context = canvas.getContext("2d");
+      if (!context) return;
+
+      const scale = current.scaleFactor;
+      const focusX = Math.round(clientX * scale);
+      const focusY = Math.round(clientY * scale);
+      const half = (MAG_SAMPLE - 1) / 2;
+      const source = data.data;
+      const frameWidth = data.width;
+      const frameHeight = data.height;
+
+      for (let dy = -half; dy <= half; dy++) {
+        for (let dx = -half; dx <= half; dx++) {
+          const sx = Math.max(0, Math.min(focusX + dx, frameWidth - 1));
+          const sy = Math.max(0, Math.min(focusY + dy, frameHeight - 1));
+          const offset = (sy * frameWidth + sx) * 4;
+          context.fillStyle = `rgba(${source[offset]},${source[offset + 1]},${source[offset + 2]},${source[offset + 3] / 255})`;
+          context.fillRect(
+            (dx + half) * MAG_ZOOM,
+            (dy + half) * MAG_ZOOM,
+            MAG_ZOOM,
+            MAG_ZOOM,
+          );
+        }
+      }
+
+      setMagnifier(
+        magnifierPosition(
+          { x: clientX, y: clientY },
+          MAG_SIZE,
+          { width: current.logicalWidth, height: current.logicalHeight },
+        ),
+      );
+    },
+    [meta],
+  );
+
   const handlePointerDown = (event: ReactPointerEvent) => {
     if (event.button !== 0 || !meta) return;
     // Route every subsequent pointer event, including a release outside the
@@ -317,11 +378,13 @@ export default function CaptureOverlay() {
     if (dragging.current) {
       const point = clampPoint(event.clientX, event.clientY);
       setRect(normalize(point.x, point.y));
+      updateMagnifier(event.clientX, event.clientY);
     }
   };
 
   const handlePointerUp = async (event: ReactPointerEvent) => {
     if (!meta) return;
+    setMagnifier(null);
 
     const adjust = adjustRef.current;
     if (adjust) {
@@ -540,6 +603,15 @@ export default function CaptureOverlay() {
             style={{ left: position.x, top: position.y }}
           />
         ))}
+
+      {/* Pixel magnifier (canvas stays mounted so the ref is always ready) */}
+      <div
+        className={`magnifier ${magnifier ? "visible" : ""}`}
+        style={magnifier ? { left: magnifier.x, top: magnifier.y } : undefined}
+      >
+        <canvas ref={magCanvasRef} width={MAG_SIZE} height={MAG_SIZE} />
+        <div className="magnifier-cross" />
+      </div>
 
       {phase === "selected" && toolbarPlacement && (
         <div

@@ -83,6 +83,23 @@ export function moveRect(
   };
 }
 
+/**
+ * Position the pixel magnifier relative to the cursor. It defaults to the
+ * upper-right and flips to the left / below when it would leave the screen.
+ */
+export function magnifierPosition(
+  cursor: Point,
+  size: number,
+  bounds: { width: number; height: number },
+  offset = 16,
+): Point {
+  let x = cursor.x + offset;
+  let y = cursor.y - size - offset;
+  if (x + size > bounds.width) x = cursor.x - size - offset;
+  if (y < 0) y = cursor.y + offset;
+  return { x: Math.max(0, x), y: Math.max(0, y) };
+}
+
 function movesLeft(handle: HandleId): boolean {
   return handle === "nw" || handle === "w" || handle === "sw";
 }

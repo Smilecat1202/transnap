@@ -124,6 +124,63 @@ body {
 
 /* Post-selection toolbar (QQ-style) */
 
+/* Pixel magnifier shown while dragging */
+.magnifier {
+  position: absolute;
+  display: none;
+  width: 120px;
+  height: 120px;
+  border: 1.5px solid #ffffff;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.35);
+  z-index: 25;
+  pointer-events: none;
+}
+
+.magnifier.visible {
+  display: block;
+}
+
+.magnifier canvas {
+  display: block;
+  width: 120px;
+  height: 120px;
+}
+
+/* Centre crosshair marking the exact target pixel */
+.magnifier-cross {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.magnifier-cross::before,
+.magnifier-cross::after {
+  content: "";
+  position: absolute;
+  background: #3b82f6;
+}
+
+.magnifier-cross::before {
+  left: 0;
+  top: 50%;
+  width: 100%;
+  height: 1px;
+  transform: translateY(-0.5px);
+}
+
+.magnifier-cross::after {
+  left: 50%;
+  top: 0;
+  width: 1px;
+  height: 100%;
+  transform: translateX(-0.5px);
+}
+
 .capture-toolbar {
   position: absolute;
   display: flex;
