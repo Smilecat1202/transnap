@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   COLORS,
@@ -29,6 +29,8 @@ interface InlineAnnotatorProps {
   initialTool: Tool;
   /** True places the secondary toolbar below the selection, else above it. */
   placeBelow: boolean;
+  /** Logical width of the screen, used to keep the toolbar on screen. */
+  screenWidth: number;
   /** Called with the annotated PNG when the user confirms. */
   onFinish: (png: Uint8Array<ArrayBuffer>) => void;
   onCancel: () => void;
@@ -50,10 +52,12 @@ export default function InlineAnnotator({
   logicalHeight,
   initialTool,
   placeBelow,
+  screenWidth,
   onFinish,
   onCancel,
 }: InlineAnnotatorProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const shapesRef = useRef<Shape[]>([]);
   const redoRef = useRef<Shape[]>([]);
@@ -71,6 +75,15 @@ export default function InlineAnnotator({
     y: number;
     value: string;
   } | null>(null);
+  const [toolbarLeft, setToolbarLeft] = useState(0);
+
+  // Keep the whole toolbar on screen when the selection hugs the right edge.
+  useLayoutEffect(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const overflow = el.offsetWidth - screenWidth;
+    setToolbarLeft(overflow > 0 ? -overflow : 0);
+  }, [screenWidth]);
 
   const repaint = useCallback(() => {
     const canvas = canvasRef.current;
@@ -327,7 +340,9 @@ export default function InlineAnnotator({
       </div>
 
       <div
+        ref={toolbarRef}
         className={`inline-toolbar ${placeBelow ? "below" : "above"}`}
+        style={{ left: toolbarLeft }}
         onPointerDown={(event) => event.stopPropagation()}
         onPointerUp={(event) => event.stopPropagation()}
       >

@@ -667,6 +667,11 @@ export default function CaptureOverlay() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        // In annotation, Esc first returns to the selection, not the desktop.
+        if (phase === "annotate") {
+          setPhase("selected");
+          return;
+        }
         if (phase === "picking" || phase === "measuring") {
           setMagnifier(null);
           setPixelInfo(null);
@@ -679,10 +684,13 @@ export default function CaptureOverlay() {
         return;
       }
       if (event.key === "Enter") {
+        if (phase === "annotate") return;
         event.preventDefault();
         void handleCopy();
         return;
       }
+      // Annotation owns every other key while it is active.
+      if (phase === "annotate") return;
       // Tab toggles automatic window detection on/off (Snipaste).
       if (event.key === "Tab") {
         event.preventDefault();
@@ -908,6 +916,7 @@ export default function CaptureOverlay() {
             placeBelow={
               rect.y + rect.height + TOOLBAR_HEIGHT <= meta.logicalHeight
             }
+            screenWidth={meta.logicalWidth}
             onFinish={(png) => {
               // Fold the annotated result back into the selection image.
               pngBytes.current = png;
