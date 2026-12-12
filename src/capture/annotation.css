@@ -163,6 +163,9 @@
   padding: 0;
   border-radius: 50%;
   border: 2px solid transparent;
+  /* A neutral hairline keeps light dots (white/yellow) visible on the
+     light toolbar without interfering with the active border. */
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.18);
   cursor: pointer;
 }
 
@@ -255,6 +258,10 @@
 :root[data-theme="dark"] .inline-toolbar .tool-btn.confirm {
   background: #6b8dff;
   color: #fff;
+}
+
+:root[data-theme="dark"] .inline-toolbar .color-dot {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28);
 }
 
 :root[data-theme="dark"] .inline-toolbar .color-dot.active {

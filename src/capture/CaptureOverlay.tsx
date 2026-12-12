@@ -39,6 +39,8 @@ import {
   IconNumber,
   IconText,
   IconMosaic,
+  IconBlur,
+  IconEraser,
   IconPicker,
   IconRuler,
   IconCopy,
@@ -105,6 +107,8 @@ const ANNOTATE_TOOL_ITEMS: {
   { id: "number", title: "序号", Icon: IconNumber },
   { id: "text", title: "文字", Icon: IconText },
   { id: "mosaic", title: "马赛克", Icon: IconMosaic },
+  { id: "blur", title: "模糊", Icon: IconBlur },
+  { id: "eraser", title: "橡皮擦", Icon: IconEraser },
 ];
 // Pixel magnifier shown while dragging (QQ/Snipaste style).
 const MAG_ZOOM = 8; // physical pixels are enlarged this many times

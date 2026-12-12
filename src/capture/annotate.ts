@@ -11,8 +11,10 @@ export type Tool =
   | "pencil"
   | "highlight"
   | "mosaic"
+  | "blur"
   | "number"
-  | "text";
+  | "text"
+  | "eraser";
 
 interface RectShape {
   type: "rect";
@@ -63,6 +65,15 @@ interface MosaicShape {
   /** Edge length of each pixelated cell, in physical pixels. */
   blockSize: number;
 }
+interface BlurShape {
+  type: "blur";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Gaussian blur radius, in physical pixels. */
+  radius: number;
+}
 interface NumberShape {
   type: "number";
   x: number;
@@ -78,6 +89,8 @@ interface TextShape {
   text: string;
   color: string;
   fontSize: number;
+  bold: boolean;
+  italic: boolean;
 }
 
 export type Shape =
@@ -86,6 +99,7 @@ export type Shape =
   | PencilShape
   | ArrowShape
   | MosaicShape
+  | BlurShape
   | HighlightShape
   | NumberShape
   | TextShape;
@@ -93,8 +107,15 @@ export type Shape =
 export const COLORS = [
   "#ef4444",
   "#f59e0b",
+  "#facc15",
   "#22c55e",
+  "#14b8a6",
   "#3b82f6",
+  "#6366f1",
+  "#a855f7",
+  "#ec4899",
+  "#1f2937",
+  "#6b7280",
   "#ffffff",
 ];
 /* Mosaic cell sizes in logical pixels; the annotator multiplies them by the
@@ -103,6 +124,14 @@ export const MOSAIC_BLOCK_SIZES: Record<StrokeWeight, number> = {
   thin: 8,
   medium: 14,
   thick: 24,
+};
+
+/* Gaussian blur radii in logical pixels, scaled to physical resolution the
+   same way as stroke widths. */
+export const BLUR_RADII: Record<StrokeWeight, number> = {
+  thin: 4,
+  medium: 8,
+  thick: 14,
 };
 
 /* Adjustable stroke weights, expressed in logical (CSS) pixels. The annotator
@@ -129,6 +158,100 @@ export function normRect(x: number, y: number, w: number, h: number) {
     w: Math.abs(w),
     h: Math.abs(h),
   };
+}
+
+/* Hit testing for the eraser. All coordinates are in the same physical pixel
+   space as the stored shapes. Stroke/line shapes use a generous tolerance so
+   the user does not have to click the exact drawn pixels. */
+const HIT_TOLERANCE = 10; // physical px
+
+function distToSegment(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(
+    0,
+    Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2),
+  );
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function pointInsideBox(
+  x: number,
+  y: number,
+  box: { x: number; y: number; w: number; h: number },
+): boolean {
+  return (
+    x >= box.x &&
+    x <= box.x + box.w &&
+    y >= box.y &&
+    y <= box.y + box.h
+  );
+}
+
+/** Whether the point lands on the drawn area of a shape (eraser hit test). */
+export function hitTestShape(shape: Shape, x: number, y: number): boolean {
+  const tol = HIT_TOLERANCE;
+  switch (shape.type) {
+    case "rect": {
+      // Hollow rectangle: hit when near one of the four edges.
+      const r = shape;
+      const onHorizontal =
+        x >= r.x - tol &&
+        x <= r.x + r.w + tol &&
+        (Math.abs(y - r.y) <= tol || Math.abs(y - (r.y + r.h)) <= tol);
+      const onVertical =
+        y >= r.y - tol &&
+        y <= r.y + r.h + tol &&
+        (Math.abs(x - r.x) <= tol || Math.abs(x - (r.x + r.w)) <= tol);
+      return onHorizontal || onVertical;
+    }
+    case "ellipse": {
+      const cx = shape.x + shape.w / 2;
+      const cy = shape.y + shape.h / 2;
+      const rx = shape.w / 2;
+      const ry = shape.h / 2;
+      if (rx === 0 || ry === 0) return false;
+      const normalized = Math.sqrt(
+        ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2,
+      );
+      return Math.abs(normalized - 1) <= tol / Math.min(rx, ry);
+    }
+    case "arrow":
+      return (
+        distToSegment(x, y, shape.x1, shape.y1, shape.x2, shape.y2) <= tol
+      );
+    case "pencil":
+      for (let i = 0; i < shape.points.length - 1; i++) {
+        const a = shape.points[i];
+        const b = shape.points[i + 1];
+        if (distToSegment(x, y, a.x, a.y, b.x, b.y) <= tol) return true;
+      }
+      return false;
+    case "highlight":
+    case "mosaic":
+    case "blur":
+      return pointInsideBox(x, y, shape);
+    case "number":
+      return Math.hypot(x - shape.x, y - shape.y) <= shape.radius;
+    case "text": {
+      const width = shape.text.length * shape.fontSize;
+      return (
+        x >= shape.x &&
+        x <= shape.x + width &&
+        y >= shape.y &&
+        y <= shape.y + shape.fontSize * 1.2
+      );
+    }
+  }
 }
 
 function drawArrow(ctx: CanvasRenderingContext2D, s: ArrowShape) {
@@ -178,6 +301,28 @@ function drawMosaic(
       ctx.fillRect(x + bx, y + by, bw, bh);
     }
   }
+}
+
+function drawBlur(
+  ctx: CanvasRenderingContext2D,
+  base: HTMLCanvasElement,
+  s: BlurShape,
+) {
+  const x = Math.max(0, Math.round(s.x));
+  const y = Math.max(0, Math.round(s.y));
+  const w = Math.min(base.width - x, Math.round(s.w));
+  const h = Math.min(base.height - y, Math.round(s.h));
+  if (w <= 0 || h <= 0) return;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  // Drawing the whole base inside the clip lets the blur sample pixels just
+  // outside the region, so the region edges soften instead of going hard.
+  ctx.filter = `blur(${Math.max(1, Math.round(s.radius))}px)`;
+  ctx.drawImage(base, 0, 0);
+  ctx.restore();
 }
 
 /** Paint the base image then every committed shape onto the annotation canvas. */
@@ -240,6 +385,9 @@ export function render(
       case "mosaic":
         drawMosaic(ctx, base, shape);
         break;
+      case "blur":
+        drawBlur(ctx, base, shape);
+        break;
       case "number":
         ctx.fillStyle = shape.color;
         ctx.beginPath();
@@ -253,7 +401,7 @@ export function render(
         break;
       case "text":
         ctx.fillStyle = shape.color;
-        ctx.font = `${shape.fontSize}px -apple-system, sans-serif`;
+        ctx.font = `${shape.italic ? "italic " : ""}${shape.bold ? "700 " : "400 "}${shape.fontSize}px -apple-system, sans-serif`;
         ctx.textBaseline = "top";
         ctx.fillText(shape.text, shape.x, shape.y);
         break;

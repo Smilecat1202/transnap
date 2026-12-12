@@ -34,10 +34,13 @@ export function pointInRect(
 }
 
 /**
- * Return the smallest window containing the global point (the most specific
- * match when windows overlap), translated into coordinates local to the screen
- * whose global origin is (screenX, screenY). Returns null when no window
- * contains the point.
+ * Return the topmost window containing the global point. The backend already
+ * lists windows in z-order (frontmost first — see xcap's macOS window order),
+ * so the first rectangle that contains the point is the window actually under
+ * the cursor. Picking the smallest containing rectangle instead would wrongly
+ * select a covered window that happens to overlap the point. The result is
+ * translated into coordinates local to the screen whose global origin is
+ * (screenX, screenY). Returns null when no window contains the point.
  */
 export function detectWindow(
   windows: GlobalRect[],
@@ -46,25 +49,16 @@ export function detectWindow(
   screenX: number,
   screenY: number,
 ): LocalRect | null {
-  let best: GlobalRect | null = null;
-  let bestArea = Infinity;
-
   for (const window of windows) {
     if (!pointInRect(window, globalX, globalY)) continue;
-    const area = window.width * window.height;
-    if (area < bestArea) {
-      best = window;
-      bestArea = area;
-    }
+    return {
+      x: window.x - screenX,
+      y: window.y - screenY,
+      width: window.width,
+      height: window.height,
+    };
   }
-
-  if (!best) return null;
-  return {
-    x: best.x - screenX,
-    y: best.y - screenY,
-    width: best.width,
-    height: best.height,
-  };
+  return null;
 }
 
 /** Whether two rectangles describe the exact same region. */

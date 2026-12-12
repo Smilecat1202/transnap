@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
+  BLUR_RADII,
   COLORS,
   MOSAIC_BLOCK_SIZES,
   STROKE_WIDTHS,
   TEXT_SIZES,
   normRect,
+  hitTestShape,
   render,
   type Shape,
   type StrokeWeight,
@@ -96,6 +98,8 @@ export default function InlineAnnotator({
   const [color, setColor] = useState(COLORS[0]);
   const [strokeWeight, setStrokeWeight] = useState<StrokeWeight>("medium");
   const [textSize, setTextSize] = useState<TextSize>("medium");
+  const [bold, setBold] = useState(false);
+  const [italic, setItalic] = useState(false);
   const [shapeCount, setShapeCount] = useState(0);
   const [canRedo, setCanRedo] = useState(false);
   const [textDraft, setTextDraft] = useState<{
@@ -144,6 +148,8 @@ export default function InlineAnnotator({
     Math.max(10, TEXT_SIZES[textSize] * scaleRef.current);
   const currentBlockSize = () =>
     Math.max(2, MOSAIC_BLOCK_SIZES[strokeWeight] * scaleRef.current);
+  const currentBlurRadius = () =>
+    Math.max(1, BLUR_RADII[strokeWeight] * scaleRef.current);
 
   const repaint = useCallback(() => {
     const canvas = canvasRef.current;
@@ -205,6 +211,20 @@ export default function InlineAnnotator({
   const handlePointerDown = (event: ReactPointerEvent) => {
     if (event.button !== 0 || !baseRef.current) return;
     const point = toCanvasPoint(event);
+
+    if (tool === "eraser") {
+      // Remove the topmost shape under the cursor; a miss changes nothing.
+      for (let i = shapesRef.current.length - 1; i >= 0; i--) {
+        if (!hitTestShape(shapesRef.current[i], point.x, point.y)) continue;
+        shapesRef.current.splice(i, 1);
+        redoRef.current = [];
+        setCanRedo(false);
+        setShapeCount(shapesRef.current.length);
+        repaint();
+        break;
+      }
+      return;
+    }
 
     if (tool === "number") {
       // Place a self-incrementing badge at the click, without starting a drag.
@@ -275,6 +295,9 @@ export default function InlineAnnotator({
       case "mosaic":
         draft = { type: "mosaic", ...r, blockSize: currentBlockSize() };
         break;
+      case "blur":
+        draft = { type: "blur", ...r, radius: currentBlurRadius() };
+        break;
       case "ellipse":
         draft = { type: "ellipse", ...r, color, lineWidth };
         break;
@@ -332,6 +355,9 @@ export default function InlineAnnotator({
       case "mosaic":
         commitShape({ type: "mosaic", ...r, blockSize: currentBlockSize() });
         break;
+      case "blur":
+        commitShape({ type: "blur", ...r, radius: currentBlurRadius() });
+        break;
       case "ellipse":
         commitShape({ type: "ellipse", ...r, color, lineWidth });
         break;
@@ -349,6 +375,8 @@ export default function InlineAnnotator({
         text: textDraft.value,
         color,
         fontSize: currentFontSize(),
+        bold,
+        italic,
       });
     }
     setTextDraft(null);
@@ -394,6 +422,7 @@ export default function InlineAnnotator({
         <canvas
           ref={canvasRef}
           className="annotation-canvas"
+          style={{ cursor: tool === "eraser" ? "default" : "crosshair" }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -406,6 +435,8 @@ export default function InlineAnnotator({
             style={{
               left: textDraft.x / scaleRef.current,
               top: textDraft.y / scaleRef.current,
+              fontWeight: bold ? 700 : 400,
+              fontStyle: italic ? "italic" : "normal",
             }}
             onChange={(event) =>
               setTextDraft({ ...textDraft, value: event.target.value })
@@ -465,7 +496,7 @@ export default function InlineAnnotator({
             ))}
           </div>
         )}
-        {tool === "mosaic" && (
+        {(tool === "mosaic" || tool === "blur") && (
           <div className="mini-segmented">
             {STROKE_OPTIONS.map((option) => (
               <button
@@ -474,7 +505,7 @@ export default function InlineAnnotator({
                 className={
                   strokeWeight === option.id ? "mini-seg active" : "mini-seg"
                 }
-                title={`块大小${option.label}`}
+                title={`${tool === "blur" ? "模糊强度" : "块大小"}${option.label}`}
                 onClick={() => setStrokeWeight(option.id)}
               >
                 {option.label}
@@ -497,6 +528,28 @@ export default function InlineAnnotator({
                 {option.label}
               </button>
             ))}
+          </div>
+        )}
+        {tool === "text" && (
+          <div className="mini-segmented">
+            <button
+              type="button"
+              className={bold ? "mini-seg active" : "mini-seg"}
+              title="加粗"
+              style={{ fontWeight: 700 }}
+              onClick={() => setBold((v) => !v)}
+            >
+              B
+            </button>
+            <button
+              type="button"
+              className={italic ? "mini-seg active" : "mini-seg"}
+              title="斜体"
+              style={{ fontStyle: "italic" }}
+              onClick={() => setItalic((v) => !v)}
+            >
+              I
+            </button>
           </div>
         )}
         <span className="inline-divider" />

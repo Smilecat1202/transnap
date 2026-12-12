@@ -121,6 +121,30 @@ export function IconMosaic(props: IconProps) {
   );
 }
 
+// Blur: a solid centre with two softening rings, the standard "out of focus"
+// glyph that reads distinctly from the colour-picker eyedropper.
+export function IconBlur(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="7.5" />
+      <circle cx="12" cy="12" r="10.5" opacity={0.45} />
+    </svg>
+  );
+}
+
+// Eraser: a tilted rubber with a separating seam, the universally recognised
+// "remove an element" glyph.
+export function IconEraser(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
+      <path d="M22 21H7" />
+      <path d="m5 11 9 9" />
+    </svg>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Other capture tools and actions.                                   */
 /* ------------------------------------------------------------------ */
