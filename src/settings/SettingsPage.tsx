@@ -367,15 +367,15 @@ export default function SettingsPage() {
                       <button
                         key={entry.key}
                         type="button"
-                        className="tool-card"
+                        className="tool-entry"
                         onClick={() => launchTool(entry.key)}
                       >
-                        <span className="tool-card-icon">
+                        <span className="tool-entry-icon">
                           <ToolGlyph name={entry.key} />
                         </span>
-                        <span className="tool-card-text">
-                          <span className="tool-card-title">{entry.title}</span>
-                          <span className="tool-card-desc">{entry.desc}</span>
+                        <span className="tool-entry-text">
+                          <span className="tool-entry-title">{entry.title}</span>
+                          <span className="tool-entry-desc">{entry.desc}</span>
                         </span>
                       </button>
                     ))}

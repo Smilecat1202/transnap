@@ -33,7 +33,8 @@
 - Clipboard history (off by default): watch text and images, with a built-in ignore list for password apps
 - History search across text and image OCR, filtered by type
 - Plain-text paste (⌘⌥V / Ctrl+Alt+V): strip rich formatting and paste clean text in one keystroke, with a toggle and custom shortcut
-- Standalone toolbox window with seven offline tools:
+- Standalone toolbox window that opens on an overview page: every global shortcut, in-screenshot key and tool in one place, with click-through cards to jump into each tool
+- Seven offline tools inside the toolbox:
   - QR codes: generate from any text/link, copy or save; decode QR images and open links
   - Image batch processing: convert PNG/JPG/WebP, tune JPG quality and resize (percent or longest edge), originals untouched
   - Text extraction: run native OCR on any image and copy the editable text, no translation needed

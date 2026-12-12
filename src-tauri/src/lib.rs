@@ -345,6 +345,7 @@ fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
         "capture" => start_capture(&app),
         "shelf" => open_shelf_window(&app),
         "history" => open_history_window(&app),
+        "overview" => open_tools_window(&app, "overview"),
         "qr" => open_tools_window(&app, "qr"),
         "batch" => open_tools_window(&app, "batch"),
         "ocr" => open_tools_window(&app, "ocr"),
@@ -829,13 +830,14 @@ pub(crate) fn open_history_window(app: &AppHandle) {
 /// Reuses the window if it already exists and navigates to the requested tab.
 pub(crate) fn open_tools_window(app: &AppHandle, tab: &str) {
     let route = match tab {
+        "overview" => "#/tools/overview",
         "batch" => "#/tools/batch",
         "ocr" => "#/tools/ocr",
         "text" => "#/tools/text",
         "security" => "#/tools/security",
         "sleep" => "#/tools/sleep",
         "rename" => "#/tools/rename",
-        _ => "#/tools/qr",
+        _ => "#/tools/overview",
     };
 
     if let Some(existing) = app.get_webview_window("tools") {

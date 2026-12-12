@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import OverviewTool from "./OverviewTool";
 import QrTool from "./QrTool";
 import BatchTool from "./BatchTool";
 import OcrTool from "./OcrTool";
@@ -9,9 +10,18 @@ import SleepTool from "./SleepTool";
 import RenameTool from "./RenameTool";
 import "./tools.css";
 
-type ToolKey = "qr" | "batch" | "ocr" | "text" | "security" | "sleep" | "rename";
+type ToolKey =
+  | "overview"
+  | "qr"
+  | "batch"
+  | "ocr"
+  | "text"
+  | "security"
+  | "sleep"
+  | "rename";
 
 const TABS: { key: ToolKey; label: string }[] = [
+  { key: "overview", label: "概览" },
   { key: "qr", label: "二维码" },
   { key: "batch", label: "图片批处理" },
   { key: "ocr", label: "文字识别" },
@@ -23,7 +33,9 @@ const TABS: { key: ToolKey; label: string }[] = [
 
 function keyFromHash(): ToolKey {
   const part = window.location.hash.replace("#/tools/", "").split("?")[0];
-  return TABS.some((tab) => tab.key === part) ? (part as ToolKey) : "qr";
+  return TABS.some((tab) => tab.key === part)
+    ? (part as ToolKey)
+    : "overview";
 }
 
 export default function ToolsWindow() {
@@ -67,6 +79,9 @@ export default function ToolsWindow() {
       </header>
 
       <main className="tools-content">
+        {active === "overview" && (
+          <OverviewTool onNavigate={(key) => select(key as ToolKey)} />
+        )}
         {active === "qr" && <QrTool />}
         {active === "batch" && <BatchTool />}
         {active === "ocr" && <OcrTool />}

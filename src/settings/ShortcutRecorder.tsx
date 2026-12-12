@@ -1,38 +1,10 @@
 import { useEffect, useState } from "react";
+import { formatAccelerator } from "../tools/accelerator";
 
 interface ShortcutRecorderProps {
   current: string;
   onChange: (shortcut: string) => void;
   disabled?: boolean;
-}
-
-const isMac = /mac/i.test(
-  typeof navigator !== "undefined"
-    ? navigator.platform || navigator.userAgent
-    : "",
-);
-
-/// Convert an accelerator string into friendly key symbols.
-function formatAccelerator(accelerator: string): string {
-  const map: Record<string, string> = {
-    CommandOrControl: isMac ? "⌘" : "Ctrl",
-    Cmd: "⌘",
-    Command: "⌘",
-    Control: "Ctrl",
-    Alt: isMac ? "⌥" : "Alt",
-    Shift: "⇧",
-    Super: isMac ? "⌘" : "Win",
-  };
-  return accelerator
-    .split("+")
-    .map((part) => {
-      const key = part.trim();
-      if (map[key]) return map[key];
-      if (key.startsWith("Key")) return key.slice(3);
-      if (key.startsWith("Digit")) return key.slice(5);
-      return key;
-    })
-    .join(isMac ? "" : "+");
 }
 
 /// Build an accelerator string from a keyboard event.
