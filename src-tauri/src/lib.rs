@@ -9,6 +9,7 @@ mod paste;
 mod pin;
 mod qr;
 mod secrets;
+mod sleep;
 mod store;
 mod translate;
 mod tray;
@@ -348,6 +349,7 @@ fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
         "ocr" => open_tools_window(&app, "ocr"),
         "text" => open_tools_window(&app, "text"),
         "security" => open_tools_window(&app, "security"),
+        "sleep" => open_tools_window(&app, "sleep"),
         other => return Err(format!("未知工具：{other}")),
     }
     Ok(())
@@ -649,6 +651,9 @@ pub fn run() {
             save_image_to_pictures,
             process_images,
             hashing::hash_file,
+            sleep::prevent_sleep,
+            sleep::allow_sleep,
+            sleep::sleep_status,
             explain::explain_capture,
             set_native_theme,
             open_tool
@@ -825,6 +830,7 @@ pub(crate) fn open_tools_window(app: &AppHandle, tab: &str) {
         "ocr" => "#/tools/ocr",
         "text" => "#/tools/text",
         "security" => "#/tools/security",
+        "sleep" => "#/tools/sleep",
         _ => "#/tools/qr",
     };
 

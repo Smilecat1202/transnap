@@ -585,3 +585,45 @@
   color: var(--tn-text);
   word-break: break-all;
 }
+
+/* ---- Sleep tool ---- */
+.sleep-durations {
+  flex-wrap: wrap;
+}
+
+.sleep-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 18px;
+  padding: 16px 18px;
+  background: var(--content-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-card);
+}
+
+.sleep-state.active {
+  border-color: var(--tn-accent);
+}
+
+.sleep-state-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.sleep-state-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sleep-state-meta {
+  font-size: 12px;
+  color: var(--tn-muted);
+}
+
+.sleep-reapply {
+  margin-top: 12px;
+}

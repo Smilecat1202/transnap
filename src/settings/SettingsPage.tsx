@@ -84,6 +84,7 @@ const TOOLBOX: ToolEntry[] = [
   { key: "batch", title: "图片批处理", desc: "压缩、转格式、改尺寸" },
   { key: "text", title: "文本工具", desc: "JSON、Base64、大小写、简繁" },
   { key: "security", title: "安全工具", desc: "密码生成、文件哈希校验" },
+  { key: "sleep", title: "防休眠", desc: "阻止系统睡眠，可定时" },
   { key: "history", title: "历史记录", desc: "查找复制过的内容" },
   { key: "shelf", title: "置物架", desc: "常驻贴图与片段" },
 ];
@@ -154,6 +155,13 @@ function ToolGlyph({ name }: { name: string }) {
         <path d="M12 3l7 3v5c0 4.5-3 7.6-7 9-4-1.4-7-4.5-7-9V6l7-3z" />
         <circle cx="12" cy="10.5" r="1.6" />
         <path d="M12 12v3" />
+      </svg>
+    );
+  }
+  if (name === "sleep") {
+    return (
+      <svg {...common}>
+        <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z" />
       </svg>
     );
   }
