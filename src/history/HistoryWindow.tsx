@@ -141,7 +141,14 @@ export default function HistoryWindow() {
 
   return (
     <div className="history-root">
-      <div className="history-searchbar">
+      <div
+        className="history-searchbar"
+        data-tauri-drag-region
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget)
+            void getCurrentWindow().startDragging();
+        }}
+      >
         <input
           autoFocus
           value={query}

@@ -20,7 +20,7 @@
         "transparent": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 18, "y": 26 }
+        "trafficLightPosition": { "x": 20, "y": 22 }
       }
     ],
     "macOSPrivateApi": true,

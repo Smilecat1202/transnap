@@ -704,7 +704,7 @@ fn apply_glass(
         builder
             .title_bar_style(TitleBarStyle::Overlay)
             .hidden_title(true)
-            .traffic_light_position(LogicalPosition::new(18.0, 26.0))
+            .traffic_light_position(LogicalPosition::new(20.0, 22.0))
     }
     #[cfg(not(target_os = "macos"))]
     {

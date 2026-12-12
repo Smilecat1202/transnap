@@ -16,7 +16,7 @@ body {
 
 .settings-shell {
   height: 100vh;
-  padding: 10px;
+  padding: 0;
   background: transparent;
   color: var(--tn-text);
   font-size: 14px;
@@ -34,8 +34,7 @@ body {
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   box-shadow:
-    0 0 0 0.5px var(--glass-hairline),
-    var(--glass-lift),
+    inset 0 0 0 0.5px var(--glass-hairline),
     inset 0 0 0 1px var(--glass-rim),
     inset 0 1px 1px var(--glass-rim-top);
 }

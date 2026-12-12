@@ -36,7 +36,14 @@ export default function ToolsWindow() {
 
   return (
     <div className="tools-shell">
-      <header className="tools-header">
+      <header
+        className="tools-header"
+        data-tauri-drag-region
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget)
+            void getCurrentWindow().startDragging();
+        }}
+      >
         <nav className="tools-tabs">
           {TABS.map((tab) => (
             <button

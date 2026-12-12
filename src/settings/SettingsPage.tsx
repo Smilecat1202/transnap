@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import type { AppSettings } from "../capture/types";
@@ -183,6 +184,10 @@ export default function SettingsPage() {
     });
   };
 
+  const beginDrag = useCallback(() => {
+    void getCurrentWindow().startDragging();
+  }, []);
+
   const saveStateText: ReactNode = (
     <span className="content-save-state">
       {status === "saving" && "保存中…"}
@@ -195,7 +200,11 @@ export default function SettingsPage() {
     <div className="settings-shell">
       <div className="glass-window">
       <aside className="settings-nav">
-        <div className="settings-brand" data-tauri-drag-region>
+        <div
+          className="settings-brand"
+          data-tauri-drag-region
+          onMouseDown={beginDrag}
+        >
           Transnap
         </div>
         <nav>
@@ -220,7 +229,11 @@ export default function SettingsPage() {
           <div className="settings-loading">加载中…</div>
         ) : (
           <>
-            <div className="content-topbar" data-tauri-drag-region>
+            <div
+              className="content-topbar"
+              data-tauri-drag-region
+              onMouseDown={beginDrag}
+            >
               {saveStateText}
             </div>
 
