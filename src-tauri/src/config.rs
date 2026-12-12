@@ -43,6 +43,8 @@ pub struct AppSettings {
     pub target_language: String,
     /// Source language; `"auto"` lets the model decide.
     pub source_language: String,
+    /// Appearance preference: `"system"`, `"light"` or `"dark"`.
+    pub theme: String,
 }
 
 impl Default for AppSettings {
@@ -56,6 +58,7 @@ impl Default for AppSettings {
             plain_text_enabled: true,
             target_language: "zh-Hans".to_string(),
             source_language: "auto".to_string(),
+            theme: "system".to_string(),
         }
     }
 }

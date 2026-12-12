@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import type { AppSettings } from "../capture/types";
+import { setThemePreference, type ThemePreference } from "../theme";
 import ShortcutRecorder from "./ShortcutRecorder";
 import { toast } from "../components/toast";
 import "./settings.css";
@@ -184,6 +185,11 @@ export default function SettingsPage() {
     });
   };
 
+  const changeTheme = useCallback((theme: ThemePreference) => {
+    setThemePreference(theme);
+    patch({ theme });
+  }, [patch]);
+
   const beginDrag = useCallback(() => {
     void getCurrentWindow().startDragging();
   }, []);
@@ -239,6 +245,33 @@ export default function SettingsPage() {
 
             {tab === "capture" && (
               <div className="card-stack">
+                <section className="form-card">
+                  <h2>外观</h2>
+                  <p className="card-desc">选择浅色、深色，或跟随系统自动切换</p>
+                  <div className="segmented" role="group" aria-label="主题外观">
+                    {(
+                      [
+                        { key: "system", label: "跟随系统" },
+                        { key: "light", label: "浅色" },
+                        { key: "dark", label: "深色" },
+                      ] as { key: ThemePreference; label: string }[]
+                    ).map((option) => (
+                      <button
+                        key={option.key}
+                        type="button"
+                        className={
+                          (settings.theme || "system") === option.key
+                            ? "active"
+                            : ""
+                        }
+                        onClick={() => changeTheme(option.key)}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
                 <section className="form-card">
                   <h2>截屏快捷键</h2>
                   <p className="card-desc">

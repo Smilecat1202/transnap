@@ -325,6 +325,16 @@ fn save_settings(app: AppHandle, settings: config::AppSettings) -> Result<(), St
     config::save(&app, &settings)
 }
 
+/// Apply the native window appearance from the frontend theme preference.
+#[tauri::command]
+fn set_native_theme(app: AppHandle, theme: String) -> Result<(), String> {
+    use tauri::Manager;
+    for window in app.webview_windows().values() {
+        apply_native_theme(window, &theme);
+    }
+    Ok(())
+}
+
 /// List selectable target languages as `(code, display name)` pairs.
 #[tauri::command]
 fn target_languages() -> Vec<(String, String)> {
@@ -531,10 +541,11 @@ pub fn run() {
         .manage(clipboard_watch::ClipboardWatcher::default())
         .manage(explain::ExplainState::default())
         .setup(|app| {
+            let settings = config::load(app.handle());
             if let Some(main) = app.get_webview_window("main") {
                 apply_window_material(&main);
+                apply_native_theme(&main, &settings.theme);
             }
-            let settings = config::load(app.handle());
             register_accelerator(app.handle(), &settings.capture_shortcut);
             register_accelerator(app.handle(), &settings.history_shortcut);
             if settings.plain_text_enabled {
@@ -619,7 +630,8 @@ pub fn run() {
             decode_qr,
             save_image_to_pictures,
             process_images,
-            explain::explain_capture
+            explain::explain_capture,
+            set_native_theme
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -724,7 +736,9 @@ fn apply_window_material(window: &tauri::WebviewWindow) {
         use window_vibrancy::{NSVisualEffectMaterial, NSVisualEffectState, apply_vibrancy};
         if let Err(error) = apply_vibrancy(
             window,
-            NSVisualEffectMaterial::Sidebar,
+            // FullScreenUI keeps the tint light so the desktop stays visible
+            // through the blur in both light and dark appearances.
+            NSVisualEffectMaterial::FullScreenUI,
             Some(NSVisualEffectState::Active),
             Some(14.0),
         ) {
@@ -737,6 +751,19 @@ fn apply_window_material(window: &tauri::WebviewWindow) {
         if let Err(error) = apply_acrylic(window, Some((255, 255, 255, 80))) {
             eprintln!("[transnap] failed to apply acrylic: {error}");
         }
+    }
+}
+
+/// Set the native window appearance so the system material matches the in-page
+/// theme. Any other value (including `"system"`) passes `None` to follow the OS.
+fn apply_native_theme(window: &tauri::WebviewWindow, theme: &str) {
+    let native = match theme {
+        "light" => Some(tauri::utils::Theme::Light),
+        "dark" => Some(tauri::utils::Theme::Dark),
+        _ => None,
+    };
+    if let Err(error) = window.set_theme(native) {
+        eprintln!("[transnap] failed to set native theme: {error}");
     }
 }
 

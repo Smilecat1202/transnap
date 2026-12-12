@@ -54,15 +54,13 @@ body {
     transparent 55%
   );
 }
-@media (prefers-color-scheme: dark) {
-  .glass-window::after {
-    background: linear-gradient(
-      135deg,
-      rgba(255, 255, 255, 0.12) 0%,
-      rgba(255, 255, 255, 0.03) 30%,
-      transparent 58%
-    );
-  }
+:root[data-theme="dark"] .glass-window::after {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(255, 255, 255, 0.03) 30%,
+    transparent 58%
+  );
 }
 
 /* Navigation */
@@ -384,4 +382,47 @@ body {
 }
 .settings-content::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* Segmented control — appearance picker */
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 3px;
+  background: var(--track-off);
+  border-radius: var(--radius-control);
+}
+
+.segmented button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--tn-muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.segmented button:hover {
+  color: var(--tn-text);
+}
+
+.segmented button.active {
+  color: var(--tn-text);
+  font-weight: 600;
+  background: var(--card-bg);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 var(--card-rim-top);
 }

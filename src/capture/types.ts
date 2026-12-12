@@ -16,6 +16,7 @@ export interface AppSettings {
   historyShortcut: string;
   plainTextShortcut: string;
   plainTextEnabled: boolean;
+  theme: string;
 }
 
 export interface OcrBlock {

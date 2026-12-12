@@ -93,24 +93,22 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  .toast {
-    color: #e8ebf2;
-    background: rgba(34, 37, 46, 0.78);
-    border-color: rgba(255, 255, 255, 0.12);
-    box-shadow:
-      0 10px 30px rgba(0, 0, 0, 0.42),
-      inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  }
+:root[data-theme="dark"] .toast {
+  color: #e8ebf2;
+  background: rgba(34, 37, 46, 0.78);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
 
-  .toast-success .toast-icon {
-    color: #34d399;
-  }
+:root[data-theme="dark"] .toast-success .toast-icon {
+  color: #34d399;
+}
 
-  .toast-error {
-    color: #f3b7b3;
-    background: rgba(48, 30, 30, 0.82);
-  }
+:root[data-theme="dark"] .toast-error {
+  color: #f3b7b3;
+  background: rgba(48, 30, 30, 0.82);
 }
 
 @media (prefers-reduced-motion: reduce) {

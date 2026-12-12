@@ -4,7 +4,8 @@
    Loaded globally so every window shares the same variables.
    ============================================================ */
 
-:root {
+:root,
+:root[data-theme="light"] {
   /* Brand / text */
   --tn-text: #1d2433;
   --tn-muted: #6b7280;
@@ -47,9 +48,8 @@
   --radius-control: 11px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --tn-text: #e8ebf2;
+:root[data-theme="dark"] {
+  --tn-text: #e8ebf2;
     --tn-muted: #9aa3b2;
     --tn-accent: #6b8dff;
     --tn-accent-soft: rgba(107, 141, 255, 0.18);
@@ -76,20 +76,18 @@
     --control-border: rgba(255, 255, 0.2);
     --nav-separator: rgba(255, 255, 255, 0.1);
     --track-off: rgba(120, 120, 128, 0.32);
-  }
 }
 
 /* Fall back to near-opaque panels when the user reduces transparency */
 @media (prefers-reduced-transparency: reduce) {
-  :root {
+  :root[data-theme="light"],
+  :root:not([data-theme]) {
     --glass-bg: rgba(246, 247, 249, 0.97);
     --content-bg: rgba(255, 255, 255, 0.6);
     --card-bg: rgba(255, 255, 255, 0.95);
     --control-bg: rgba(255, 255, 255, 0.9);
   }
-}
-@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
-  :root {
+  :root[data-theme="dark"] {
     --glass-bg: rgba(24, 26, 33, 0.97);
     --content-bg: rgba(255, 255, 255, 0.08);
     --card-bg: rgba(34, 37, 46, 0.95);

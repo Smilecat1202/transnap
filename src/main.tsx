@@ -6,8 +6,11 @@ import PinWindow from "./pin/PinWindow";
 import ShelfWindow from "./shelf/ShelfWindow";
 import HistoryWindow from "./history/HistoryWindow";
 import ToolsWindow from "./tools/ToolsWindow";
+import { initTheme } from "./theme";
 import "./theme.css";
 import "./index.css";
+
+initTheme();
 
 const hash = window.location.hash;
 const isCaptureWindow = hash.startsWith("#/capture");
