@@ -145,3 +145,41 @@ export function resizeRect(
     height: Math.abs(bottom - top),
   };
 }
+
+/**
+ * Nudge a selection by one logical unit. Without `resize` the whole rectangle
+ * moves; with it, the edge facing the pressed arrow moves (right/down grow,
+ * left/up shrink). Geometry is clamped and always normalized to positive size.
+ */
+export function nudgeRect(
+  rect: Rect,
+  dx: number,
+  dy: number,
+  resize: boolean,
+  bounds: { width: number; height: number },
+): Rect {
+  if (!resize) {
+    return moveRect(rect, { x: dx, y: dy }, bounds);
+  }
+
+  let left = rect.x;
+  let right = rect.x + rect.width;
+  let top = rect.y;
+  let bottom = rect.y + rect.height;
+  if (dx > 0) right += dx;
+  if (dx < 0) left += dx;
+  if (dy > 0) bottom += dy;
+  if (dy < 0) top += dy;
+
+  left = clamp(left, 0, bounds.width);
+  right = clamp(right, 0, bounds.width);
+  top = clamp(top, 0, bounds.height);
+  bottom = clamp(bottom, 0, bounds.height);
+
+  return {
+    x: Math.min(left, right),
+    y: Math.min(top, bottom),
+    width: Math.abs(right - left),
+    height: Math.abs(bottom - top),
+  };
+}

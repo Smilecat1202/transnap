@@ -9,6 +9,7 @@ import {
   resizeRect,
   handlePositions,
   magnifierPosition,
+  nudgeRect,
 } from "./selection";
 import type { HandleId, Point } from "./selection";
 import "./capture.css";
@@ -178,18 +179,6 @@ export default function CaptureOverlay() {
   const finish = useCallback(() => {
     invoke("cancel_capture").catch(() => undefined);
   }, []);
-
-  // Esc cancels from every phase with no async work in between.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        finish();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [finish]);
 
   const normalize = useCallback((x: number, y: number): LogicalRect => {
     const startX = startPoint.current.x;
@@ -475,6 +464,34 @@ export default function CaptureOverlay() {
     return { top, left };
   }, [rect, meta]);
 
+  // Arrow-key nudge: move or resize the selection, then re-encode so the
+  // copied/saved output always reflects the adjusted geometry.
+  const handleNudge = useCallback(
+    async (dx: number, dy: number, resize: boolean) => {
+      const current = rectRef.current;
+      if (!current || !meta || phase !== "selected") return;
+      const next = nudgeRect(current, dx, dy, resize, {
+        width: meta.logicalWidth,
+        height: meta.logicalHeight,
+      });
+      if (next.width < MIN_SIZE || next.height < MIN_SIZE) return;
+      setRect(next);
+      const seq = (encodeSeq.current += 1);
+      try {
+        const png = await encodeRegion(next);
+        if (seq !== encodeSeq.current) return;
+        pngBytes.current = png;
+        setImageUrl((url) => {
+          if (url) URL.revokeObjectURL(url);
+          return URL.createObjectURL(new Blob([png], { type: "image/png" }));
+        });
+      } catch {
+        /* keep the current selection on encode failure */
+      }
+    },
+    [meta, phase, encodeRegion],
+  );
+
   const handleCopy = useCallback(async () => {
     if (!pngBytes.current) return;
     const png = Array.from(pngBytes.current);
@@ -488,6 +505,35 @@ export default function CaptureOverlay() {
       // Keep the overlay open if copy failed.
     }
   }, [finish]);
+
+  // Keyboard: Esc cancels, Enter copies, arrows move (Shift resizes) 1 unit.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        finish();
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void handleCopy();
+        return;
+      }
+      const arrows: Record<string, [number, number]> = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      const step = arrows[event.key];
+      if (step) {
+        event.preventDefault();
+        void handleNudge(step[0], step[1], event.shiftKey);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [finish, handleCopy, handleNudge]);
 
   const handlePin = useCallback(async () => {
     if (!rect || !pngBytes.current || !meta) return;
@@ -562,6 +608,23 @@ export default function CaptureOverlay() {
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
+      onDoubleClick={(event) => {
+        // Double-click inside the selection copies and exits (QQ convention).
+        const current = rectRef.current;
+        if (current && phase === "selected") {
+          const inside =
+            event.clientX >= current.x &&
+            event.clientX <= current.x + current.width &&
+            event.clientY >= current.y &&
+            event.clientY <= current.y + current.height;
+          if (inside) void handleCopy();
+        }
+      }}
+      onContextMenu={(event) => {
+        // Right click cancels without a context menu.
+        event.preventDefault();
+        finish();
+      }}
     >
       {/* Frozen frame for this screen, painted at physical resolution */}
       <canvas
