@@ -14,6 +14,7 @@ import {
   IconPencil,
   IconHighlight,
   IconMosaic,
+  IconNumber,
   IconText,
   IconUndo,
   IconRedo,
@@ -43,6 +44,7 @@ const TOOL_ITEMS: { id: Tool; title: string; Icon: typeof IconRect }[] = [
   { id: "pencil", title: "画笔", Icon: IconPencil },
   { id: "highlight", title: "高亮", Icon: IconHighlight },
   { id: "mosaic", title: "马赛克", Icon: IconMosaic },
+  { id: "number", title: "序号", Icon: IconNumber },
   { id: "text", title: "文字", Icon: IconText },
 ];
 
@@ -139,6 +141,21 @@ export default function InlineAnnotator({
   const handlePointerDown = (event: ReactPointerEvent) => {
     if (event.button !== 0 || !baseRef.current) return;
     const point = toCanvasPoint(event);
+
+    if (tool === "number") {
+      // Place a self-incrementing badge at the click, without starting a drag.
+      const next =
+        shapesRef.current.filter((shape) => shape.type === "number").length + 1;
+      commitShape({
+        type: "number",
+        x: point.x,
+        y: point.y,
+        value: next,
+        radius: Math.max(12, 16 * scaleRef.current),
+        color,
+      });
+      return;
+    }
 
     if (tool === "text") {
       setTextDraft({ x: point.x, y: point.y, value: "" });

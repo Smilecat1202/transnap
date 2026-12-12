@@ -178,3 +178,13 @@ export function IconCheck(props: IconProps) {
     </svg>
   );
 }
+
+export function IconNumber(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 10.5v5" />
+      <path d="M10.2 11.6c0-.9.8-1.5 1.8-1.5s1.8.6 1.8 1.4c0 1.8-3.6 1.6-3.6 3.4" />
+    </svg>
+  );
+}

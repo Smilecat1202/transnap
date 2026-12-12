@@ -11,6 +11,7 @@ export type Tool =
   | "pencil"
   | "highlight"
   | "mosaic"
+  | "number"
   | "text";
 
 interface RectShape {
@@ -60,6 +61,14 @@ interface MosaicShape {
   w: number;
   h: number;
 }
+interface NumberShape {
+  type: "number";
+  x: number;
+  y: number;
+  value: number;
+  radius: number;
+  color: string;
+}
 interface TextShape {
   type: "text";
   x: number;
@@ -76,6 +85,7 @@ export type Shape =
   | ArrowShape
   | MosaicShape
   | HighlightShape
+  | NumberShape
   | TextShape;
 
 export const COLORS = [
@@ -203,6 +213,17 @@ export function render(
         break;
       case "mosaic":
         drawMosaic(ctx, base, shape);
+        break;
+      case "number":
+        ctx.fillStyle = shape.color;
+        ctx.beginPath();
+        ctx.arc(shape.x, shape.y, shape.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `700 ${Math.round(shape.radius * 1.25)}px -apple-system, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(shape.value), shape.x, shape.y + 1);
         break;
       case "text":
         ctx.fillStyle = shape.color;
