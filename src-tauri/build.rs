@@ -2,7 +2,11 @@ fn main() {
     tauri_build::build();
 
     #[cfg(target_os = "macos")]
-    link_swift_compatibility();
+    {
+        // CGEvent keyboard synthesis for plain-text paste lives in CoreGraphics.
+        println!("cargo:rustc-link-lib=framework=CoreGraphics");
+        link_swift_compatibility();
+    }
 }
 
 /// The `screencapturekit` crate compiles a Swift bridge and assumes a full Xcode

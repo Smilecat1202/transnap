@@ -3,6 +3,7 @@ mod clipboard_watch;
 mod config;
 mod explain;
 mod ocr;
+mod paste;
 mod pin;
 mod secrets;
 mod store;
@@ -399,6 +400,33 @@ fn update_history_shortcut(app: AppHandle, shortcut: String) -> Result<(), Strin
     config::save(&app, &settings)
 }
 
+/// Replace the plain-text paste shortcut and persist the change. The system
+/// accelerator is only touched while the feature is enabled.
+#[tauri::command]
+fn update_plain_text_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+    let mut settings = config::load(&app);
+    if settings.plain_text_enabled {
+        let old_shortcut = settings.plain_text_shortcut.clone();
+        replace_shortcut(&app, &old_shortcut, &shortcut)?;
+    }
+    settings.plain_text_shortcut = shortcut;
+    config::save(&app, &settings)
+}
+
+/// Enable or disable plain-text paste, registering or unregistering the
+/// accelerator and persisting the toggle.
+#[tauri::command]
+fn set_plain_text_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut settings = config::load(&app);
+    if enabled {
+        register_accelerator(&app, &settings.plain_text_shortcut);
+    } else if let Ok(shortcut) = settings.plain_text_shortcut.parse::<Shortcut>() {
+        let _ = app.global_shortcut().unregister(shortcut);
+    }
+    settings.plain_text_enabled = enabled;
+    config::save(&app, &settings)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Install ring as the process-wide rustls crypto provider (reqwest is
@@ -459,6 +487,9 @@ pub fn run() {
             let settings = config::load(app.handle());
             register_accelerator(app.handle(), &settings.capture_shortcut);
             register_accelerator(app.handle(), &settings.history_shortcut);
+            if settings.plain_text_enabled {
+                register_accelerator(app.handle(), &settings.plain_text_shortcut);
+            }
 
             if let Err(error) = tray::build_tray(app.handle()) {
                 eprintln!("[transnap] failed to build tray: {error}");
@@ -532,6 +563,8 @@ pub fn run() {
             copy_as_plain_text,
             copy_text_to_clipboard,
             update_history_shortcut,
+            update_plain_text_shortcut,
+            set_plain_text_enabled,
             explain::explain_capture
         ])
         .run(tauri::generate_context!())
@@ -587,6 +620,17 @@ fn handle_shortcut(
     }
 
     let settings = config::load(app);
+
+    if settings.plain_text_enabled
+        && let Ok(plain_text) = settings.plain_text_shortcut.parse::<Shortcut>()
+        && shortcut == &plain_text
+    {
+        if let Err(error) = paste::sanitize_and_paste() {
+            eprintln!("[transnap] plain-text paste failed: {error}");
+        }
+        return;
+    }
+
     if let Ok(history) = settings.history_shortcut.parse::<Shortcut>()
         && shortcut == &history
     {

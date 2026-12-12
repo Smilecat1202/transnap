@@ -14,4 +14,6 @@ export interface AppSettings {
   sourceLanguage: string;
   captureShortcut: string;
   historyShortcut: string;
+  plainTextShortcut: string;
+  plainTextEnabled: boolean;
 }

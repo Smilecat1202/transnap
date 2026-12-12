@@ -118,6 +118,21 @@ export default function SettingsPage() {
     [patch],
   );
 
+  const changePlainTextShortcut = useCallback(
+    (plainTextShortcut: string) => {
+      invoke("update_plain_text_shortcut", { shortcut: plainTextShortcut })
+        .then(() => patch({ plainTextShortcut }))
+        .catch(() => {});
+    },
+    [patch],
+  );
+
+  const togglePlainText = (enabled: boolean) => {
+    invoke("set_plain_text_enabled", { enabled })
+      .then(() => patch({ plainTextEnabled: enabled }))
+      .catch(() => {});
+  };
+
   const toggleAutostart = (checked: boolean) => {
     setAutostart(checked);
     const action = checked ? enable() : disable();
@@ -208,6 +223,35 @@ export default function SettingsPage() {
                     current={settings.historyShortcut}
                     onChange={changeHistoryShortcut}
                   />
+                </section>
+
+                <section className="form-card">
+                  <h2>纯文本粘贴</h2>
+                  <p className="card-desc">
+                    一键剥离字体、颜色和表格样式，直接粘贴干净文本
+                  </p>
+                  <label className="toggle-row">
+                    <span>启用纯文本粘贴</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.plainTextEnabled}
+                      onChange={(event) =>
+                        togglePlainText(event.target.checked)
+                      }
+                    />
+                  </label>
+                  <div
+                    className={
+                      settings.plainTextEnabled
+                        ? "shortcut-recorder"
+                        : "shortcut-recorder disabled"
+                    }
+                  >
+                    <ShortcutRecorder
+                      current={settings.plainTextShortcut}
+                      onChange={changePlainTextShortcut}
+                    />
+                  </div>
                 </section>
 
                 <section className="form-card">

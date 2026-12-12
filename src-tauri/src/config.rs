@@ -35,6 +35,10 @@ pub struct AppSettings {
     pub capture_shortcut: String,
     /// Global shortcut accelerator that opens the clipboard history search.
     pub history_shortcut: String,
+    /// Global shortcut that pastes clipboard content as plain text.
+    pub plain_text_shortcut: String,
+    /// Whether the plain-text paste shortcut is active.
+    pub plain_text_enabled: bool,
     /// BCP-47 style target language code.
     pub target_language: String,
     /// Source language; `"auto"` lets the model decide.
@@ -47,6 +51,9 @@ impl Default for AppSettings {
             provider: ProviderConfig::default(),
             capture_shortcut: "CommandOrControl+Shift+X".to_string(),
             history_shortcut: "CommandOrControl+Shift+V".to_string(),
+            // Alt (not Shift) avoids colliding with the history shortcut above.
+            plain_text_shortcut: "CommandOrControl+Alt+V".to_string(),
+            plain_text_enabled: true,
             target_language: "zh-Hans".to_string(),
             source_language: "auto".to_string(),
         }

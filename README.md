@@ -29,7 +29,7 @@
 - Screen-edge shelf: captures and clips stack as cards, click to copy, double-click to remove, star to keep
 - Clipboard history (off by default): watch text and images, with a built-in ignore list for password apps
 - History search across text and image OCR, filtered by type
-- Plain-text paste that strips rich-text formatting
+- Plain-text paste (⌘⌥V / Ctrl+Alt+V): strip rich formatting and paste clean text in one keystroke, with a toggle and custom shortcut
 - System tray with resident mode and optional launch at login
 
 ## Platforms
