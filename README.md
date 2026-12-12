@@ -17,11 +17,14 @@
 ## Features
 
 - Configurable global hotkey to capture any region, with live size readout and Esc to cancel
+- Multi-monitor support with one independent overlay per screen; the whole screen dims and freezes on entry
+- Snipaste-style automatic window detection: the window under the cursor is selected until you drag a free region (Tab to toggle)
+- Pixel magnifier at the cursor, colour picker and distance ruler, with keyboard nudging and eight-way selection handles
 - Native OCR for Chinese and English, with per-word bounding boxes
 - AI translation with a processing indicator and real progress; result overlaid in place
 - Result panel: side-by-side view, copy, re-translate, switch target language
 - Screen pin: keep a capture always on top, with zoom, opacity, click-through and drag
-- Annotation: rectangle, arrow, highlight, mosaic and text, with undo/redo and color picker
+- In-place annotation: rectangle, ellipse, arrow, pencil, highlight, mosaic, number badges and text, with undo/redo and a colour palette
 - AI explain & follow-up: multimodal explanation of the whole screenshot, streamed, with multi-turn chat
 - Screen-edge shelf: captures and clips stack as cards, click to copy, double-click to remove, star to keep
 - Clipboard history (off by default): watch text and images, with a built-in ignore list for password apps
