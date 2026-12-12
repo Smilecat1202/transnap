@@ -366,3 +366,107 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
   z-index: 100;
 }
+
+/* ------------------------- Developer text tool ------------------------ */
+
+.text-tool {
+  display: flex;
+  gap: 18px;
+  min-height: 520px;
+  height: 100%;
+  padding: 24px;
+}
+
+.text-sidenav {
+  flex: 0 0 128px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.text-sidenav-item {
+  text-align: left;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tn-muted);
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.text-sidenav-item:hover {
+  color: var(--tn-text);
+  background: var(--content-bg);
+}
+
+.text-sidenav-item.active {
+  color: var(--tn-accent);
+  background: var(--tn-accent-soft);
+}
+
+.text-workspace {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.text-pane {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.text-pane-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tn-muted);
+}
+
+.text-area {
+  flex: 1 1 auto;
+  min-height: 110px;
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.text-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.text-btn-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.text-btn-grid .tool-btn {
+  padding: 8px 10px;
+}
+
+.text-error {
+  flex: 0 0 auto;
+  padding: 9px 12px;
+  font-size: 13px;
+  color: var(--tn-danger);
+  background: var(--content-bg);
+  border: 1px solid var(--tn-danger);
+  border-radius: 9px;
+  word-break: break-all;
+}

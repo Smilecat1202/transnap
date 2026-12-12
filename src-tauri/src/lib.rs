@@ -345,6 +345,7 @@ fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
         "qr" => open_tools_window(&app, "qr"),
         "batch" => open_tools_window(&app, "batch"),
         "ocr" => open_tools_window(&app, "ocr"),
+        "text" => open_tools_window(&app, "text"),
         other => return Err(format!("未知工具：{other}")),
     }
     Ok(())
@@ -819,6 +820,7 @@ pub(crate) fn open_tools_window(app: &AppHandle, tab: &str) {
     let route = match tab {
         "batch" => "#/tools/batch",
         "ocr" => "#/tools/ocr",
+        "text" => "#/tools/text",
         _ => "#/tools/qr",
     };
 

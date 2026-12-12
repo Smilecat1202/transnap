@@ -3,14 +3,16 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import QrTool from "./QrTool";
 import BatchTool from "./BatchTool";
 import OcrTool from "./OcrTool";
+import TextTool from "./TextTool";
 import "./tools.css";
 
-type ToolKey = "qr" | "batch" | "ocr";
+type ToolKey = "qr" | "batch" | "ocr" | "text";
 
 const TABS: { key: ToolKey; label: string }[] = [
   { key: "qr", label: "二维码" },
   { key: "batch", label: "图片批处理" },
   { key: "ocr", label: "文字识别" },
+  { key: "text", label: "文本工具" },
 ];
 
 function keyFromHash(): ToolKey {
@@ -62,6 +64,7 @@ export default function ToolsWindow() {
         {active === "qr" && <QrTool />}
         {active === "batch" && <BatchTool />}
         {active === "ocr" && <OcrTool />}
+        {active === "text" && <TextTool />}
       </main>
     </div>
   );
