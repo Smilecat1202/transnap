@@ -3,7 +3,14 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./annotation.css";
 
-type Tool = "rect" | "arrow" | "highlight" | "mosaic" | "text";
+type Tool =
+  | "rect"
+  | "ellipse"
+  | "arrow"
+  | "pencil"
+  | "highlight"
+  | "mosaic"
+  | "text";
 
 interface RectShape {
   type: "rect";
@@ -11,6 +18,21 @@ interface RectShape {
   y: number;
   w: number;
   h: number;
+  color: string;
+  lineWidth: number;
+}
+interface EllipseShape {
+  type: "ellipse";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: string;
+  lineWidth: number;
+}
+interface PencilShape {
+  type: "pencil";
+  points: { x: number; y: number }[];
   color: string;
   lineWidth: number;
 }
@@ -45,7 +67,14 @@ interface TextShape {
   color: string;
   fontSize: number;
 }
-type Shape = RectShape | ArrowShape | MosaicShape | HighlightShape | TextShape;
+type Shape =
+  | RectShape
+  | EllipseShape
+  | PencilShape
+  | ArrowShape
+  | MosaicShape
+  | HighlightShape
+  | TextShape;
 
 interface EditorProps {
   imageUrl: string;
@@ -138,6 +167,33 @@ function render(
         ctx.lineWidth = shape.lineWidth;
         ctx.strokeRect(shape.x, shape.y, shape.w, shape.h);
         break;
+      case "ellipse":
+        ctx.strokeStyle = shape.color;
+        ctx.lineWidth = shape.lineWidth;
+        ctx.beginPath();
+        ctx.ellipse(
+          shape.x + shape.w / 2,
+          shape.y + shape.h / 2,
+          shape.w / 2,
+          shape.h / 2,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+        break;
+      case "pencil":
+        if (shape.points.length > 0) {
+          ctx.strokeStyle = shape.color;
+          ctx.lineWidth = shape.lineWidth;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          ctx.moveTo(shape.points[0].x, shape.points[0].y);
+          for (const p of shape.points.slice(1)) ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        }
+        break;
       case "arrow":
         ctx.strokeStyle = shape.color;
         ctx.lineWidth = shape.lineWidth;
@@ -176,6 +232,7 @@ export default function AnnotationEditor({
   const redoRef = useRef<Shape[]>([]);
   const drawing = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
+  const pencilRef = useRef<{ x: number; y: number }[]>([]);
   const scaleRef = useRef(1);
 
   const [tool, setTool] = useState<Tool>(initialTool);
@@ -252,15 +309,43 @@ export default function AnnotationEditor({
     // Keep receiving move/up even if the pointer leaves the canvas.
     event.currentTarget.setPointerCapture?.(event.pointerId);
     drawing.current = true;
+
+    if (tool === "pencil") {
+      // Freehand is a live polyline, not a start-to-end rectangle.
+      pencilRef.current = [point];
+      return;
+    }
+
     startPoint.current = point;
   };
 
   const handlePointerMove = (event: ReactPointerEvent) => {
     if (!drawing.current) return;
     const point = toCanvasPoint(event);
-    const start = startPoint.current;
     const scale = scaleRef.current;
     const lineWidth = Math.max(2, 3 * scale);
+
+    if (tool === "pencil") {
+      pencilRef.current.push(point);
+      const draft: PencilShape = {
+        type: "pencil",
+        points: pencilRef.current,
+        color,
+        lineWidth,
+      };
+      const canvas = canvasRef.current!;
+      const ctx = canvas.getContext("2d")!;
+      render(
+        ctx,
+        baseRef.current!,
+        [...shapesRef.current, draft],
+        canvas.width,
+        canvas.height,
+      );
+      return;
+    }
+
+    const start = startPoint.current;
     const r = normRect(start.x, start.y, point.x - start.x, point.y - start.y);
 
     let draft: Shape;
@@ -282,6 +367,9 @@ export default function AnnotationEditor({
       case "mosaic":
         draft = { type: "mosaic", ...r };
         break;
+      case "ellipse":
+        draft = { type: "ellipse", ...r, color, lineWidth };
+        break;
       default:
         draft = { type: "rect", ...r, color, lineWidth };
     }
@@ -300,6 +388,23 @@ export default function AnnotationEditor({
   const handlePointerUp = (event: ReactPointerEvent) => {
     if (!drawing.current) return;
     drawing.current = false;
+
+    if (tool === "pencil") {
+      const points = pencilRef.current;
+      pencilRef.current = [];
+      if (points.length >= 2) {
+        commitShape({
+          type: "pencil",
+          points,
+          color,
+          lineWidth: Math.max(2, 3 * scaleRef.current),
+        });
+      } else {
+        repaint();
+      }
+      return;
+    }
+
     const point = toCanvasPoint(event);
     const start = startPoint.current;
     const scale = scaleRef.current;
@@ -328,6 +433,9 @@ export default function AnnotationEditor({
         break;
       case "mosaic":
         commitShape({ type: "mosaic", ...r });
+        break;
+      case "ellipse":
+        commitShape({ type: "ellipse", ...r, color, lineWidth });
         break;
       default:
         commitShape({ type: "rect", ...r, color, lineWidth });
@@ -414,7 +522,9 @@ export default function AnnotationEditor({
 
   const tools: { id: Tool; label: string }[] = [
     { id: "rect", label: "矩形" },
+    { id: "ellipse", label: "椭圆" },
     { id: "arrow", label: "箭头" },
+    { id: "pencil", label: "画笔" },
     { id: "highlight", label: "高亮" },
     { id: "mosaic", label: "马赛克" },
     { id: "text", label: "文字" },
