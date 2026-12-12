@@ -215,6 +215,9 @@
 }
 
 .mini-seg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 24px;
   min-width: 26px;
   padding: 0 7px;

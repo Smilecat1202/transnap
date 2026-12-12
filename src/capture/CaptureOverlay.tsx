@@ -32,7 +32,6 @@ import {
 import { detectWindow, rectsEqual, type GlobalRect } from "./detect";
 import {
   IconRect,
-  IconEllipse,
   IconArrow,
   IconPencil,
   IconHighlight,
@@ -99,8 +98,9 @@ const ANNOTATE_TOOL_ITEMS: {
   title: string;
   Icon: typeof IconRect;
 }[] = [
-  { id: "rect", title: "矩形", Icon: IconRect },
-  { id: "ellipse", title: "椭圆", Icon: IconEllipse },
+  // Rectangle and ellipse are two shapes of the same tool; the secondary bar
+  // switches between them, mirroring Snipaste's combined shape button.
+  { id: "rect", title: "形状", Icon: IconRect },
   { id: "arrow", title: "箭头", Icon: IconArrow },
   { id: "pencil", title: "画笔", Icon: IconPencil },
   { id: "highlight", title: "高亮", Icon: IconHighlight },
@@ -153,7 +153,9 @@ export default function CaptureOverlay() {
   const pngBytes = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const dragging = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
-  const annotateTool = useRef<Tool>("rect");
+  // State (not a ref): switching tools while already in the annotate phase must
+  // re-render and push the new tool into InlineAnnotator; a ref would not.
+  const [annotateTool, setAnnotateTool] = useState<Tool>("rect");
   // Primary toolbar element, measured so placement clamps on its real width
   // regardless of how many tools are shown.
   const primaryToolbarRef = useRef<HTMLDivElement | null>(null);
@@ -713,7 +715,7 @@ export default function CaptureOverlay() {
   };
 
   const openAnnotate = (tool: Tool) => {
-    annotateTool.current = tool;
+    setAnnotateTool(tool);
     setPhase("annotate");
   };
 
@@ -1131,7 +1133,7 @@ export default function CaptureOverlay() {
             imageUrl={imageUrl}
             logicalWidth={rect.width}
             logicalHeight={rect.height}
-            initialTool={annotateTool.current}
+            initialTool={annotateTool}
             primaryLeft={toolbarPlacement.left}
             primaryTop={toolbarPlacement.top}
             primaryHeight={TOOLBAR_HEIGHT}
@@ -1217,7 +1219,7 @@ export default function CaptureOverlay() {
               key={id}
               type="button"
               className={`tool-btn ${
-                phase === "annotate" && annotateTool.current === id
+                phase === "annotate" && annotateTool === id
                   ? "active"
                   : ""
               }`}

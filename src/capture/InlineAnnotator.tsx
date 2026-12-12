@@ -14,7 +14,14 @@ import {
   type TextSize,
   type Tool,
 } from "./annotate";
-import { IconUndo, IconRedo, IconCheck, IconClose } from "./icons";
+import {
+  IconRect,
+  IconEllipse,
+  IconUndo,
+  IconRedo,
+  IconCheck,
+  IconClose,
+} from "./icons";
 import "./annotation.css";
 
 interface InlineAnnotatorProps {
@@ -100,6 +107,8 @@ export default function InlineAnnotator({
   const [textSize, setTextSize] = useState<TextSize>("medium");
   const [bold, setBold] = useState(false);
   const [italic, setItalic] = useState(false);
+  // Rectangle vs ellipse for the combined shape tool; "rect" is the default.
+  const [shapeKind, setShapeKind] = useState<"rect" | "ellipse">("rect");
   const [shapeCount, setShapeCount] = useState(0);
   const [canRedo, setCanRedo] = useState(false);
   const [textDraft, setTextDraft] = useState<{
@@ -298,11 +307,13 @@ export default function InlineAnnotator({
       case "blur":
         draft = { type: "blur", ...r, radius: currentBlurRadius() };
         break;
-      case "ellipse":
-        draft = { type: "ellipse", ...r, color, lineWidth };
-        break;
       default:
-        draft = { type: "rect", ...r, color, lineWidth };
+        // The combined shape tool emits a rectangle or an ellipse based on
+        // the shape kind selected in the secondary toolbar.
+        draft =
+          shapeKind === "ellipse"
+            ? { type: "ellipse", ...r, color, lineWidth }
+            : { type: "rect", ...r, color, lineWidth };
     }
 
     const ctx = canvasRef.current!.getContext("2d")!;
@@ -358,11 +369,12 @@ export default function InlineAnnotator({
       case "blur":
         commitShape({ type: "blur", ...r, radius: currentBlurRadius() });
         break;
-      case "ellipse":
-        commitShape({ type: "ellipse", ...r, color, lineWidth });
-        break;
       default:
-        commitShape({ type: "rect", ...r, color, lineWidth });
+        commitShape(
+          shapeKind === "ellipse"
+            ? { type: "ellipse", ...r, color, lineWidth }
+            : { type: "rect", ...r, color, lineWidth },
+        );
     }
   };
 
@@ -457,6 +469,26 @@ export default function InlineAnnotator({
         onPointerDown={(event) => event.stopPropagation()}
         onPointerUp={(event) => event.stopPropagation()}
       >
+        {tool === "rect" && (
+          <div className="mini-segmented">
+            <button
+              type="button"
+              className={shapeKind === "rect" ? "mini-seg active" : "mini-seg"}
+              title="矩形"
+              onClick={() => setShapeKind("rect")}
+            >
+              <IconRect />
+            </button>
+            <button
+              type="button"
+              className={shapeKind === "ellipse" ? "mini-seg active" : "mini-seg"}
+              title="椭圆"
+              onClick={() => setShapeKind("ellipse")}
+            >
+              <IconEllipse />
+            </button>
+          </div>
+        )}
         {TOOLS_WITH_COLOR.includes(tool) && (
           <>
             {COLORS.map((value) => (
