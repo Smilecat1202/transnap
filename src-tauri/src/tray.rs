@@ -31,6 +31,10 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let capture_item = MenuItem::with_id(app, "capture", "立即截图", true, None::<&str>)?;
     let shelf_item = MenuItem::with_id(app, "shelf", "置物架", true, None::<&str>)?;
     let history_item = MenuItem::with_id(app, "history", "历史搜索", true, None::<&str>)?;
+    let tool_separator = PredefinedMenuItem::separator(app)?;
+    let qr_item = MenuItem::with_id(app, "tool-qr", "二维码", true, None::<&str>)?;
+    let batch_item = MenuItem::with_id(app, "tool-batch", "图片批处理", true, None::<&str>)?;
+    let ocr_item = MenuItem::with_id(app, "tool-ocr", "文字识别", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
@@ -41,6 +45,10 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &capture_item,
             &shelf_item,
             &history_item,
+            &tool_separator,
+            &qr_item,
+            &batch_item,
+            &ocr_item,
             &settings_item,
             &separator,
             &quit_item,
@@ -55,6 +63,9 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "capture" => crate::start_capture(app),
             "shelf" => crate::open_shelf_window(app),
             "history" => crate::open_history_window(app),
+            "tool-qr" => crate::open_tools_window(app, "qr"),
+            "tool-batch" => crate::open_tools_window(app, "batch"),
+            "tool-ocr" => crate::open_tools_window(app, "ocr"),
             "settings" => open_settings_window(app),
             "quit" => app.exit(0),
             _ => {}

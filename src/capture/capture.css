@@ -360,3 +360,139 @@ body {
   background: #e2e8f0;
 }
 
+/* OCR result panel (native on-device text extraction). */
+.ocr-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.28);
+  z-index: 40;
+}
+
+.ocr-panel {
+  width: 440px;
+  max-width: calc(100% - 48px);
+  padding: 18px 20px 20px;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.3);
+}
+
+.ocr-busy {
+  width: auto;
+  min-width: 200px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 22px 26px;
+}
+
+.ocr-busy p {
+  margin: 0;
+  font-size: 14px;
+  color: #334155;
+}
+
+.ocr-spinner {
+  width: 20px;
+  height: 20px;
+  border: 2.5px solid #cbd5e1;
+  border-top-color: #3b6cf6;
+  border-radius: 50%;
+  animation: ocr-spin 0.8s linear infinite;
+}
+
+@keyframes ocr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ocr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.ocr-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.ocr-x {
+  display: flex;
+  padding: 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+}
+
+.ocr-x:hover {
+  color: #dc2626;
+  background: #fef2f2;
+}
+
+.ocr-text {
+  width: 100%;
+  height: 200px;
+  padding: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #1e293b;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  resize: vertical;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.ocr-text:focus {
+  border-color: #3b6cf6;
+  box-shadow: 0 0 0 3px rgba(59, 108, 246, 0.15);
+}
+
+.ocr-error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: #dc2626;
+}
+
+.ocr-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.ocr-btn {
+  padding: 9px 18px;
+  font-size: 14px;
+  font-weight: 600;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+}
+
+.ocr-btn:hover {
+  background: #f8fafc;
+}
+
+.ocr-btn.primary {
+  border-color: #3b6cf6;
+  background: #3b6cf6;
+  color: #ffffff;
+}
+
+.ocr-btn.primary:hover {
+  background: #2f5ce0;
+}
+

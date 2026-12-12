@@ -1,0 +1,52 @@
+import { useState } from "react";
+import QrTool from "./QrTool";
+import BatchTool from "./BatchTool";
+import OcrTool from "./OcrTool";
+import "./tools.css";
+
+type ToolKey = "qr" | "batch" | "ocr";
+
+const TABS: { key: ToolKey; label: string }[] = [
+  { key: "qr", label: "二维码" },
+  { key: "batch", label: "图片批处理" },
+  { key: "ocr", label: "文字识别" },
+];
+
+function keyFromHash(): ToolKey {
+  const part = window.location.hash.replace("#/tools/", "").split("?")[0];
+  return TABS.some((tab) => tab.key === part) ? (part as ToolKey) : "qr";
+}
+
+export default function ToolsWindow() {
+  const [active, setActive] = useState<ToolKey>(keyFromHash);
+
+  const select = (key: ToolKey) => {
+    window.location.hash = `#/tools/${key}`;
+    setActive(key);
+  };
+
+  return (
+    <div className="tools-shell">
+      <header className="tools-header">
+        <nav className="tools-tabs">
+          {TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              className={active === tab.key ? "tools-tab active" : "tools-tab"}
+              onClick={() => select(tab.key)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      <main className="tools-content">
+        {active === "qr" && <QrTool />}
+        {active === "batch" && <BatchTool />}
+        {active === "ocr" && <OcrTool />}
+      </main>
+    </div>
+  );
+}

@@ -130,9 +130,7 @@ pub fn capture_all_screens() -> Result<Vec<RawScreen>, String> {
                 return Ok(screens);
             }
             Err(error) => {
-                eprintln!(
-                    "[transnap] ScreenCaptureKit failed, falling back to xcap: {error}"
-                );
+                eprintln!("[transnap] ScreenCaptureKit failed, falling back to xcap: {error}");
             }
         }
     }
@@ -225,9 +223,7 @@ fn capture_with_screencapturekit() -> Result<Vec<RawScreen>, String> {
         let display = displays
             .iter()
             .find(|candidate| candidate.display_id() == display_id)
-            .ok_or_else(|| {
-                format!("display {display_id} not found in shareable content")
-            })?;
+            .ok_or_else(|| format!("display {display_id} not found in shareable content"))?;
 
         let filter = SCContentFilter::create()
             .with_display(display)
@@ -243,8 +239,7 @@ fn capture_with_screencapturekit() -> Result<Vec<RawScreen>, String> {
             .map_err(|e| e.to_string())?;
         let rgba = image.rgba_data().map_err(|e| e.to_string())?;
 
-        let expected =
-            meta.physical_width as usize * meta.physical_height as usize * 4;
+        let expected = meta.physical_width as usize * meta.physical_height as usize * 4;
         if rgba.len() != expected {
             return Err(format!(
                 "frame size mismatch for display {display_id}: got {} bytes, expected {expected}",
@@ -321,7 +316,12 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
         if width < 24 || height < 24 {
             continue;
         }
-        rects.push(WindowRect { x, y, width, height });
+        rects.push(WindowRect {
+            x,
+            y,
+            width,
+            height,
+        });
     }
 
     Ok(rects)

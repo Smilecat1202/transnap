@@ -1,3 +1,4 @@
+mod batch;
 mod capture;
 mod clipboard_watch;
 mod config;
@@ -5,6 +6,7 @@ mod explain;
 mod ocr;
 mod paste;
 mod pin;
+mod qr;
 mod secrets;
 mod store;
 mod translate;
@@ -123,7 +125,29 @@ fn quick_save_capture(
     let dir = quick_save_dir(&app)?;
     let path = unique_path(&dir, &default_name);
     std::fs::write(&path, &png).map_err(|e| e.to_string())?;
-    Ok(path.file_name().and_then(|s| s.to_str()).unwrap_or_default().to_string())
+    Ok(path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_string())
+}
+
+/// Generic image save used by standalone tool windows (QR, batch output). Writes
+/// into the default Pictures/Transnap folder without touching any overlay.
+#[tauri::command]
+fn save_image_to_pictures(
+    app: AppHandle,
+    png: Vec<u8>,
+    default_name: String,
+) -> Result<String, String> {
+    let dir = quick_save_dir(&app)?;
+    let path = unique_path(&dir, &default_name);
+    std::fs::write(&path, &png).map_err(|error| error.to_string())?;
+    Ok(path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string())
 }
 
 /// Save through a native save dialog. The overlays are dismissed and the app is
@@ -365,6 +389,29 @@ fn copy_text_to_clipboard(text: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Generate a QR code PNG from text (offline).
+#[tauri::command]
+fn generate_qr(text: String) -> Result<Vec<u8>, String> {
+    qr::generate_qr_png(&text, 8, 4)
+}
+
+/// Decode QR code(s) contained in an encoded image.
+#[tauri::command]
+fn decode_qr(png: Vec<u8>) -> Result<Vec<String>, String> {
+    qr::decode_image_bytes(&png)
+}
+
+/// Run offline batch processing over a set of images (compression/format/resize).
+#[tauri::command]
+fn process_images(
+    app: AppHandle,
+    inputs: Vec<batch::BatchInput>,
+    options: batch::BatchOptions,
+) -> Result<batch::BatchSummary, String> {
+    let dir = quick_save_dir(&app)?;
+    batch::process_batch(dir, inputs, options)
+}
+
 /// Register the new accelerator first, then unregister the old one.
 fn replace_shortcut(app: &AppHandle, old: &str, new: &str) -> Result<(), String> {
     let new_parsed: Shortcut = new.parse::<Shortcut>().map_err(|error| error.to_string())?;
@@ -469,13 +516,11 @@ pub fn run() {
             let state = app.state::<capture::CaptureState>();
             let screens = state.screens.lock().unwrap_or_else(|e| e.into_inner());
             match screens.get(index) {
-                Some(screen) => {
-                    builder
-                        .header("X-Frame-Width", screen.meta.physical_width.to_string())
-                        .header("X-Frame-Height", screen.meta.physical_height.to_string())
-                        .body(screen.rgba.clone())
-                        .unwrap()
-                }
+                Some(screen) => builder
+                    .header("X-Frame-Width", screen.meta.physical_width.to_string())
+                    .header("X-Frame-Height", screen.meta.physical_height.to_string())
+                    .body(screen.rgba.clone())
+                    .unwrap(),
                 None => builder.status(404).body(Vec::new()).unwrap(),
             }
         })
@@ -565,6 +610,10 @@ pub fn run() {
             update_history_shortcut,
             update_plain_text_shortcut,
             set_plain_text_enabled,
+            generate_qr,
+            decode_qr,
+            save_image_to_pictures,
+            process_images,
             explain::explain_capture
         ])
         .run(tauri::generate_context!())
@@ -669,12 +718,42 @@ pub(crate) fn open_history_window(app: &AppHandle) {
     }
 }
 
+/// Open the standalone toolbox window (QR / batch / OCR), landing on `tab`.
+/// Reuses the window if it already exists and navigates to the requested tab.
+pub(crate) fn open_tools_window(app: &AppHandle, tab: &str) {
+    let route = match tab {
+        "batch" => "#/tools/batch",
+        "ocr" => "#/tools/ocr",
+        _ => "#/tools/qr",
+    };
+
+    if let Some(existing) = app.get_webview_window("tools") {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        let _ = existing.eval(format!("window.location.hash='{route}';"));
+        return;
+    }
+
+    let result = WebviewWindowBuilder::new(
+        app,
+        "tools",
+        WebviewUrl::App(format!("index.html{route}").into()),
+    )
+    .title("Transnap 工具箱")
+    .inner_size(840.0, 660.0)
+    .min_inner_size(680.0, 520.0)
+    .center()
+    .build();
+
+    if let Err(error) = result {
+        eprintln!("[transnap] failed to open tools window: {error}");
+    }
+}
+
 /// Pre-create one hidden, borderless, full-screen overlay window per monitor.
 /// Called once during setup. The windows are reused across sessions via
 /// show/hide, which avoids webview cold-start on every hotkey press.
-fn precreate_capture_windows(
-    app: &AppHandle,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let monitors = xcap::Monitor::all()?;
 
     for (index, monitor) in monitors.iter().enumerate() {
@@ -705,9 +784,7 @@ fn precreate_capture_windows(
 
         #[cfg(target_os = "macos")]
         window.with_webview(|webview| {
-            use objc2_app_kit::{
-                NSWindow, NSWindowCollectionBehavior, NSScreenSaverWindowLevel,
-            };
+            use objc2_app_kit::{NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior};
             unsafe {
                 let ns_window = webview.ns_window() as *mut NSWindow;
                 let ns_window = &*ns_window;
@@ -725,7 +802,10 @@ fn precreate_capture_windows(
         #[cfg(not(target_os = "macos"))]
         window_builder.build()?;
     }
-    println!("[transnap] pre-created {monitors_count} hidden capture window(s)", monitors_count = monitors.len());
+    println!(
+        "[transnap] pre-created {monitors_count} hidden capture window(s)",
+        monitors_count = monitors.len()
+    );
     Ok(())
 }
 
@@ -769,11 +849,7 @@ fn spawn_watchdog(app: AppHandle, generation: u64) {
             .lock()
             .map(|g| *g == generation)
             .unwrap_or(false);
-        let active = state
-            .active
-            .lock()
-            .map(|active| *active)
-            .unwrap_or(false);
+        let active = state.active.lock().map(|active| *active).unwrap_or(false);
         let has_frames = state
             .screens
             .lock()

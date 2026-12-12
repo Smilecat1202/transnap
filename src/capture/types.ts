@@ -17,3 +17,12 @@ export interface AppSettings {
   plainTextShortcut: string;
   plainTextEnabled: boolean;
 }
+
+export interface OcrBlock {
+  text: string;
+  confidence: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}

@@ -82,9 +82,7 @@ pub fn prune_expired(app: &AppHandle) {
 
     items.retain(|item| {
         let expired = !item.pinned && (item.created_at as u128) < cutoff;
-        if expired
-            && let Some(file) = &item.image_file
-        {
+        if expired && let Some(file) = &item.image_file {
             let _ = std::fs::remove_file(dir.join(IMAGES_DIR).join(file));
         }
         !expired

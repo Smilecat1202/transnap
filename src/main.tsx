@@ -5,6 +5,7 @@ import CaptureOverlay from "./capture/CaptureOverlay";
 import PinWindow from "./pin/PinWindow";
 import ShelfWindow from "./shelf/ShelfWindow";
 import HistoryWindow from "./history/HistoryWindow";
+import ToolsWindow from "./tools/ToolsWindow";
 import "./index.css";
 
 const hash = window.location.hash;
@@ -12,10 +13,13 @@ const isCaptureWindow = hash.startsWith("#/capture");
 const isPinWindow = hash.startsWith("#/pin");
 const isShelfWindow = hash.startsWith("#/shelf");
 const isHistoryWindow = hash.startsWith("#/history");
+const isToolsWindow = hash.startsWith("#/tools");
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {isHistoryWindow ? (
+    {isToolsWindow ? (
+      <ToolsWindow />
+    ) : isHistoryWindow ? (
       <HistoryWindow />
     ) : isShelfWindow ? (
       <ShelfWindow />

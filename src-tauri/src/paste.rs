@@ -54,8 +54,7 @@ fn synthesize_paste() -> Result<(), String> {
     // from the triggering hotkey cannot leak into the synthesized paste.
     unsafe {
         for key_down in [true, false] {
-            let event =
-                CGEventCreateKeyboardEvent(std::ptr::null_mut(), VIRTUAL_KEY_V, key_down);
+            let event = CGEventCreateKeyboardEvent(std::ptr::null_mut(), VIRTUAL_KEY_V, key_down);
             if event.is_null() {
                 return Err("无法创建按键事件".to_string());
             }
@@ -70,7 +69,7 @@ fn synthesize_paste() -> Result<(), String> {
 #[cfg(windows)]
 fn synthesize_paste() -> Result<(), String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_V,
+        KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL, VK_V,
     };
     use windows::Win32::UI::WindowsAndMessaging::{INPUT, INPUT_0, INPUT_KEYBOARD};
 

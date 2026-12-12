@@ -3,6 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import InlineAnnotator from "./InlineAnnotator";
+import type { OcrBlock } from "./types";
 import type { Tool } from "./annotate";
 import {
   hitTest,
@@ -30,6 +31,7 @@ import {
   IconPin,
   IconSave,
   IconClose,
+  IconOcr,
 } from "./icons";
 import "./capture.css";
 
@@ -52,7 +54,9 @@ type Phase =
   | "selected"
   | "picking"
   | "measuring"
-  | "annotate";
+  | "annotate"
+  | "ocr"
+  | "ocr-result";
 
 interface LogicalRect {
   x: number;
@@ -66,7 +70,7 @@ type AdjustState =
   | { mode: "resize"; handle: HandleId; startRect: LogicalRect };
 
 const MIN_SIZE = 3;
-const TOOLBAR_WIDTH = 296;
+const TOOLBAR_WIDTH = 326;
 const TOOLBAR_HEIGHT = 44;
 // Pixel magnifier shown while dragging (QQ/Snipaste style).
 const MAG_ZOOM = 8; // physical pixels are enlarged this many times
@@ -102,6 +106,9 @@ export default function CaptureOverlay() {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [copied, setCopied] = useState(false);
+  const [ocrText, setOcrText] = useState("");
+  const [ocrError, setOcrError] = useState("");
+  const [ocrCopied, setOcrCopied] = useState(false);
 
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameData = useRef<ImageData | null>(null);
@@ -672,6 +679,10 @@ export default function CaptureOverlay() {
           setPhase("selected");
           return;
         }
+        if (phase === "ocr-result" || phase === "ocr") {
+          setPhase("selected");
+          return;
+        }
         if (phase === "picking" || phase === "measuring") {
           setMagnifier(null);
           setPixelInfo(null);
@@ -764,6 +775,46 @@ export default function CaptureOverlay() {
       // Keep the overlay if saving failed.
     }
   }, []);
+
+  // Extract text from the current selection using native on-device OCR.
+  const handleExtractText = useCallback(async () => {
+    if (!pngBytes.current) return;
+    const png = Array.from(pngBytes.current);
+    setOcrError("");
+    setOcrCopied(false);
+    setPhase("ocr");
+    try {
+      const blocks = await invoke<OcrBlock[]>("recognize_text", { png });
+      // Vision mostly returns top-to-bottom order already; sort to be safe so
+      // the joined text reads naturally.
+      const lines = blocks
+        .slice()
+        .sort((a, b) => a.y - b.y || a.x - b.x)
+        .map((block) => block.text.trim())
+        .filter((line) => line.length > 0)
+        .join("\n");
+      if (!lines) {
+        setOcrError("未识别到文字");
+        setPhase("selected");
+        return;
+      }
+      setOcrText(lines);
+      setPhase("ocr-result");
+    } catch {
+      setOcrError("文字识别失败");
+      setPhase("selected");
+    }
+  }, []);
+
+  const handleCopyOcr = useCallback(async () => {
+    try {
+      await invoke("copy_text_to_clipboard", { text: ocrText });
+      setOcrCopied(true);
+      setTimeout(() => setOcrCopied(false), 1500);
+    } catch {
+      // Keep the panel open if copy failed.
+    }
+  }, [ocrText]);
 
   if (phase === "loading") {
     return (
@@ -1021,6 +1072,14 @@ export default function CaptureOverlay() {
           >
             <IconRuler />
           </button>
+          <button
+            type="button"
+            className="tool-btn"
+            title="提取文字"
+            onClick={handleExtractText}
+          >
+            <IconOcr />
+          </button>
           <span className="capture-toolbar-divider" />
           <button
             type="button"
@@ -1055,6 +1114,57 @@ export default function CaptureOverlay() {
           >
             <IconClose />
           </button>
+        </div>
+      )}
+
+      {phase === "ocr" && (
+        <div className="ocr-mask">
+          <div className="ocr-panel ocr-busy">
+            <span className="ocr-spinner" />
+            <p>正在识别文字…</p>
+          </div>
+        </div>
+      )}
+
+      {phase === "ocr-result" && (
+        <div className="ocr-mask">
+          <div className="ocr-panel">
+            <div className="ocr-head">
+              <h2>提取文字</h2>
+              <button
+                type="button"
+                className="ocr-x"
+                onClick={() => setPhase("selected")}
+                aria-label="关闭"
+              >
+                <IconClose />
+              </button>
+            </div>
+            <textarea
+              className="ocr-text"
+              value={ocrText}
+              onChange={(event) => setOcrText(event.target.value)}
+              spellCheck={false}
+              autoFocus
+            />
+            {ocrError && <p className="ocr-error">{ocrError}</p>}
+            <div className="ocr-actions">
+              <button
+                type="button"
+                className="ocr-btn primary"
+                onClick={handleCopyOcr}
+              >
+                {ocrCopied ? "已复制" : "复制文本"}
+              </button>
+              <button
+                type="button"
+                className="ocr-btn"
+                onClick={() => setPhase("selected")}
+              >
+                返回
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

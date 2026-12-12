@@ -53,6 +53,10 @@ rustls = { version = "0.23", default-features = false, features = [
 ] }
 base64 = "0.22"
 futures-util = "0.3.34"
+# QR code generation (core only; rendered via the existing image crate).
+qrcode = { version = "0.15", default-features = false }
+# QR code decoding over an embedded quirc C library (no extra image version).
+quircs = "0.10.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
