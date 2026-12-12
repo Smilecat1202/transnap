@@ -13,31 +13,31 @@
   --tn-danger: #d94848;
 
   /* Primary glass — the whole window pane */
-  --glass-bg: rgba(255, 255, 255, 0.46);
-  --glass-border: rgba(255, 255, 255, 0.5);
-  --glass-blur: 30px;
-  --glass-saturate: 175%;
-  --glass-hairline: rgba(15, 23, 42, 0.06);
-  --glass-rim: rgba(255, 255, 255, 0.4);
-  --glass-rim-top: rgba(255, 255, 255, 0.7);
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.65);
+  --glass-blur: 40px;
+  --glass-saturate: 180%;
+  --glass-hairline: rgba(15, 23, 42, 0.08);
+  --glass-rim: rgba(255, 255, 255, 0.5);
+  --glass-rim-top: rgba(255, 255, 255, 0.8);
   --glass-lift:
-    0 10px 40px rgba(15, 23, 42, 0.12),
-    0 2px 14px rgba(15, 23, 42, 0.07);
+    0 10px 40px rgba(15, 23, 42, 0.14),
+    0 2px 14px rgba(15, 23, 42, 0.08);
 
   /* Content pane sits a touch more opaque than the see-through nav */
-  --content-bg: rgba(255, 255, 255, 0.22);
+  --content-bg: rgba(255, 255, 255, 0.5);
 
   /* Secondary glass — cards float above the pane */
-  --card-bg: rgba(255, 255, 255, 0.55);
-  --card-border: rgba(255, 255, 255, 0.7);
-  --card-hairline: rgba(15, 23, 42, 0.05);
-  --card-rim: rgba(255, 255, 255, 0.5);
-  --card-rim-top: rgba(255, 255, 255, 0.8);
-  --card-lift: 0 6px 18px rgba(15, 23, 42, 0.08);
+  --card-bg: rgba(255, 255, 255, 0.9);
+  --card-border: rgba(255, 255, 255, 0.8);
+  --card-hairline: rgba(15, 23, 42, 0.06);
+  --card-rim: rgba(255, 255, 255, 0.6);
+  --card-rim-top: rgba(255, 255, 255, 0.85);
+  --card-lift: 0 6px 18px rgba(15, 23, 42, 0.1);
 
   /* Control surfaces — nav pills / switches */
-  --control-bg: rgba(255, 255, 255, 0.5);
-  --control-border: rgba(255, 255, 255, 0.7);
+  --control-bg: rgba(255, 255, 255, 0.85);
+  --control-border: rgba(255, 255, 255, 0.8);
   --nav-separator: rgba(15, 23, 42, 0.08);
   --track-off: rgba(120, 120, 128, 0.32);
 
@@ -53,26 +53,26 @@
     --tn-accent: #6b8dff;
     --tn-accent-soft: rgba(107, 141, 255, 0.18);
 
-    --glass-bg: rgba(22, 24, 31, 0.5);
-    --glass-border: rgba(255, 255, 255, 0.1);
-    --glass-hairline: rgba(255, 255, 255, 0.12);
-    --glass-rim: rgba(255, 255, 255, 0.12);
-    --glass-rim-top: rgba(255, 255, 255, 0.2);
+    --glass-bg: rgba(22, 24, 31, 0.74);
+    --glass-border: rgba(255, 255, 255, 0.14);
+    --glass-hairline: rgba(255, 255, 255, 0.14);
+    --glass-rim: rgba(255, 255, 255, 0.14);
+    --glass-rim-top: rgba(255, 255, 255, 0.22);
     --glass-lift:
-      0 12px 42px rgba(0, 0, 0, 0.45),
-      0 2px 14px rgba(0, 0, 0, 0.3);
+      0 12px 42px rgba(0, 0, 0, 0.5),
+      0 2px 14px rgba(0, 0, 0, 0.35);
 
-    --content-bg: rgba(255, 255, 255, 0.04);
+    --content-bg: rgba(255, 255, 255, 0.06);
 
-    --card-bg: rgba(255, 255, 255, 0.075);
-    --card-border: rgba(255, 255, 255, 0.12);
-    --card-hairline: rgba(255, 255, 255, 0.09);
-    --card-rim: rgba(255, 255, 255, 0.1);
-    --card-rim-top: rgba(255, 255, 255, 0.16);
-    --card-lift: 0 6px 18px rgba(0, 0, 0, 0.3);
+    --card-bg: rgba(255, 255, 255, 0.12);
+    --card-border: rgba(255, 255, 255, 0.16);
+    --card-hairline: rgba(255, 255, 255, 0.12);
+    --card-rim: rgba(255, 255, 255, 0.14);
+    --card-rim-top: rgba(255, 255, 255, 0.2);
+    --card-lift: 0 6px 18px rgba(0, 0, 0, 0.35);
 
-    --control-bg: rgba(255, 255, 255, 0.1);
-    --control-border: rgba(255, 255, 255, 0.14);
+    --control-bg: rgba(255, 255, 255, 0.16);
+    --control-border: rgba(255, 255, 255, 0.2);
     --nav-separator: rgba(255, 255, 255, 0.1);
     --track-off: rgba(120, 120, 128, 0.32);
   }
