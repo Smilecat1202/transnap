@@ -4,15 +4,17 @@ import QrTool from "./QrTool";
 import BatchTool from "./BatchTool";
 import OcrTool from "./OcrTool";
 import TextTool from "./TextTool";
+import SecurityTool from "./SecurityTool";
 import "./tools.css";
 
-type ToolKey = "qr" | "batch" | "ocr" | "text";
+type ToolKey = "qr" | "batch" | "ocr" | "text" | "security";
 
 const TABS: { key: ToolKey; label: string }[] = [
   { key: "qr", label: "二维码" },
   { key: "batch", label: "图片批处理" },
   { key: "ocr", label: "文字识别" },
   { key: "text", label: "文本工具" },
+  { key: "security", label: "安全工具" },
 ];
 
 function keyFromHash(): ToolKey {
@@ -65,6 +67,7 @@ export default function ToolsWindow() {
         {active === "batch" && <BatchTool />}
         {active === "ocr" && <OcrTool />}
         {active === "text" && <TextTool />}
+        {active === "security" && <SecurityTool />}
       </main>
     </div>
   );

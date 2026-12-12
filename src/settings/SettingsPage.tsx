@@ -83,6 +83,7 @@ const TOOLBOX: ToolEntry[] = [
   { key: "qr", title: "二维码", desc: "生成与识别二维码" },
   { key: "batch", title: "图片批处理", desc: "压缩、转格式、改尺寸" },
   { key: "text", title: "文本工具", desc: "JSON、Base64、大小写、简繁" },
+  { key: "security", title: "安全工具", desc: "密码生成、文件哈希校验" },
   { key: "history", title: "历史记录", desc: "查找复制过的内容" },
   { key: "shelf", title: "置物架", desc: "常驻贴图与片段" },
 ];
@@ -144,6 +145,15 @@ function ToolGlyph({ name }: { name: string }) {
     return (
       <svg {...common}>
         <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13 5l-2 14" />
+      </svg>
+    );
+  }
+  if (name === "security") {
+    return (
+      <svg {...common}>
+        <path d="M12 3l7 3v5c0 4.5-3 7.6-7 9-4-1.4-7-4.5-7-9V6l7-3z" />
+        <circle cx="12" cy="10.5" r="1.6" />
+        <path d="M12 12v3" />
       </svg>
     );
   }

@@ -470,3 +470,118 @@
   border-radius: 9px;
   word-break: break-all;
 }
+
+/* ---- Security tool: password generator ---- */
+.pw-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pw-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 12px 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--tn-text);
+  background: var(--content-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  word-break: break-all;
+}
+
+.pw-result-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+}
+
+.pw-strength-bar {
+  height: 6px;
+  margin-top: 14px;
+  background: var(--control-bg);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.pw-strength-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.pw-strength-bar.weak span { background: var(--tn-danger); }
+.pw-strength-bar.fair span { background: #e8912d; }
+.pw-strength-bar.strong span { background: #2fa866; }
+.pw-strength-bar.very-strong span { background: var(--tn-accent); }
+
+.pw-strength-meta {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--tn-muted);
+}
+
+.pw-checks {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px 16px;
+  margin-top: 16px;
+}
+
+.pw-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pw-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--tn-accent);
+  cursor: pointer;
+}
+
+/* ---- Security tool: file hashing ---- */
+.hash-file-meta {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--tn-muted);
+  word-break: break-all;
+}
+
+.hash-list {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hash-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hash-algo {
+  flex: 0 0 64px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tn-muted);
+}
+
+.hash-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--tn-text);
+  word-break: break-all;
+}

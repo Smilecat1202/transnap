@@ -58,6 +58,10 @@ qrcode = { version = "0.15", default-features = false }
 # QR code decoding over an embedded quirc C library (no extra image version).
 quircs = "0.10.3"
 window-vibrancy = "0.8.1"
+# Local file hashing (pure-Rust, no C toolchain required). All share digest 0.10.
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
