@@ -151,7 +151,6 @@ export default function CaptureOverlay() {
   const [rect, setRect] = useState<LogicalRect | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
-  const [copied, setCopied] = useState(false);
   const [ocrText, setOcrText] = useState("");
   const [ocrError, setOcrError] = useState("");
   const [ocrCopied, setOcrCopied] = useState(false);
@@ -267,7 +266,6 @@ export default function CaptureOverlay() {
         // Reset per-session state so a reused window starts clean.
         setRect(null);
         setImageUrl(null);
-        setCopied(false);
         hideMagnifier();
         setPixelInfo(null);
         setMeasureLine(null);
@@ -507,13 +505,9 @@ export default function CaptureOverlay() {
         invoke("copy_text_to_clipboard", {
           text: rgbToHex(px.r, px.g, px.b),
         }).catch(() => undefined);
-        setCopied(true);
-        setTimeout(() => {
-          hideMagnifier();
-          setPixelInfo(null);
-          setCopied(false);
-          setPhase("selected");
-        }, 500);
+        hideMagnifier();
+        setPixelInfo(null);
+        setPhase("selected");
       }
       return;
     }
@@ -556,7 +550,6 @@ export default function CaptureOverlay() {
     setDetectedRect(null);
     setRect({ x: pointer.x, y: pointer.y, width: 0, height: 0 });
     setPhase("selecting");
-    setCopied(false);
     setImageUrl((url) => {
       if (url) URL.revokeObjectURL(url);
       return null;
@@ -827,13 +820,12 @@ export default function CaptureOverlay() {
   const handleCopy = useCallback(async () => {
     await commitAnnotations();
     if (!pngBytes.current) return;
-    const png = Array.from(pngBytes.current);
     try {
-      await invoke("copy_png_to_clipboard", { png });
-      // Record the final image the user actually copied.
-      invoke("add_image_item", { png }).catch(() => undefined);
-      setCopied(true);
-      setTimeout(finish, 450);
+      // The whole payload is the byte stream (octet-stream); the backend writes
+      // the clipboard and records history in the background, so we can close as
+      // soon as the clipboard write resolves.
+      await invoke("copy_capture_png", pngBytes.current);
+      finish();
     } catch (error) {
       // Keep the overlay open and surface the failure so the user can retry.
       toast.error(`复制失败：${String(error)}`);
@@ -1389,13 +1381,13 @@ export default function CaptureOverlay() {
           {/* Copy is the most common finish action and the cursor rests at the
               bottom-right, so it stays at the far right. */}
           <Tooltip
-            label={copied ? "已复制" : "复制"}
+            label="复制"
             placement={toolbarPlacement.placeBelow ? "up" : "down"}
           >
             <button
               type="button"
               className="tool-btn"
-              aria-label={copied ? "已复制" : "复制"}
+              aria-label="复制"
               onClick={() => {
                 exitSubTools();
                 setPhase("selected");
@@ -1458,24 +1450,6 @@ export default function CaptureOverlay() {
               </button>
             </div>
           </div>
-        </div>
-      )}
-
-      {copied && (
-        <div className="copy-success">
-          <span className="copy-success-check">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M20 6L9 17l-5-5" />
-            </svg>
-          </span>
-          <span>已复制</span>
         </div>
       )}
     </div>

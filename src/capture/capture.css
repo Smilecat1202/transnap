@@ -529,63 +529,6 @@ body {
   background: #2f5ce0;
 }
 
-/* Centered copy confirmation shown during the brief exit window. */
-.copy-success {
-  position: fixed;
-  left: 50%;
-  top: 50%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 22px 30px;
-  border-radius: 16px;
-  font-size: 14px;
-  font-weight: 600;
-  color: #f8fafc;
-  background: rgba(28, 32, 40, 0.72);
-  border: 0.5px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.32);
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
-  animation: copy-success-in 0.2s cubic-bezier(0.21, 1.02, 0.42, 1) forwards;
-  pointer-events: none;
-}
-
-.copy-success-check {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  color: #fff;
-  background: #17a564;
-}
-
-.copy-success-check svg {
-  width: 20px;
-  height: 20px;
-}
-
-@keyframes copy-success-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(0.85);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .copy-success {
-    animation: none;
-    transform: translate(-50%, -50%);
-  }
-}
-
 /* ============================================================
    Dark theme overrides. Light theme keeps the white surfaces above.
    ============================================================ */

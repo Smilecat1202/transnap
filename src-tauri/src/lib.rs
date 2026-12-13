@@ -247,11 +247,10 @@ fn save_capture_png(app: AppHandle, png: Vec<u8>, default_name: String) -> Resul
     std::fs::write(path, png).map_err(|error| error.to_string())
 }
 
-/// Copy PNG bytes to the system clipboard as an image. Decoding here keeps the
-/// frontend free of clipboard image quirks across platforms.
-#[tauri::command]
-fn copy_png_to_clipboard(png: Vec<u8>) -> Result<(), String> {
-    let image = image::load_from_memory(&png).map_err(|error| error.to_string())?;
+/// Decode PNG bytes and write the image to the system clipboard. Decoding here
+/// keeps the frontend free of clipboard image quirks across platforms.
+fn write_png_to_clipboard(png: &[u8]) -> Result<(), String> {
+    let image = image::load_from_memory(png).map_err(|error| error.to_string())?;
     let rgba = image.to_rgba8();
     let width = rgba.width() as usize;
     let height = rgba.height() as usize;
@@ -265,6 +264,31 @@ fn copy_png_to_clipboard(png: Vec<u8>) -> Result<(), String> {
             bytes: std::borrow::Cow::Owned(pixels),
         })
         .map_err(|error| error.to_string())
+}
+
+/// Copy a capture from a raw (octet-stream) IPC body, avoiding the cost of
+/// JSON-encoding tens of megabytes. The history entry is written on a background
+/// thread so the overlay can close as soon as the clipboard write finishes.
+#[tauri::command]
+fn copy_capture_png(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else {
+        return Err("expected a raw binary body".to_string());
+    };
+    let png = png.to_vec();
+    write_png_to_clipboard(&png)?;
+
+    let bg_app = app.clone();
+    std::thread::spawn(move || {
+        let _ = store::insert_image(&bg_app, png, None);
+    });
+    Ok(())
+}
+
+/// JSON-variant copy used by the history/shelf windows and the QR tool, where
+/// the bytes arrive as a field inside a structured argument.
+#[tauri::command]
+fn copy_png_to_clipboard(png: Vec<u8>) -> Result<(), String> {
+    write_png_to_clipboard(&png)
 }
 
 /// Run native on-device OCR over PNG bytes and return text blocks with boxes.
@@ -695,6 +719,7 @@ pub fn run() {
             capture::get_window_rects,
             save_capture_png,
             quick_save_capture,
+            copy_capture_png,
             copy_png_to_clipboard,
             recognize_text,
             translate_capture,
