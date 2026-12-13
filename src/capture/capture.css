@@ -380,6 +380,18 @@ body {
   z-index: 40;
 }
 
+/* Recognition-in-progress layer: transparent so the selection stays visible,
+   only centering the busy card. It still swallows pointer events while busy. */
+.ocr-busy-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  z-index: 40;
+}
+
 .ocr-panel {
   width: 440px;
   max-width: calc(100% - 48px);

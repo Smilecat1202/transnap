@@ -1074,16 +1074,16 @@ export default function CaptureOverlay() {
         height={meta?.physicalHeight}
       />
 
-      {/* Four dim blocks leave the selection bright (cut-out); hidden while
-          picking so the whole screen is visible for colour inspection */}
-      {phase !== "picking" &&
-        phase !== "measuring" &&
-        dimBlocks.map((block, index) => (
-          <div key={index} className="dim-block" style={block} />
-        ))}
+      {/* Four dim blocks leave the selection bright (cut-out). They stay in
+          place during colour picking / measuring so the region is preserved;
+          the magnifier still shows the true pixel colour, unaffected by dim. */}
+      {dimBlocks.map((block, index) => (
+        <div key={index} className="dim-block" style={block} />
+      ))}
 
-      {/* Selection border + size bubble */}
-      {rect && meta && phase !== "picking" && phase !== "measuring" && (
+      {/* Selection border + size bubble. Kept visible in the colour-picker and
+          ruler sub-modes so the region stays anchored while the tool changes. */}
+      {rect && meta && (
         <div
           className="selection-border"
           style={{
@@ -1401,8 +1401,10 @@ export default function CaptureOverlay() {
         </div>
       )}
 
+      {/* Recognition in progress: a lightweight centered card over the kept
+          selection, instead of a full-screen overlay that hides the region. */}
       {phase === "ocr" && (
-        <div className="ocr-mask">
+        <div className="ocr-busy-mask">
           <div className="ocr-panel ocr-busy">
             <span className="ocr-spinner" />
             <p>正在识别文字…</p>
