@@ -912,6 +912,20 @@ pub(crate) fn dismiss_capture(app: &AppHandle) {
 
     set_arrow_cursor(app);
 
+    // The main window was hidden during the grab; bring it back only if it was
+    // on screen beforehand, so a background hotkey never pops it over the app
+    // the user is working in.
+    let restore_main = app
+        .state::<capture::CaptureState>()
+        .main_was_visible
+        .lock()
+        .map(|seen| *seen)
+        .unwrap_or(false);
+    if restore_main && let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.unminimize();
+    }
+
     // Return the reused overlays to their neutral loading state for next time.
     let _ = app.emit("capture-dismiss", ());
 
@@ -1011,8 +1025,17 @@ pub(crate) fn start_capture(app: &AppHandle) {
     let handle = app.clone();
     std::thread::spawn(move || {
         // Hide our own settings window so it never appears inside the frozen
-        // frame (the grab happens after the window has ordered out).
+        // frame (the grab happens after the window has ordered out). Remember
+        // whether it was visible so dismiss can restore it only when needed.
         if let Some(main) = handle.get_webview_window("main") {
+            let was_visible = main.is_visible().unwrap_or(false);
+            if let Ok(mut seen) = handle
+                .state::<capture::CaptureState>()
+                .main_was_visible
+                .lock()
+            {
+                *seen = was_visible;
+            }
             let _ = main.hide();
         }
         std::thread::sleep(std::time::Duration::from_millis(220));

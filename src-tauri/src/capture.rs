@@ -73,6 +73,9 @@ pub struct CaptureState {
     /// Monotonic session id; incremented on every start so a stale watchdog can
     /// tell a finished/replaced session apart from the one it is guarding.
     pub generation: Mutex<u64>,
+    /// Whether the main window was on screen when the session started. It is
+    /// hidden during a grab, so only restore it when it was visible beforehand.
+    pub main_was_visible: Mutex<bool>,
 }
 
 /// Custom scheme used to stream raw frames to the webview without JSON.
