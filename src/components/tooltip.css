@@ -1,0 +1,49 @@
+/* Inline wrapper around the trigger element. inline-flex keeps the original
+   toolbar alignment without adding a block-level box. */
+.tooltip-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Bubble lives at the document root via portal, so fixed positioning is
+   relative to the viewport and no parent stacking context can cover it. */
+.portal-tooltip {
+  position: fixed;
+  z-index: 9999;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: portal-tooltip-in 0.15s ease;
+}
+
+/* The stored `top` is the trigger edge; shift the bubble so that edge is its
+   outer side (bottom edge when pointing up, top edge when pointing down). */
+.portal-tooltip-up {
+  transform: translate(-50%, -100%);
+}
+
+.portal-tooltip-down {
+  transform: translateX(-50%);
+}
+
+@keyframes portal-tooltip-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-tooltip {
+    animation: none;
+  }
+}

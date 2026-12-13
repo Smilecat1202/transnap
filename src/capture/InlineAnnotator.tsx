@@ -23,6 +23,7 @@ import {
   type Tool,
 } from "./annotate";
 import { IconRect, IconEllipse, IconUndo, IconRedo } from "./icons";
+import Tooltip from "../components/Tooltip";
 import "./annotation.css";
 
 interface InlineAnnotatorProps {
@@ -532,47 +533,56 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
       {hasSettings && (
         <div
           ref={toolbarRef}
-          className={`inline-toolbar ${primaryBelow ? "tip-up" : ""}`}
+          className="inline-toolbar"
           style={toolbarStyle}
           onPointerDown={(event) => event.stopPropagation()}
           onPointerUp={(event) => event.stopPropagation()}
         >
         {tool === "rect" && (
           <div className="mini-segmented">
-            <button
-              type="button"
-              className={shapeKind === "rect" ? "mini-seg active" : "mini-seg"}
-              data-tooltip="矩形"
-              aria-label="矩形"
-              onClick={() => setShapeKind("rect")}
-            >
-              <IconRect />
-            </button>
-            <button
-              type="button"
-              className={shapeKind === "ellipse" ? "mini-seg active" : "mini-seg"}
-              data-tooltip="椭圆"
-              aria-label="椭圆"
-              onClick={() => setShapeKind("ellipse")}
-            >
-              <IconEllipse />
-            </button>
+            <Tooltip label="矩形" placement={primaryBelow ? "up" : "down"}>
+              <button
+                type="button"
+                className={shapeKind === "rect" ? "mini-seg active" : "mini-seg"}
+                aria-label="矩形"
+                onClick={() => setShapeKind("rect")}
+              >
+                <IconRect />
+              </button>
+            </Tooltip>
+            <Tooltip label="椭圆" placement={primaryBelow ? "up" : "down"}>
+              <button
+                type="button"
+                className={shapeKind === "ellipse" ? "mini-seg active" : "mini-seg"}
+                aria-label="椭圆"
+                onClick={() => setShapeKind("ellipse")}
+              >
+                <IconEllipse />
+              </button>
+            </Tooltip>
           </div>
         )}
         {TOOLS_WITH_COLOR.includes(tool) && (
           <>
             {COLORS.map((value) => (
-              <button
+              <Tooltip
                 key={value}
-                type="button"
-                aria-label={value}
-                data-tooltip={value}
-                className={`color-dot ${color === value ? "active" : ""}`}
-                style={{ background: value }}
-                onClick={() => setColor(value)}
-              />
+                label={value}
+                placement={primaryBelow ? "up" : "down"}
+              >
+                <button
+                  type="button"
+                  aria-label={value}
+                  className={`color-dot ${color === value ? "active" : ""}`}
+                  style={{ background: value }}
+                  onClick={() => setColor(value)}
+                />
+              </Tooltip>
             ))}
-            <span className="tip-wrap" data-tooltip="自定义颜色">
+            <Tooltip
+              label="自定义颜色"
+              placement={primaryBelow ? "up" : "down"}
+            >
               <label className="custom-color">
                 <input
                   type="color"
@@ -580,109 +590,125 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
                   onChange={(event) => setColor(event.target.value)}
                 />
               </label>
-            </span>
+            </Tooltip>
             <span className="inline-divider" />
           </>
         )}
         {TOOLS_WITH_STROKE.includes(tool) && (
           <div className="mini-segmented">
             {STROKE_OPTIONS.map((option) => (
-              <button
+              <Tooltip
                 key={option.id}
-                type="button"
-                className={
-                  strokeWeight === option.id ? "mini-seg active" : "mini-seg"
-                }
-                data-tooltip={`线宽${option.label}`}
-                aria-label={`线宽${option.label}`}
-                onClick={() => setStrokeWeight(option.id)}
+                label={`线宽${option.label}`}
+                placement={primaryBelow ? "up" : "down"}
               >
-                {option.label}
-              </button>
+                <button
+                  type="button"
+                  className={
+                    strokeWeight === option.id ? "mini-seg active" : "mini-seg"
+                  }
+                  aria-label={`线宽${option.label}`}
+                  onClick={() => setStrokeWeight(option.id)}
+                >
+                  {option.label}
+                </button>
+              </Tooltip>
             ))}
           </div>
         )}
         {(tool === "mosaic" || tool === "blur") && (
           <div className="mini-segmented">
             {STROKE_OPTIONS.map((option) => (
-              <button
+              <Tooltip
                 key={option.id}
-                type="button"
-                className={
-                  strokeWeight === option.id ? "mini-seg active" : "mini-seg"
-                }
-                data-tooltip={`${tool === "blur" ? "模糊强度" : "块大小"}${option.label}`}
-                aria-label={`${tool === "blur" ? "模糊强度" : "块大小"}${option.label}`}
-                onClick={() => setStrokeWeight(option.id)}
+                label={`${tool === "blur" ? "模糊强度" : "块大小"}${option.label}`}
+                placement={primaryBelow ? "up" : "down"}
               >
-                {option.label}
-              </button>
+                <button
+                  type="button"
+                  className={
+                    strokeWeight === option.id ? "mini-seg active" : "mini-seg"
+                  }
+                  aria-label={`${tool === "blur" ? "模糊强度" : "块大小"}${option.label}`}
+                  onClick={() => setStrokeWeight(option.id)}
+                >
+                  {option.label}
+                </button>
+              </Tooltip>
             ))}
           </div>
         )}
         {TOOLS_WITH_FONT.includes(tool) && (
           <div className="mini-segmented">
             {TEXT_OPTIONS.map((option) => (
-              <button
+              <Tooltip
                 key={option.id}
-                type="button"
-                className={
-                  textSize === option.id ? "mini-seg active" : "mini-seg"
-                }
-                data-tooltip={`字号${option.label}`}
-                aria-label={`字号${option.label}`}
-                onClick={() => setTextSize(option.id)}
+                label={`字号${option.label}`}
+                placement={primaryBelow ? "up" : "down"}
               >
-                {option.label}
-              </button>
+                <button
+                  type="button"
+                  className={
+                    textSize === option.id ? "mini-seg active" : "mini-seg"
+                  }
+                  aria-label={`字号${option.label}`}
+                  onClick={() => setTextSize(option.id)}
+                >
+                  {option.label}
+                </button>
+              </Tooltip>
             ))}
           </div>
         )}
         {tool === "text" && (
           <div className="mini-segmented">
-            <button
-              type="button"
-              className={bold ? "mini-seg active" : "mini-seg"}
-              data-tooltip="加粗"
-              aria-label="加粗"
-              style={{ fontWeight: 700 }}
-              onClick={() => setBold((v) => !v)}
-            >
-              B
-            </button>
-            <button
-              type="button"
-              className={italic ? "mini-seg active" : "mini-seg"}
-              data-tooltip="斜体"
-              aria-label="斜体"
-              style={{ fontStyle: "italic" }}
-              onClick={() => setItalic((v) => !v)}
-            >
-              I
-            </button>
+            <Tooltip label="加粗" placement={primaryBelow ? "up" : "down"}>
+              <button
+                type="button"
+                className={bold ? "mini-seg active" : "mini-seg"}
+                aria-label="加粗"
+                style={{ fontWeight: 700 }}
+                onClick={() => setBold((v) => !v)}
+              >
+                B
+              </button>
+            </Tooltip>
+            <Tooltip label="斜体" placement={primaryBelow ? "up" : "down"}>
+              <button
+                type="button"
+                className={italic ? "mini-seg active" : "mini-seg"}
+                aria-label="斜体"
+                style={{ fontStyle: "italic" }}
+                onClick={() => setItalic((v) => !v)}
+              >
+                I
+              </button>
+            </Tooltip>
           </div>
         )}
         <span className="inline-divider" />
-        <button
-          type="button"
-          className="tool-btn"
-          data-tooltip="撤销"
-          aria-label="撤销"
-          disabled={shapeCount === 0}
-          onClick={undo}
-        >
-          <IconUndo />
-        </button>
-        <button
-          type="button"
-          className="tool-btn"
-          data-tooltip="重做"
-          aria-label="重做"
-          disabled={!canRedo}
-          onClick={redo}
-        >
-          <IconRedo />
-        </button>
+        <Tooltip label="撤销" placement={primaryBelow ? "up" : "down"}>
+          <button
+            type="button"
+            className="tool-btn"
+            aria-label="撤销"
+            disabled={shapeCount === 0}
+            onClick={undo}
+          >
+            <IconUndo />
+          </button>
+        </Tooltip>
+        <Tooltip label="重做" placement={primaryBelow ? "up" : "down"}>
+          <button
+            type="button"
+            className="tool-btn"
+            aria-label="重做"
+            disabled={!canRedo}
+            onClick={redo}
+          >
+            <IconRedo />
+          </button>
+        </Tooltip>
         </div>
       )}
     </div>

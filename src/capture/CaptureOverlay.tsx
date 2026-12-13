@@ -11,6 +11,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "../components/toast";
+import Tooltip from "../components/Tooltip";
 import InlineAnnotator from "./InlineAnnotator";
 import type { InlineAnnotatorHandle } from "./InlineAnnotator";
 import ErrorBoundary from "./ErrorBoundary";
@@ -1238,9 +1239,7 @@ export default function CaptureOverlay() {
         toolbarPlacement && (
         <div
           ref={primaryToolbarRef}
-          className={`capture-toolbar ${
-            toolbarPlacement.placeBelow ? "tip-up" : ""
-          }`}
+          className="capture-toolbar"
           style={{
             top: toolbarPlacement.top,
             left: toolbarPlacement.left,
@@ -1253,120 +1252,152 @@ export default function CaptureOverlay() {
               {index > 0 && group !== ANNOTATE_TOOL_ITEMS[index - 1].group && (
                 <span className="capture-toolbar-divider" />
               )}
-              <button
-                type="button"
-                className={`tool-btn ${
-                  phase === "annotate" && annotateTool === id ? "active" : ""
-                }`}
-                data-tooltip={title}
-                aria-label={title}
-                onClick={() => {
-                  exitSubTools();
-                  openAnnotate(id);
-                }}
+              <Tooltip
+                label={title}
+                placement={toolbarPlacement.placeBelow ? "up" : "down"}
               >
-                <Icon />
-              </button>
+                <button
+                  type="button"
+                  className={`tool-btn ${
+                    phase === "annotate" && annotateTool === id ? "active" : ""
+                  }`}
+                  aria-label={title}
+                  onClick={() => {
+                    exitSubTools();
+                    openAnnotate(id);
+                  }}
+                >
+                  <Icon />
+                </button>
+              </Tooltip>
             </Fragment>
           ))}
           <span className="capture-toolbar-divider" />
-          <button
-            type="button"
-            className={`tool-btn ${phase === "picking" ? "active" : ""}`}
-            data-tooltip="取色"
-            aria-label="取色"
-            onClick={() => {
-              // Toggle: clicking the active picker returns to the selection.
-              if (phase === "picking") {
+          <Tooltip
+            label="取色"
+            placement={toolbarPlacement.placeBelow ? "up" : "down"}
+          >
+            <button
+              type="button"
+              className={`tool-btn ${phase === "picking" ? "active" : ""}`}
+              aria-label="取色"
+              onClick={() => {
+                // Toggle: clicking the active picker returns to the selection.
+                if (phase === "picking") {
+                  exitSubTools();
+                  setPhase("selected");
+                  return;
+                }
+                setPhase("picking");
+                // Show the magnifier at once, without waiting for a mouse move.
+                const point = lastPointerRef.current;
+                if (point) scheduleMagnifier(point.x, point.y);
+              }}
+            >
+              <IconPicker />
+            </button>
+          </Tooltip>
+          <Tooltip
+            label="测距"
+            placement={toolbarPlacement.placeBelow ? "up" : "down"}
+          >
+            <button
+              type="button"
+              className={`tool-btn ${phase === "measuring" ? "active" : ""}`}
+              aria-label="测距"
+              onClick={() => {
+                // Toggle: clicking the active ruler returns to the selection.
+                if (phase === "measuring") {
+                  exitSubTools();
+                  setPhase("selected");
+                  return;
+                }
+                setPhase("measuring");
+              }}
+            >
+              <IconRuler />
+            </button>
+          </Tooltip>
+          <Tooltip
+            label="提取文字"
+            placement={toolbarPlacement.placeBelow ? "up" : "down"}
+          >
+            <button
+              type="button"
+              className="tool-btn"
+              aria-label="提取文字"
+              onClick={() => {
                 exitSubTools();
-                setPhase("selected");
-                return;
-              }
-              setPhase("picking");
-              // Show the magnifier at once, without waiting for a mouse move.
-              const point = lastPointerRef.current;
-              if (point) scheduleMagnifier(point.x, point.y);
-            }}
-          >
-            <IconPicker />
-          </button>
-          <button
-            type="button"
-            className={`tool-btn ${phase === "measuring" ? "active" : ""}`}
-            data-tooltip="测距"
-            aria-label="测距"
-            onClick={() => {
-              // Toggle: clicking the active ruler returns to the selection.
-              if (phase === "measuring") {
-                exitSubTools();
-                setPhase("selected");
-                return;
-              }
-              setPhase("measuring");
-            }}
-          >
-            <IconRuler />
-          </button>
-          <button
-            type="button"
-            className="tool-btn"
-            data-tooltip="提取文字"
-            aria-label="提取文字"
-            onClick={() => {
-              exitSubTools();
-              void handleExtractText();
-            }}
-          >
-            <IconOcr />
-          </button>
+                void handleExtractText();
+              }}
+            >
+              <IconOcr />
+            </button>
+          </Tooltip>
           <span className="capture-toolbar-divider" />
-          <button
-            type="button"
-            className="tool-btn"
-            data-tooltip={copied ? "已复制" : "复制"}
-            aria-label={copied ? "已复制" : "复制"}
-            onClick={() => {
-              exitSubTools();
-              setPhase("selected");
-              void handleCopy();
-            }}
+          <Tooltip
+            label={copied ? "已复制" : "复制"}
+            placement={toolbarPlacement.placeBelow ? "up" : "down"}
           >
-            <IconCopy />
-          </button>
-          <button
-            type="button"
-            className="tool-btn"
-            data-tooltip="贴图"
-            aria-label="贴图"
-            onClick={() => {
-              exitSubTools();
-              setPhase("selected");
-              void handlePin();
-            }}
+            <button
+              type="button"
+              className="tool-btn"
+              aria-label={copied ? "已复制" : "复制"}
+              onClick={() => {
+                exitSubTools();
+                setPhase("selected");
+                void handleCopy();
+              }}
+            >
+              <IconCopy />
+            </button>
+          </Tooltip>
+          <Tooltip
+            label="贴图"
+            placement={toolbarPlacement.placeBelow ? "up" : "down"}
           >
-            <IconPin />
-          </button>
-          <button
-            type="button"
-            className="tool-btn"
-            data-tooltip="保存"
-            aria-label="保存"
-            onClick={() => {
-              exitSubTools();
-              void handleSave();
-            }}
+            <button
+              type="button"
+              className="tool-btn"
+              aria-label="贴图"
+              onClick={() => {
+                exitSubTools();
+                setPhase("selected");
+                void handlePin();
+              }}
+            >
+              <IconPin />
+            </button>
+          </Tooltip>
+          <Tooltip
+            label="保存"
+            placement={toolbarPlacement.placeBelow ? "up" : "down"}
           >
-            <IconSave />
-          </button>
-          <button
-            type="button"
-            className="tool-btn tool-btn-close"
-            data-tooltip="关闭"
-            onClick={finish}
-            aria-label="关闭"
+            <button
+              type="button"
+              className="tool-btn"
+              aria-label="保存"
+              onClick={() => {
+                exitSubTools();
+                void handleSave();
+              }}
+            >
+              <IconSave />
+            </button>
+          </Tooltip>
+          <Tooltip
+            label="关闭"
+            placement={toolbarPlacement.placeBelow ? "up" : "down"}
           >
-            <IconClose />
-          </button>
+            <button
+              type="button"
+              className="tool-btn tool-btn-close"
+              onClick={finish}
+              aria-label="关闭"
+            >
+              <IconClose />
+            </button>
+          </Tooltip>
         </div>
       )}
 
