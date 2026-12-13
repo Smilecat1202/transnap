@@ -86,16 +86,40 @@
   touch-action: none;
 }
 
+/* The text editor is chrome-less: no background, border or padding, so the
+   frame stays fully visible and only the glyphs and a blinking caret show.
+   line-height 1 and zero padding keep the glyphs aligned with the canvas
+   text (which is drawn with a top baseline at the same point). */
 .annotation-text-input {
   position: absolute;
-  min-width: 120px;
-  padding: 3px 6px;
-  border: 1px solid #3b82f6;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.95);
+  min-width: 1ch;
+  padding: 0;
+  margin: 0;
+  /* Remove the native WKWebView focus ring (a rounded blue box) so only the
+     caret and glyphs remain. */
+  -webkit-appearance: none;
+  appearance: none;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: #111111;
-  font-size: 14px;
+  font-family: -apple-system, "Segoe UI", sans-serif;
+  line-height: 1;
+  caret-color: currentColor;
   outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Belt-and-braces: kill the focus ring on the focused state too. The native
+   ring is painted via -webkit-focus-ring-color, so neutralise that explicitly. */
+.annotation-text-input:focus,
+.annotation-text-input:focus-visible {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 /* ---- Inline (in-place) annotator ---- */
@@ -295,10 +319,4 @@
   color: #fff;
   background: #6b8dff;
   box-shadow: none;
-}
-
-:root[data-theme="dark"] .annotation-text-input {
-  background: rgba(32, 35, 44, 0.96);
-  border-color: #6b8dff;
-  color: #e8ebf2;
 }

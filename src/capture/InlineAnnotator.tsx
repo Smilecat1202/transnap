@@ -118,16 +118,22 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   const drawing = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
   const pencilRef = useRef<{ x: number; y: number }[]>([]);
-  // Active text-drag gesture: the shape's index plus the pointer offset from its
-  // origin so the text does not jump under the cursor.
+  // A press on an existing label. It starts "inactive": a plain click opens
+  // the editor, while a move beyond the threshold upgrades it into a drag.
+  // offsetX/offsetY keep the grab point relative to the label so it does not
+  // jump under the cursor; startX/startY measure the threshold.
   const textDragRef = useRef<{
     index: number;
     offsetX: number;
     offsetY: number;
+    startX: number;
+    startY: number;
+    active: boolean;
   } | null>(null);
   const scaleRef = useRef(1);
-  // Whether the pointer is hovering an existing text label (grab cursor).
-  const [hoverText, setHoverText] = useState(false);
+  // Minimum travel (physical px) before a press becomes a drag rather than a
+  // click-to-edit.
+  const DRAG_THRESHOLD = 6;
   // Keep the latest onFinish without re-running the unmount effect below.
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
@@ -166,6 +172,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     x: number;
     y: number;
     value: string;
+    /** Index of the label being edited; undefined for a brand-new label. */
+    editIndex?: number;
   } | null>(null);
   const [toolbarStyle, setToolbarStyle] = useState<{
     left: number;
@@ -359,8 +367,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     }
 
     if (tool === "text") {
-      // Grab an existing label under the pointer to move it; otherwise start a
-      // fresh draft. Search top-most first so the uppermost label wins.
+      // Press an existing label: decide on release whether it was a click
+      // (edit) or a drag (move). Search top-most first so the uppermost wins.
       for (let i = shapesRef.current.length - 1; i >= 0; i--) {
         const shape = shapesRef.current[i];
         if (shape.type !== "text" || !hitTestShape(shape, point.x, point.y)) {
@@ -371,10 +379,13 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
           index: i,
           offsetX: point.x - shape.x,
           offsetY: point.y - shape.y,
+          startX: point.x,
+          startY: point.y,
+          active: false,
         };
-        setHoverText(true);
         return;
       }
+      // A press on empty frame starts a fresh label.
       setTextDraft({ x: point.x, y: point.y, value: "" });
       return;
     }
@@ -392,9 +403,19 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   const handlePointerMove = (event: ReactPointerEvent) => {
     const point = toCanvasPoint(event);
 
-    // Move the grabbed text label and repaint immediately.
+    // Handle a press on an existing label: arm the drag after the threshold,
+    // then move the label with the pointer.
     const drag = textDragRef.current;
     if (drag) {
+      if (!drag.active) {
+        if (
+          Math.hypot(point.x - drag.startX, point.y - drag.startY) <
+          DRAG_THRESHOLD
+        ) {
+          return;
+        }
+        drag.active = true;
+      }
       const shape = shapesRef.current[drag.index];
       if (shape && shape.type === "text") {
         shape.x = point.x - drag.offsetX;
@@ -404,18 +425,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
       return;
     }
 
-    // While idle on the text tool, switch the cursor to a grab hand over labels.
-    if (!drawing.current && tool === "text") {
-      let over = false;
-      for (const shape of shapesRef.current) {
-        if (shape.type === "text" && hitTestShape(shape, point.x, point.y)) {
-          over = true;
-          break;
-        }
-      }
-      setHoverText(over);
-      return;
-    }
+    // Idle text tool: no canvas work; the cursor stays a text caret.
+    if (!drawing.current && tool === "text") return;
 
     if (!drawing.current) return;
     const lineWidth = currentLineWidth();
@@ -476,10 +487,23 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   };
 
   const handlePointerUp = (event: ReactPointerEvent) => {
-    // End a text-drag gesture. The shape was mutated in place, so just release.
-    if (textDragRef.current) {
+    // Resolve a press on an existing label.
+    const drag = textDragRef.current;
+    if (drag) {
       textDragRef.current = null;
-      setHoverText(false);
+      if (!drag.active) {
+        // A press without travel is a click: open the label for editing in
+        // place, pre-filled with its current text.
+        const shape = shapesRef.current[drag.index];
+        if (shape && shape.type === "text") {
+          setTextDraft({
+            x: shape.x,
+            y: shape.y,
+            value: shape.text,
+            editIndex: drag.index,
+          });
+        }
+      }
       return;
     }
 
@@ -535,12 +559,34 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   };
 
   const confirmText = () => {
-    if (textDraft && textDraft.value.trim()) {
+    const draft = textDraft;
+    if (!draft) return;
+
+    if (draft.editIndex !== undefined) {
+      // Editing an existing label in place.
+      const existing = shapesRef.current[draft.editIndex];
+      if (existing && existing.type === "text") {
+        if (draft.value.trim()) {
+          existing.text = draft.value;
+          existing.color = color;
+          existing.fontSize = currentFontSize();
+          existing.bold = bold;
+          existing.italic = italic;
+        } else {
+          // Cleared to empty: remove the label.
+          shapesRef.current.splice(draft.editIndex, 1);
+          setShapeCount(shapesRef.current.length);
+        }
+        redoRef.current = [];
+        setCanRedo(false);
+        repaint();
+      }
+    } else if (draft.value.trim()) {
       commitShape({
         type: "text",
-        x: textDraft.x,
-        y: textDraft.y,
-        text: textDraft.value,
+        x: draft.x,
+        y: draft.y,
+        text: draft.value,
         color,
         fontSize: currentFontSize(),
         bold,
@@ -602,11 +648,10 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     tool === "eraser"
       ? ERASER_CURSOR
       : tool === "text"
-        ? textDragRef.current
+        ? // Caret by default; only show the grabbing glyph while a drag is armed.
+          textDragRef.current?.active
           ? "grabbing"
-          : hoverText
-            ? "grab"
-            : "text"
+          : "text"
         : "crosshair";
 
   return (
@@ -629,6 +674,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
             className="annotation-text-input"
             autoFocus
             value={textDraft.value}
+            size={Math.max(1, textDraft.value.length + 1)}
             style={{
               left: textDraft.x / scaleRef.current,
               top: textDraft.y / scaleRef.current,
