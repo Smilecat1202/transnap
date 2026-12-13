@@ -73,9 +73,6 @@ pub struct CaptureState {
     /// Monotonic session id; incremented on every start so a stale watchdog can
     /// tell a finished/replaced session apart from the one it is guarding.
     pub generation: Mutex<u64>,
-    /// Whether the main window was on screen when the session started. It is
-    /// hidden during a grab, so only restore it when it was visible beforehand.
-    pub main_was_visible: Mutex<bool>,
 }
 
 /// Custom scheme used to stream raw frames to the webview without JSON.
@@ -208,15 +205,9 @@ fn capture_with_screencapturekit() -> Result<Vec<RawScreen>, String> {
     }
     let content = guard.as_ref().expect("shareable content populated above");
 
-    // Exclude our own process so the just-shown loading overlay (and any other
-    // Transnap window) is never captured into the frame it is about to display.
-    let current_pid = std::process::id() as i32;
-    let applications = content.applications();
-    let own_apps: Vec<_> = applications
-        .iter()
-        .filter(|app| app.process_id() == current_pid)
-        .collect();
-
+    // The grab runs before the overlay windows are shown, so every on-screen
+    // window — including our own settings window — is captured as-is, freezing
+    // the whole screen exactly as the user sees it.
     let mut screens = Vec::with_capacity(monitors.len());
     for (index, monitor) in monitors.iter().enumerate() {
         let meta = monitor_meta(monitor, index)?;
@@ -230,7 +221,6 @@ fn capture_with_screencapturekit() -> Result<Vec<RawScreen>, String> {
 
         let filter = SCContentFilter::create()
             .with_display(display)
-            .with_excluding_applications(&own_apps, &[])
             .build()
             .map_err(|e| e.to_string())?;
 

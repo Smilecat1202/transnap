@@ -575,6 +575,10 @@ fn set_plain_text_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Set when launched by the login-item (the autostart plugin passes
+    // `--autostart`). Such a launch stays hidden in the tray.
+    let launch_silent = std::env::args().any(|arg| arg == "--autostart");
+
     // Install ring as the process-wide rustls crypto provider (reqwest is
     // configured with rustls-no-provider). Safe to call more than once.
     // ring lacks post-quantum support, which this tool does not need.
@@ -627,7 +631,7 @@ pub fn run() {
         .manage(capture::CaptureState::default())
         .manage(clipboard_watch::ClipboardWatcher::default())
         .manage(explain::ExplainState::default())
-        .setup(|app| {
+        .setup(move |app| {
             let settings = config::load(app.handle());
             if let Some(main) = app.get_webview_window("main") {
                 apply_window_material(&main);
@@ -643,13 +647,20 @@ pub fn run() {
                 eprintln!("[transnap] failed to build tray: {error}");
             }
 
-            // Launch at login. macOS uses a LaunchAgent; Windows writes a
-            // registry Run entry handled inside the plugin.
+            // Launch at login. The plugin is given an `--autostart` argument so
+            // the app can tell a login launch apart from a normal one and stay
+            // silent in the tray rather than popping the main window.
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_autostart::init(
                 tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-                None,
+                Some(vec!["--autostart"]),
             ))?;
+
+            // A login launch starts hidden: only the tray icon is present, the
+            // user brings the window up from the tray or a hotkey.
+            if launch_silent && let Some(main) = app.get_webview_window("main") {
+                let _ = main.hide();
+            }
 
             ensure_window_on_primary(app.handle());
 
@@ -726,8 +737,21 @@ pub fn run() {
             set_native_theme,
             open_tool
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Clicking the Dock icon when no window is visible fires Reopen.
+            // Bring the main window back so the app is never stuck windowless;
+            // the tray menu and hotkeys already do the same.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = event
+            {
+                tray::open_settings_window(app);
+            }
+        });
 }
 
 /// On multi-display setups, make sure the first settings window opens on the
@@ -1000,19 +1024,8 @@ pub(crate) fn dismiss_capture(app: &AppHandle) {
 
     set_arrow_cursor(app);
 
-    // The main window was hidden during the grab; bring it back only if it was
-    // on screen beforehand, so a background hotkey never pops it over the app
-    // the user is working in.
-    let restore_main = app
-        .state::<capture::CaptureState>()
-        .main_was_visible
-        .lock()
-        .map(|seen| *seen)
-        .unwrap_or(false);
-    if restore_main && let Some(main) = app.get_webview_window("main") {
-        let _ = main.show();
-        let _ = main.unminimize();
-    }
+    // The main window is never hidden during a grab, so there is nothing to
+    // restore here; it stays exactly where it was throughout the session.
 
     // Return the reused overlays to their neutral loading state for next time.
     let _ = app.emit("capture-dismiss", ());
@@ -1060,9 +1073,6 @@ fn spawn_watchdog(app: AppHandle, generation: u64) {
         if !has_frames {
             eprintln!("[transnap] watchdog: frames never arrived, force dismissing");
             dismiss_capture(&app);
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.show();
-            }
             return;
         }
 
@@ -1097,38 +1107,17 @@ pub(crate) fn start_capture(app: &AppHandle) {
     // Safety net: never leave the full-screen overlays (and input lock) stuck.
     spawn_watchdog(app.clone(), generation);
 
-    // Immediate feedback: order the pre-created overlays in now (showing a hidden
-    // window is sub-millisecond), so the capture state appears without waiting
-    // for the grab. Each overlay paints a neutral loading mask, then reloads on
-    // `capture-ready` once real frames exist.
-    for (label, window) in app.webview_windows() {
-        if label.starts_with("capture-") {
-            let _ = window.show();
-        }
-    }
     // Keep the system menu bar and Dock visible: the overlays never hide the
-    // surrounding desktop UI.
-    set_crosshair_cursor(app);
+    // surrounding desktop UI. The focus monitor makes each overlay key as the
+    // pointer enters its screen. The overlays stay hidden until the grab ends,
+    // so the frame can capture every on-screen window exactly as it is.
     install_capture_focus_monitor(app);
 
     let handle = app.clone();
     std::thread::spawn(move || {
-        // Hide our own settings window so it never appears inside the frozen
-        // frame (the grab happens after the window has ordered out). Remember
-        // whether it was visible so dismiss can restore it only when needed.
-        if let Some(main) = handle.get_webview_window("main") {
-            let was_visible = main.is_visible().unwrap_or(false);
-            if let Ok(mut seen) = handle
-                .state::<capture::CaptureState>()
-                .main_was_visible
-                .lock()
-            {
-                *seen = was_visible;
-            }
-            let _ = main.hide();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(220));
-
+        // Grab first while the overlay windows are still hidden, so the frame
+        // contains every on-screen window — including our own settings window —
+        // exactly as the user sees it. Nothing is hidden or reordered.
         match capture::capture_all_screens() {
             Ok(screens) => {
                 let current = handle.state::<capture::CaptureState>();
@@ -1136,34 +1125,32 @@ pub(crate) fn start_capture(app: &AppHandle) {
                     *stored = screens;
                 }
 
-                // Overlays are already on screen; just make each one key so its
-                // webview receives mouse and keyboard events.
+                // Now order the pre-created overlays in (showing a hidden window
+                // is sub-millisecond) and make each one key, so its webview
+                // receives mouse and keyboard events. On mount each overlay pulls
+                // the ready frame itself; the event below is a backup.
                 for (label, window) in handle.webview_windows() {
                     if label.starts_with("capture-") {
+                        let _ = window.show();
                         let _ = window.set_focus();
                     }
                 }
 
-                // Re-push the crosshair once the windows finish becoming key
-                // (WKWebView resets NSCursor during that transition).
+                // WKWebView resets NSCursor while the windows become key: push the
+                // crosshair now and again after the transition settles.
+                set_crosshair_cursor(&handle);
                 let delayed = handle.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(300));
                     set_crosshair_cursor(&delayed);
                 });
 
-                // Tell every pre-created overlay that fresh frames are available so
-                // they (re)load instead of staying in their initial frame-less state.
                 let _ = handle.emit("capture-ready", ());
             }
             Err(error) => {
                 eprintln!("[transnap] capture failed: {error}");
-                // Tear down the already-visible overlays and restore the system
-                // UI, then bring the settings window back.
+                // Overlays were never shown; just reset the session state.
                 dismiss_capture(&handle);
-                if let Some(main) = handle.get_webview_window("main") {
-                    let _ = main.show();
-                }
             }
         }
     });
