@@ -2,7 +2,6 @@ import {
   Fragment,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -165,9 +164,20 @@ export default function CaptureOverlay() {
   // State (not a ref): switching tools while already in the annotate phase must
   // re-render and push the new tool into InlineAnnotator; a ref would not.
   const [annotateTool, setAnnotateTool] = useState<Tool>("rect");
-  // Primary toolbar element, measured so placement clamps on its real width
-  // regardless of how many tools are shown.
-  const primaryToolbarRef = useRef<HTMLDivElement | null>(null);
+  // Primary toolbar is conditionally rendered, so a one-shot mount effect would
+  // run before the element exists and never measure it. A callback ref fires when
+  // the node actually mounts and keeps a ResizeObserver alive for later resizes.
+  const toolbarObserverRef = useRef<ResizeObserver | null>(null);
+  const setPrimaryToolbarRef = useCallback((el: HTMLDivElement | null) => {
+    toolbarObserverRef.current?.disconnect();
+    toolbarObserverRef.current = null;
+    if (!el) return;
+    const update = () => setToolbarWidth(el.offsetWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    toolbarObserverRef.current = observer;
+  }, []);
   // Imperative handle to flush the in-progress annotation before copy/save.
   const annotatorRef = useRef<InlineAnnotatorHandle | null>(null);
   const [toolbarWidth, setToolbarWidth] = useState(TOOLBAR_WIDTH);
@@ -779,18 +789,6 @@ export default function CaptureOverlay() {
     return { top, left, placeBelow };
   }, [rect, meta, toolbarWidth]);
 
-  // Measure the rendered primary toolbar so its placement uses the actual width.
-  useLayoutEffect(() => {
-    const el = primaryToolbarRef.current;
-    if (!el) return;
-    const update = () => setToolbarWidth(el.offsetWidth);
-    update();
-    // Re-measure when fonts or the window finish loading.
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
   // Arrow-key nudge: move or resize the selection, then re-encode so the
   // copied/saved output always reflects the adjusted geometry.
   const handleNudge = useCallback(
@@ -1242,7 +1240,7 @@ export default function CaptureOverlay() {
         phase === "annotate") &&
         toolbarPlacement && (
         <div
-          ref={primaryToolbarRef}
+          ref={setPrimaryToolbarRef}
           className="capture-toolbar"
           style={{
             top: toolbarPlacement.top,
@@ -1339,6 +1337,22 @@ export default function CaptureOverlay() {
             </button>
           </Tooltip>
           <span className="capture-toolbar-divider" />
+          {/* Close is placed first in the action group, far from the far-right
+              copy button where the cursor rests, so an accidental press never
+              quits the capture. */}
+          <Tooltip
+            label="关闭"
+            placement={toolbarPlacement.placeBelow ? "up" : "down"}
+          >
+            <button
+              type="button"
+              className="tool-btn tool-btn-close"
+              onClick={finish}
+              aria-label="关闭"
+            >
+              <IconClose />
+            </button>
+          </Tooltip>
           <Tooltip
             label="贴图"
             placement={toolbarPlacement.placeBelow ? "up" : "down"}
@@ -1372,22 +1386,8 @@ export default function CaptureOverlay() {
               <IconSave />
             </button>
           </Tooltip>
-          <Tooltip
-            label="关闭"
-            placement={toolbarPlacement.placeBelow ? "up" : "down"}
-          >
-            <button
-              type="button"
-              className="tool-btn tool-btn-close"
-              onClick={finish}
-              aria-label="关闭"
-            >
-              <IconClose />
-            </button>
-          </Tooltip>
           {/* Copy is the most common finish action and the cursor rests at the
-              bottom-right, so it sits at the far right; close stays just left
-              of it to avoid an accidental quit. */}
+              bottom-right, so it stays at the far right. */}
           <Tooltip
             label={copied ? "已复制" : "复制"}
             placement={toolbarPlacement.placeBelow ? "up" : "down"}
