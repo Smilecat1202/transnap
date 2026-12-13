@@ -386,6 +386,13 @@ fn is_any_part_visible(candidate: Rect, covered: &[Rect]) -> bool {
     true
 }
 
+/// True when `candidate` overlaps at least one physical display. xcap can list
+/// windows parked entirely outside every screen (e.g. moved off the top edge);
+/// they can never be seen or clicked, so they are not capture targets.
+fn intersects_any_screen(candidate: Rect, screens: &[Rect]) -> bool {
+    screens.iter().any(|screen| candidate.intersects(screen))
+}
+
 /// Minimum usable window edge in logical pixels. Smaller rectangles are UI
 /// chrome (pop-up menus, tooltips, candidate strips), not capture targets.
 const MIN_WINDOW_EDGE: u32 = 50;
@@ -411,13 +418,24 @@ fn is_system_owner(owner: &str) -> bool {
     SYSTEM_OWNERS.iter().any(|item| name == *item)
 }
 
+/// Helper processes (Chromium renderers, background utilities) can create
+/// full-screen, title-less placeholder windows — e.g. a blank white window the
+/// user never interacts with. An app's visible windows are owned by its main
+/// process, whose name is the app name without a "Helper" suffix, so matching
+/// that suffix identifies internal chrome rather than capture targets.
+fn is_helper_owner(owner: &str) -> bool {
+    let name = owner.to_lowercase();
+    name == "helper" || name.ends_with(" helper")
+}
+
 /// Decide whether a window is eligible for automatic detection. The rules, in
 /// order:
 /// 1. our own overlay windows are excluded;
 /// 2. minimised windows are excluded;
 /// 3. system chrome (menu bar / Dock / desktop widgets) is excluded by owner;
-/// 4. tiny windows and wide, short strips (input candidate bars) are excluded;
-/// 5. windows fully covered by higher windows are excluded separately.
+/// 4. helper-process placeholder windows are excluded by owner;
+/// 5. tiny windows and wide, short strips (input candidate bars) are excluded;
+/// 6. windows outside every screen, or fully covered, are excluded separately.
 fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, height: u32) -> bool {
     if window.pid().unwrap_or(0) == current_pid {
         return false;
@@ -426,7 +444,7 @@ fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, heigh
         return false;
     }
     let owner = window.app_name().unwrap_or_default();
-    if is_system_owner(&owner) {
+    if is_system_owner(&owner) || is_helper_owner(&owner) {
         return false;
     }
     if width < MIN_WINDOW_EDGE || height < MIN_WINDOW_EDGE {
@@ -446,6 +464,17 @@ fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, heigh
 pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
     let current_pid = std::process::id();
     let windows = xcap::Window::all().map_err(|error| error.to_string())?;
+    // Physical display geometry, used to drop windows parked off every screen.
+    let monitors = xcap::Monitor::all().map_err(|error| error.to_string())?;
+    let screens: Vec<Rect> = monitors
+        .iter()
+        .map(|monitor| Rect {
+            x: monitor.x().unwrap_or(0),
+            y: monitor.y().unwrap_or(0),
+            w: monitor.width().unwrap_or(0),
+            h: monitor.height().unwrap_or(0),
+        })
+        .collect();
     let mut rects = Vec::new();
     let mut covered: Vec<Rect> = Vec::new();
 
@@ -463,6 +492,10 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
             w: width,
             h: height,
         };
+        // A window entirely outside every display can never be seen or clicked.
+        if !intersects_any_screen(candidate, &screens) {
+            continue;
+        }
         // A window completely covered by higher windows cannot be seen or
         // clicked, so it must never be offered for automatic detection.
         if !is_any_part_visible(candidate, &covered) {
@@ -505,7 +538,10 @@ mod tests {
         assert!(!windows.is_empty(), "expected at least one window");
     }
 
-    use super::{Rect, is_any_part_visible, is_eligible_window, is_system_owner};
+    use super::{
+        Rect, intersects_any_screen, is_any_part_visible, is_eligible_window, is_helper_owner,
+        is_system_owner,
+    };
 
     fn rect(x: i32, y: i32, w: u32, h: u32) -> Rect {
         Rect { x, y, w, h }
@@ -562,6 +598,30 @@ mod tests {
     }
 
     #[test]
+    fn off_screen_window_is_rejected() {
+        // A window parked entirely above the displays (its bottom is still < 0).
+        let candidate = rect(0, -1060, 1280, 960);
+        let screens = vec![rect(0, 0, 1920, 1080), rect(-1920, 0, 1920, 1080)];
+        assert!(!intersects_any_screen(candidate, &screens));
+    }
+
+    #[test]
+    fn partially_on_screen_window_is_kept() {
+        // Overlapping the edge of a display by even a sliver keeps it eligible.
+        let candidate = rect(0, -40, 500, 200);
+        let screens = vec![rect(0, 0, 1920, 1080)];
+        assert!(intersects_any_screen(candidate, &screens));
+    }
+
+    #[test]
+    fn negative_screen_overlap_is_recognized() {
+        // A window on the left monitor uses negative coordinates.
+        let candidate = rect(-1855, 33, 326, 1029);
+        let screens = vec![rect(0, 0, 1920, 1080), rect(-1920, 0, 1920, 1080)];
+        assert!(intersects_any_screen(candidate, &screens));
+    }
+
+    #[test]
     fn real_windows_survive_occlusion_filter() {
         // Replay the full get_window_rects pipeline against the live window
         // list. The filter must never wipe out every on-screen window.
@@ -605,5 +665,16 @@ mod tests {
         assert!(!is_system_owner("Microsoft Edge"));
         assert!(!is_system_owner("微信"));
         assert!(!is_system_owner("Happy Type"));
+    }
+
+    #[test]
+    fn helper_owners_are_recognized() {
+        assert!(is_helper_owner("Doubao Browser Helper"));
+        assert!(is_helper_owner("Mac Mouse Fix Helper"));
+        assert!(is_helper_owner("Helper"));
+        // Main app processes and ordinary apps keep their visible windows.
+        assert!(!is_helper_owner("Microsoft Edge"));
+        assert!(!is_helper_owner("Doubao Browser"));
+        assert!(!is_helper_owner("微信"));
     }
 }
