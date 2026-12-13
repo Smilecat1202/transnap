@@ -931,6 +931,16 @@ export default function CaptureOverlay() {
     autoDetect,
   ]);
 
+  // Suppress the native WKWebView context menu at the capture phase: relying
+  // only on React's onContextMenu can still let the native edit menu appear over
+  // inputs/editable elements. We only preventDefault here (no stopPropagation),
+  // so the React onContextMenu handler still runs its cancel logic.
+  useEffect(() => {
+    const suppress = (event: MouseEvent) => event.preventDefault();
+    window.addEventListener("contextmenu", suppress, true);
+    return () => window.removeEventListener("contextmenu", suppress, true);
+  }, []);
+
   const handlePin = useCallback(async () => {
     await commitAnnotations();
     if (!rect || !pngBytes.current || !meta) return;
