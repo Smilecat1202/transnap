@@ -1,7 +1,7 @@
 use tauri::{
     AppHandle, Manager, WebviewUrl, WebviewWindowBuilder,
     menu::{Menu, MenuItem, PredefinedMenuItem},
-    tray::{TrayIconBuilder, TrayIconEvent},
+    tray::TrayIconBuilder,
 };
 #[cfg(target_os = "macos")]
 use tauri::{LogicalPosition, TitleBarStyle};
@@ -70,10 +70,11 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
+    // Left click opens this menu (the platform default); capture is started from
+    // the explicit menu item rather than firing on every tray click.
     let mut builder = TrayIconBuilder::with_id("transnap-tray")
         .tooltip("Transnap")
         .menu(&menu)
-        .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "capture" => crate::start_capture(app),
             "shelf" => crate::open_shelf_window(app),
@@ -84,22 +85,6 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "settings" => open_settings_window(app),
             "quit" => app.exit(0),
             _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            // Left click starts a capture immediately; right click keeps the
-            // platform-default context menu with settings and quit.
-            if let TrayIconEvent::Click {
-                button,
-                button_state,
-                ..
-            } = event
-            {
-                let app = tray.app_handle();
-                use tauri::tray::{MouseButton, MouseButtonState};
-                if button == MouseButton::Left && button_state == MouseButtonState::Up {
-                    crate::start_capture(app);
-                }
-            }
         });
 
     if let Some(icon) = app.default_window_icon() {
