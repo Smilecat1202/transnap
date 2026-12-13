@@ -45,7 +45,12 @@ export function decodeBase64(base64: string): string {
     throw new Error("Base64 无效：含非法字符");
   }
   const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
+  try {
+    // Fatal mode surfaces invalid UTF-8 instead of silently inserting U+FFFD.
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error("解码结果不是有效的 UTF-8 文本");
+  }
 }
 
 /* ------------------------- URL component ------------------------ */

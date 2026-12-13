@@ -65,7 +65,7 @@ export default function ShelfWindow() {
   const copyItem = async (item: HistoryItem) => {
     try {
       if (item.kind === "text" && item.text) {
-        await navigator.clipboard.writeText(item.text);
+        await invoke("copy_text_to_clipboard", { text: item.text });
       } else if (item.imageFile) {
         const path = await invoke<string>("image_path", {
           file: item.imageFile,
@@ -79,8 +79,8 @@ export default function ShelfWindow() {
       setCopiedId(item.id);
       window.setTimeout(() => setCopiedId(""), 1200);
     } catch {
-      // Clipboard writes can fail when the window is not focused; the user can
-      // retry after clicking the card once more.
+      // A backend clipboard write can still fail; clicking the card again
+      // retries the copy.
     }
   };
 

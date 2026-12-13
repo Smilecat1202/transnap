@@ -90,7 +90,7 @@ export default function HistoryWindow() {
   const copyItem = async (item: HistoryItem) => {
     try {
       if (item.kind === "text" && item.text) {
-        await navigator.clipboard.writeText(item.text);
+        await invoke("copy_text_to_clipboard", { text: item.text });
       } else if (item.imageFile) {
         const path = await invoke<string>("image_path", { file: item.imageFile });
         const buffer = await (await fetch(convertFileSrc(path))).arrayBuffer();

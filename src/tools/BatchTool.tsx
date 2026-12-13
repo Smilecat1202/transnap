@@ -25,6 +25,13 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+// Dedupe key that keeps same-named images from different folders. The relative
+// path distinguishes folders; size/lastModified disambiguate plain file-picker
+// selections (which carry no relative path).
+function fileKey(file: File): string {
+  return `${file.webkitRelativePath}::${file.name}::${file.size}::${file.lastModified}`;
+}
+
 export default function BatchTool() {
   const [files, setFiles] = useState<File[]>([]);
   const [format, setFormat] = useState<Format>("jpeg");
@@ -39,11 +46,12 @@ export default function BatchTool() {
 
   const handlePick = () => fileInput.current?.click();
 
-  // Shared by the file picker and drag-and-drop so both dedupe by name.
+  // Shared by the file picker and drag-and-drop so both dedupe by the composite
+  // key rather than the bare file name.
   const appendFiles = (picked: File[]) => {
     setFiles((prev) => {
-      const names = new Set(prev.map((file) => file.name));
-      return [...prev, ...picked.filter((file) => !names.has(file.name))];
+      const seen = new Set(prev.map(fileKey));
+      return [...prev, ...picked.filter((file) => !seen.has(fileKey(file)))];
     });
     setSummary(null);
   };
@@ -67,8 +75,8 @@ export default function BatchTool() {
     appendFiles(dropped);
   };
 
-  const removeFile = (name: string) =>
-    setFiles((prev) => prev.filter((file) => file.name !== name));
+  const removeFile = (key: string) =>
+    setFiles((prev) => prev.filter((file) => fileKey(file) !== key));
 
   const run = useCallback(async () => {
     if (files.length === 0) return;
@@ -147,12 +155,12 @@ export default function BatchTool() {
         {files.length > 0 && (
           <ul className="file-list">
             {files.map((file) => (
-              <li key={file.name}>
+              <li key={fileKey(file)}>
                 <span>{file.name}</span>
                 <button
                   type="button"
                   className="link-btn danger"
-                  onClick={() => removeFile(file.name)}
+                  onClick={() => removeFile(fileKey(file))}
                 >
                   移除
                 </button>
