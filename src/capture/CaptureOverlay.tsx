@@ -768,9 +768,13 @@ export default function CaptureOverlay() {
     const top = placeBelow
       ? rect.y + rect.height + 8
       : rect.y - TOOLBAR_HEIGHT - 8;
+    // Snipaste convention: a selection is usually dragged top-left to
+    // bottom-right, so the toolbar anchors to the selection's right edge
+    // (bottom-right), then clamps inside the screen when it would overflow.
+    const idealLeft = rect.x + rect.width - toolbarWidth;
     const left = Math.max(
-      0,
-      Math.min(rect.x, meta.logicalWidth - toolbarWidth - 8),
+      8,
+      Math.min(idealLeft, meta.logicalWidth - toolbarWidth - 8),
     );
     return { top, left, placeBelow };
   }, [rect, meta, toolbarWidth]);
@@ -1336,23 +1340,6 @@ export default function CaptureOverlay() {
           </Tooltip>
           <span className="capture-toolbar-divider" />
           <Tooltip
-            label={copied ? "已复制" : "复制"}
-            placement={toolbarPlacement.placeBelow ? "up" : "down"}
-          >
-            <button
-              type="button"
-              className="tool-btn"
-              aria-label={copied ? "已复制" : "复制"}
-              onClick={() => {
-                exitSubTools();
-                setPhase("selected");
-                void handleCopy();
-              }}
-            >
-              <IconCopy />
-            </button>
-          </Tooltip>
-          <Tooltip
             label="贴图"
             placement={toolbarPlacement.placeBelow ? "up" : "down"}
           >
@@ -1396,6 +1383,26 @@ export default function CaptureOverlay() {
               aria-label="关闭"
             >
               <IconClose />
+            </button>
+          </Tooltip>
+          {/* Copy is the most common finish action and the cursor rests at the
+              bottom-right, so it sits at the far right; close stays just left
+              of it to avoid an accidental quit. */}
+          <Tooltip
+            label={copied ? "已复制" : "复制"}
+            placement={toolbarPlacement.placeBelow ? "up" : "down"}
+          >
+            <button
+              type="button"
+              className="tool-btn"
+              aria-label={copied ? "已复制" : "复制"}
+              onClick={() => {
+                exitSubTools();
+                setPhase("selected");
+                void handleCopy();
+              }}
+            >
+              <IconCopy />
             </button>
           </Tooltip>
         </div>
