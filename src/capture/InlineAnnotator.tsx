@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   BLUR_RADII,
   COLORS,
@@ -109,6 +110,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     ref,
   ) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const shapesRef = useRef<Shape[]>([]);
@@ -116,7 +118,16 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   const drawing = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
   const pencilRef = useRef<{ x: number; y: number }[]>([]);
+  // Active text-drag gesture: the shape's index plus the pointer offset from its
+  // origin so the text does not jump under the cursor.
+  const textDragRef = useRef<{
+    index: number;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
   const scaleRef = useRef(1);
+  // Whether the pointer is hovering an existing text label (grab cursor).
+  const [hoverText, setHoverText] = useState(false);
   // Keep the latest onFinish without re-running the unmount effect below.
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
@@ -160,6 +171,52 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     left: number;
     top: number;
   }>({ left: 0, top: 0 });
+
+  // The draft input is mounted on demand after a canvas click. In a full-screen
+  // WKWebView overlay the plain `autoFocus` attribute often fails to take
+  // keyboard focus, so we force it from several points in time and also pull
+  // the owning window forward first. The layout effect runs synchronously
+  // before paint; the rAF/timeouts cover window-activation and animation
+  // timing; the window focus listener re-asserts after the app is reactivated.
+  useEffect(() => {
+    if (!textDraft) return;
+    const win = getCurrentWindow();
+    const timers: number[] = [];
+
+    const focusInput = () => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      // Place the caret at the end (no-op for an empty draft).
+      const len = el.value.length;
+      try {
+        el.setSelectionRange(len, len);
+      } catch {
+        // Some input types do not support selection; ignore.
+      }
+    };
+
+    const activate = () => {
+      win.setFocus().catch(() => undefined);
+      focusInput();
+    };
+
+    activate();
+    timers.push(window.requestAnimationFrame(() => focusInput()));
+    timers.push(window.setTimeout(focusInput, 50));
+    timers.push(window.setTimeout(focusInput, 150));
+
+    const onWindowFocus = () => timers.push(window.setTimeout(focusInput, 30));
+    window.addEventListener("focus", onWindowFocus);
+
+    return () => {
+      timers.forEach((id) => {
+        if (id < 1000) window.cancelAnimationFrame(id);
+        else window.clearTimeout(id);
+      });
+      window.removeEventListener("focus", onWindowFocus);
+    };
+  }, [textDraft]);
 
   // Align the secondary toolbar flush against the outer edge of the primary
   // toolbar (below it when the primary is under the selection, above it when it
@@ -302,6 +359,22 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     }
 
     if (tool === "text") {
+      // Grab an existing label under the pointer to move it; otherwise start a
+      // fresh draft. Search top-most first so the uppermost label wins.
+      for (let i = shapesRef.current.length - 1; i >= 0; i--) {
+        const shape = shapesRef.current[i];
+        if (shape.type !== "text" || !hitTestShape(shape, point.x, point.y)) {
+          continue;
+        }
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        textDragRef.current = {
+          index: i,
+          offsetX: point.x - shape.x,
+          offsetY: point.y - shape.y,
+        };
+        setHoverText(true);
+        return;
+      }
       setTextDraft({ x: point.x, y: point.y, value: "" });
       return;
     }
@@ -318,6 +391,31 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
 
   const handlePointerMove = (event: ReactPointerEvent) => {
     const point = toCanvasPoint(event);
+
+    // Move the grabbed text label and repaint immediately.
+    const drag = textDragRef.current;
+    if (drag) {
+      const shape = shapesRef.current[drag.index];
+      if (shape && shape.type === "text") {
+        shape.x = point.x - drag.offsetX;
+        shape.y = point.y - drag.offsetY;
+        repaint();
+      }
+      return;
+    }
+
+    // While idle on the text tool, switch the cursor to a grab hand over labels.
+    if (!drawing.current && tool === "text") {
+      let over = false;
+      for (const shape of shapesRef.current) {
+        if (shape.type === "text" && hitTestShape(shape, point.x, point.y)) {
+          over = true;
+          break;
+        }
+      }
+      setHoverText(over);
+      return;
+    }
 
     if (!drawing.current) return;
     const lineWidth = currentLineWidth();
@@ -378,6 +476,13 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   };
 
   const handlePointerUp = (event: ReactPointerEvent) => {
+    // End a text-drag gesture. The shape was mutated in place, so just release.
+    if (textDragRef.current) {
+      textDragRef.current = null;
+      setHoverText(false);
+      return;
+    }
+
     if (!drawing.current) return;
     drawing.current = false;
 
@@ -493,6 +598,17 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
+  const canvasCursor =
+    tool === "eraser"
+      ? ERASER_CURSOR
+      : tool === "text"
+        ? textDragRef.current
+          ? "grabbing"
+          : hoverText
+            ? "grab"
+            : "text"
+        : "crosshair";
+
   return (
     <div className="inline-annotator">
       <div
@@ -502,22 +618,26 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
         <canvas
           ref={canvasRef}
           className="annotation-canvas"
-          style={{ cursor: tool === "eraser" ? ERASER_CURSOR : "crosshair" }}
+          style={{ cursor: canvasCursor }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
         />
         {textDraft && (
           <input
+            ref={inputRef}
             className="annotation-text-input"
             autoFocus
             value={textDraft.value}
             style={{
               left: textDraft.x / scaleRef.current,
               top: textDraft.y / scaleRef.current,
+              color,
+              fontSize: TEXT_SIZES[textSize],
               fontWeight: bold ? 700 : 400,
               fontStyle: italic ? "italic" : "normal",
             }}
+            onPointerDown={(event) => event.stopPropagation()}
             onChange={(event) =>
               setTextDraft({ ...textDraft, value: event.target.value })
             }
