@@ -104,6 +104,9 @@ cargo clippy            # 静态检查
 
 调试期也可分开跑：先 `pnpm dev`（Vite，端口 1420），再直接运行 `src-tauri/target/debug/transnap`。
 
+> **不起 dev server 直接运行裸二进制时**，必须带 `custom-protocol` 特性构建：
+> `cargo build --features custom-protocol`。否则 Tauri 保持 dev 配置，webview 会去加载无服务的 `localhost:1420`，窗口因连接失败而空白。clippy/test 同理带上该特性，与实际运行方式一致。
+
 ## 7. 开发节奏与约定
 
 1. **按小工具迭代**：一次聚焦一个工具，做完验证再进入下一个；截图工具已收尾，当前按 BACKLOG 依次推进工具箱小工具。

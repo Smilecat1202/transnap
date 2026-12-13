@@ -37,27 +37,6 @@ fn activate_app() {
     }
 }
 
-/// On macOS, hide the system menu bar and Dock during a capture so the frozen
-/// overlay is the only thing on screen and the whole display reads as fully
-/// locked. Restored to the default presentation when the session ends.
-fn set_capture_presentation(app: &AppHandle, hide: bool) {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = app.run_on_main_thread(move || {
-            use objc2_app_kit::{NSApplication, NSApplicationPresentationOptions};
-            let mtm = objc2::MainThreadMarker::new().expect("on main thread");
-            let application = NSApplication::sharedApplication(mtm);
-            let options = if hide {
-                NSApplicationPresentationOptions::HideMenuBar
-                    | NSApplicationPresentationOptions::HideDock
-            } else {
-                NSApplicationPresentationOptions::Default
-            };
-            application.setPresentationOptions(options);
-        });
-    }
-}
-
 /// Force the crosshair cursor as soon as the overlays appear. The page also
 /// sets `cursor: crosshair`, but WKWebView does not always push a fresh
 /// NSCursor when its window is ordered in programmatically.
@@ -931,8 +910,6 @@ pub(crate) fn dismiss_capture(app: &AppHandle) {
         }
     }
 
-    // Restore the real menu bar and Dock now that the overlays are gone.
-    set_capture_presentation(app, false);
     set_arrow_cursor(app);
 
     // Return the reused overlays to their neutral loading state for next time.
@@ -1027,7 +1004,8 @@ pub(crate) fn start_capture(app: &AppHandle) {
             let _ = window.show();
         }
     }
-    set_capture_presentation(app, true);
+    // Keep the system menu bar and Dock visible: the overlays never hide the
+    // surrounding desktop UI.
     set_crosshair_cursor(app);
 
     let handle = app.clone();
