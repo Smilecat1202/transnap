@@ -61,6 +61,91 @@ fn set_arrow_cursor(app: &AppHandle) {
     }
 }
 
+/// Raw pointer to the active local NSEvent monitor. Only the main thread ever
+/// dereferences it; the pointer itself is just a machine word, so storing it
+/// behind a `Mutex` is `Send`.
+#[cfg(target_os = "macos")]
+static FOCUS_MONITOR: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+
+/// A full-screen overlay only receives mouse events while it is the key window.
+/// With one overlay per display, moving the pointer to another screen leaves
+/// that window non-key and it gets no move/hover events, so the crosshair and
+/// window highlight appear frozen until a click. This local monitor runs before
+/// AppKit dispatches each event and makes the overlay under the *global* pointer
+/// key, after which its WKWebView forwards events normally. The very first
+/// event on a new screen is dropped, but pointer streams are continuous so the
+/// user never notices.
+#[cfg(target_os = "macos")]
+fn install_capture_focus_monitor(app: &AppHandle) {
+    let _ = app.run_on_main_thread(|| {
+        use block2::RcBlock;
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2_app_kit::{NSEvent, NSEventMask};
+        use std::ptr::NonNull;
+
+        remove_capture_focus_monitor_locked();
+
+        let block = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+            let event = unsafe { event.as_ref() };
+            let global = NSEvent::mouseLocation();
+            if let Some(mtm) = objc2::MainThreadMarker::new() {
+                use objc2_app_kit::NSApplication;
+                let app = NSApplication::sharedApplication(mtm);
+                let key_num = app.keyWindow().map(|w| w.windowNumber()).unwrap_or(-1);
+                for window in app.windows().iter() {
+                    let f = window.frame();
+                    // Only full-screen overlays; skip the hidden settings window
+                    // and small auxiliary/pop-up windows.
+                    if f.size.width < 1000.0 || f.size.height < 1000.0 {
+                        continue;
+                    }
+                    let inside = global.x >= f.origin.x
+                        && global.x < f.origin.x + f.size.width
+                        && global.y >= f.origin.y
+                        && global.y < f.origin.y + f.size.height;
+                    if inside && window.windowNumber() != key_num {
+                        window.makeKeyAndOrderFront(None);
+                        // Becoming key resets NSCursor; restore the crosshair.
+                        objc2_app_kit::NSCursor::crosshairCursor().set();
+                        break;
+                    }
+                }
+            }
+            event as *const NSEvent as *mut NSEvent
+        });
+
+        let mask = NSEventMask::MouseMoved | NSEventMask::LeftMouseDragged;
+        if let Some(token) =
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) }
+        {
+            let ptr: *mut AnyObject = Retained::into_raw(token);
+            *FOCUS_MONITOR.lock().unwrap() = Some(ptr as usize);
+        }
+    });
+}
+
+/// Remove the monitor (must run on the main thread). Safe to call when none is
+/// installed.
+#[cfg(target_os = "macos")]
+fn remove_capture_focus_monitor_locked() {
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSEvent;
+    if let Some(addr) = FOCUS_MONITOR.lock().unwrap().take() {
+        let ptr = addr as *mut AnyObject;
+        // Rebuild the retained token, ask AppKit to remove the monitor, then
+        // let the `Retained` drop release it.
+        if let Some(token) = unsafe { objc2::rc::Retained::from_raw(ptr) } {
+            unsafe { NSEvent::removeMonitor(&token) };
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn remove_capture_focus_monitor(app: &AppHandle) {
+    let _ = app.run_on_main_thread(remove_capture_focus_monitor_locked);
+}
+
 /// Default directory for quick saves: `<Pictures>/Transnap`, created on demand.
 fn quick_save_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let pictures = app.path().picture_dir().map_err(|e| e.to_string())?;
@@ -904,6 +989,9 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
 
 /// Hide every overlay window and release the current frames.
 pub(crate) fn dismiss_capture(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    remove_capture_focus_monitor(app);
+
     for (label, window) in app.webview_windows() {
         if label.starts_with("capture-") {
             let _ = window.hide();
@@ -1021,6 +1109,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
     // Keep the system menu bar and Dock visible: the overlays never hide the
     // surrounding desktop UI.
     set_crosshair_cursor(app);
+    install_capture_focus_monitor(app);
 
     let handle = app.clone();
     std::thread::spawn(move || {
