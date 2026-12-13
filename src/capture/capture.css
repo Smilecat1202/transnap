@@ -369,6 +369,38 @@ body {
   background: #e2e8f0;
 }
 
+/* Hover tooltips: a fast custom label via data-tooltip, replacing the slow
+   native title. The dark bubble reads on every frame and both themes. */
+.capture-toolbar .tool-btn {
+  position: relative;
+}
+.capture-toolbar .tool-btn[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 8px);
+  transform: translateX(-50%);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease 0.2s;
+  z-index: 30;
+}
+/* Toolbar under the selection: flip the label above so it stays on screen. */
+.capture-toolbar.tip-up .tool-btn[data-tooltip]::after {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.capture-toolbar .tool-btn[data-tooltip]:hover::after {
+  opacity: 1;
+}
+
 /* OCR result panel (native on-device text extraction). */
 .ocr-mask {
   position: absolute;

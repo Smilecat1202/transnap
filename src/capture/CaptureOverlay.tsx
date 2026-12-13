@@ -1238,7 +1238,9 @@ export default function CaptureOverlay() {
         toolbarPlacement && (
         <div
           ref={primaryToolbarRef}
-          className="capture-toolbar"
+          className={`capture-toolbar ${
+            toolbarPlacement.placeBelow ? "tip-up" : ""
+          }`}
           style={{
             top: toolbarPlacement.top,
             left: toolbarPlacement.left,
@@ -1256,7 +1258,8 @@ export default function CaptureOverlay() {
                 className={`tool-btn ${
                   phase === "annotate" && annotateTool === id ? "active" : ""
                 }`}
-                title={title}
+                data-tooltip={title}
+                aria-label={title}
                 onClick={() => {
                   exitSubTools();
                   openAnnotate(id);
@@ -1270,7 +1273,8 @@ export default function CaptureOverlay() {
           <button
             type="button"
             className={`tool-btn ${phase === "picking" ? "active" : ""}`}
-            title="取色"
+            data-tooltip="取色"
+            aria-label="取色"
             onClick={() => {
               // Toggle: clicking the active picker returns to the selection.
               if (phase === "picking") {
@@ -1289,7 +1293,8 @@ export default function CaptureOverlay() {
           <button
             type="button"
             className={`tool-btn ${phase === "measuring" ? "active" : ""}`}
-            title="测距"
+            data-tooltip="测距"
+            aria-label="测距"
             onClick={() => {
               // Toggle: clicking the active ruler returns to the selection.
               if (phase === "measuring") {
@@ -1305,7 +1310,8 @@ export default function CaptureOverlay() {
           <button
             type="button"
             className="tool-btn"
-            title="提取文字"
+            data-tooltip="提取文字"
+            aria-label="提取文字"
             onClick={() => {
               exitSubTools();
               void handleExtractText();
@@ -1317,7 +1323,8 @@ export default function CaptureOverlay() {
           <button
             type="button"
             className="tool-btn"
-            title={copied ? "已复制" : "复制"}
+            data-tooltip={copied ? "已复制" : "复制"}
+            aria-label={copied ? "已复制" : "复制"}
             onClick={() => {
               exitSubTools();
               setPhase("selected");
@@ -1329,7 +1336,8 @@ export default function CaptureOverlay() {
           <button
             type="button"
             className="tool-btn"
-            title="贴图"
+            data-tooltip="贴图"
+            aria-label="贴图"
             onClick={() => {
               exitSubTools();
               setPhase("selected");
@@ -1341,7 +1349,8 @@ export default function CaptureOverlay() {
           <button
             type="button"
             className="tool-btn"
-            title="保存"
+            data-tooltip="保存"
+            aria-label="保存"
             onClick={() => {
               exitSubTools();
               void handleSave();
@@ -1352,7 +1361,7 @@ export default function CaptureOverlay() {
           <button
             type="button"
             className="tool-btn tool-btn-close"
-            title="关闭"
+            data-tooltip="关闭"
             onClick={finish}
             aria-label="关闭"
           >

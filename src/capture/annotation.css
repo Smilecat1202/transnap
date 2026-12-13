@@ -302,3 +302,42 @@
   border-color: #6b8dff;
   color: #e8ebf2;
 }
+
+/* ============================================================
+   Hover tooltips (data-tooltip). The dark bubble works on every
+   frame and both themes; the label flips above on .tip-up.
+   ============================================================ */
+.inline-toolbar [data-tooltip] {
+  position: relative;
+}
+.inline-toolbar [data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 8px);
+  transform: translateX(-50%);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease 0.2s;
+  z-index: 40;
+}
+.inline-toolbar.tip-up [data-tooltip]::after {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.inline-toolbar [data-tooltip]:hover::after {
+  opacity: 1;
+}
+
+/* Wrapper that carries the tooltip around an overflow:hidden label. */
+.tip-wrap {
+  position: relative;
+  display: inline-flex;
+}

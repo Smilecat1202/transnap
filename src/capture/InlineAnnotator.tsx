@@ -532,7 +532,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
       {hasSettings && (
         <div
           ref={toolbarRef}
-          className="inline-toolbar"
+          className={`inline-toolbar ${primaryBelow ? "tip-up" : ""}`}
           style={toolbarStyle}
           onPointerDown={(event) => event.stopPropagation()}
           onPointerUp={(event) => event.stopPropagation()}
@@ -542,7 +542,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
             <button
               type="button"
               className={shapeKind === "rect" ? "mini-seg active" : "mini-seg"}
-              title="矩形"
+              data-tooltip="矩形"
+              aria-label="矩形"
               onClick={() => setShapeKind("rect")}
             >
               <IconRect />
@@ -550,7 +551,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
             <button
               type="button"
               className={shapeKind === "ellipse" ? "mini-seg active" : "mini-seg"}
-              title="椭圆"
+              data-tooltip="椭圆"
+              aria-label="椭圆"
               onClick={() => setShapeKind("ellipse")}
             >
               <IconEllipse />
@@ -564,18 +566,21 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
                 key={value}
                 type="button"
                 aria-label={value}
+                data-tooltip={value}
                 className={`color-dot ${color === value ? "active" : ""}`}
                 style={{ background: value }}
                 onClick={() => setColor(value)}
               />
             ))}
-            <label className="custom-color" title="自定义颜色">
-              <input
-                type="color"
-                value={/^#[0-9a-f]{6}$/i.test(color) ? color : "#3b82f6"}
-                onChange={(event) => setColor(event.target.value)}
-              />
-            </label>
+            <span className="tip-wrap" data-tooltip="自定义颜色">
+              <label className="custom-color">
+                <input
+                  type="color"
+                  value={/^#[0-9a-f]{6}$/i.test(color) ? color : "#3b82f6"}
+                  onChange={(event) => setColor(event.target.value)}
+                />
+              </label>
+            </span>
             <span className="inline-divider" />
           </>
         )}
@@ -588,7 +593,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
                 className={
                   strokeWeight === option.id ? "mini-seg active" : "mini-seg"
                 }
-                title={`线宽${option.label}`}
+                data-tooltip={`线宽${option.label}`}
+                aria-label={`线宽${option.label}`}
                 onClick={() => setStrokeWeight(option.id)}
               >
                 {option.label}
@@ -605,7 +611,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
                 className={
                   strokeWeight === option.id ? "mini-seg active" : "mini-seg"
                 }
-                title={`${tool === "blur" ? "模糊强度" : "块大小"}${option.label}`}
+                data-tooltip={`${tool === "blur" ? "模糊强度" : "块大小"}${option.label}`}
+                aria-label={`${tool === "blur" ? "模糊强度" : "块大小"}${option.label}`}
                 onClick={() => setStrokeWeight(option.id)}
               >
                 {option.label}
@@ -622,7 +629,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
                 className={
                   textSize === option.id ? "mini-seg active" : "mini-seg"
                 }
-                title={`字号${option.label}`}
+                data-tooltip={`字号${option.label}`}
+                aria-label={`字号${option.label}`}
                 onClick={() => setTextSize(option.id)}
               >
                 {option.label}
@@ -635,7 +643,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
             <button
               type="button"
               className={bold ? "mini-seg active" : "mini-seg"}
-              title="加粗"
+              data-tooltip="加粗"
+              aria-label="加粗"
               style={{ fontWeight: 700 }}
               onClick={() => setBold((v) => !v)}
             >
@@ -644,7 +653,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
             <button
               type="button"
               className={italic ? "mini-seg active" : "mini-seg"}
-              title="斜体"
+              data-tooltip="斜体"
+              aria-label="斜体"
               style={{ fontStyle: "italic" }}
               onClick={() => setItalic((v) => !v)}
             >
@@ -656,7 +666,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
         <button
           type="button"
           className="tool-btn"
-          title="撤销"
+          data-tooltip="撤销"
+          aria-label="撤销"
           disabled={shapeCount === 0}
           onClick={undo}
         >
@@ -665,7 +676,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
         <button
           type="button"
           className="tool-btn"
-          title="重做"
+          data-tooltip="重做"
+          aria-label="重做"
           disabled={!canRedo}
           onClick={redo}
         >
