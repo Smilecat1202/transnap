@@ -87,9 +87,14 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
+    // Monochrome template image: on macOS the system recolours it (black on a
+    // light menu bar, white on a dark one) using only the alpha channel.
+    let tray_icon = tauri::image::Image::new_owned(
+        include_bytes!("../icons/tray-template.rgba").to_vec(),
+        64,
+        64,
+    );
+    builder = builder.icon_templated(tray_icon);
 
     builder.build(app)?;
     Ok(())
