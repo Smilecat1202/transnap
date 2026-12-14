@@ -467,21 +467,29 @@ fn save_api_key(api_key: String) -> Result<(), String> {
     secrets::save_api_key(&api_key)
 }
 
-/// Start background clipboard monitoring.
+/// Start background clipboard monitoring and persist the enabled state so the
+/// watcher also starts automatically on the next launch.
 #[tauri::command]
 fn start_clipboard_watch(
     app: AppHandle,
     watcher: tauri::State<'_, clipboard_watch::ClipboardWatcher>,
 ) -> Result<(), String> {
-    watcher.start(app)
+    watcher.start(app.clone())?;
+    let mut settings = config::load(&app);
+    settings.clipboard_watch_enabled = true;
+    config::save(&app, &settings)
 }
 
-/// Stop background clipboard monitoring.
+/// Stop background clipboard monitoring and persist the disabled state.
 #[tauri::command]
 fn stop_clipboard_watch(
+    app: AppHandle,
     watcher: tauri::State<'_, clipboard_watch::ClipboardWatcher>,
 ) -> Result<(), String> {
-    watcher.stop()
+    watcher.stop()?;
+    let mut settings = config::load(&app);
+    settings.clipboard_watch_enabled = false;
+    config::save(&app, &settings)
 }
 
 /// Report whether the clipboard watcher is currently running.
@@ -665,6 +673,14 @@ pub fn run() {
             register_accelerator(app.handle(), &settings.history_shortcut);
             if settings.plain_text_enabled {
                 register_accelerator(app.handle(), &settings.plain_text_shortcut);
+            }
+
+            // Restore clipboard monitoring when it was enabled before quit.
+            if settings.clipboard_watch_enabled {
+                let watcher = app.state::<clipboard_watch::ClipboardWatcher>();
+                if let Err(error) = watcher.start(app.handle().clone()) {
+                    eprintln!("[transnap] failed to resume clipboard watch: {error}");
+                }
             }
 
             if let Err(error) = tray::build_tray(app.handle()) {

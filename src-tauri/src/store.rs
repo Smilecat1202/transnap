@@ -108,9 +108,13 @@ pub fn insert_image(
     let image_file = format!("{id}.png");
     std::fs::write(images_dir.join(&image_file), &png).map_err(|error| error.to_string())?;
 
-    // OCR is deliberately not run here. It is an AI capability that belongs to
-    // a later phase and would add latency to the capture path; image items keep
-    // an empty `ocr_text` until text recognition is requested on demand.
+    // OCR is not run inline: it is spawned on a background thread after the
+    // record is persisted so it adds no latency to the capture/copy path. The
+    // item starts with an empty `ocr_text`, then becomes searchable once the
+    // background recognition finishes.
+    // Clone the id before it moves into the record so the OCR task can reference
+    // the same item later.
+    let ocr_id = id.clone();
     let item = HistoryItem {
         id,
         kind: "image".to_string(),
@@ -125,7 +129,39 @@ pub fn insert_image(
     let mut items = load_items(app);
     items.push(item.clone());
     persist_items(app, &items)?;
+
+    // OCR runs off the hot path. The image is already stored and the caller can
+    // continue immediately; once recognition finishes, the text is attached so
+    // the image becomes full-text searchable without blocking capture or copy.
+    let ocr_app = app.clone();
+    let ocr_png = png.clone();
+    std::thread::spawn(move || {
+        if let Ok(blocks) = crate::ocr::recognize_text_png(&ocr_png) {
+            let recognized = blocks
+                .iter()
+                .map(|block| block.text.trim())
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !recognized.is_empty()
+                && let Err(error) = set_ocr_text(&ocr_app, &ocr_id, recognized)
+            {
+                eprintln!("[transnap] ocr backfill failed for {ocr_id}: {error}");
+            }
+        }
+    });
+
     Ok(item)
+}
+
+/// Attach recognized OCR text to one item, reloading the current list first so
+/// concurrent inserts are not overwritten.
+fn set_ocr_text(app: &AppHandle, target_id: &str, recognized: String) -> Result<(), String> {
+    let mut items = load_items(app);
+    if let Some(item) = items.iter_mut().find(|item| item.id == target_id) {
+        item.ocr_text = Some(recognized);
+    }
+    persist_items(app, &items)
 }
 
 /// Core storage for a text snippet. Does not touch any window.

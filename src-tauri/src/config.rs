@@ -39,6 +39,8 @@ pub struct AppSettings {
     pub plain_text_shortcut: String,
     /// Whether the plain-text paste shortcut is active.
     pub plain_text_enabled: bool,
+    /// Whether the clipboard watcher runs automatically (including after restart).
+    pub clipboard_watch_enabled: bool,
     /// BCP-47 style target language code.
     pub target_language: String,
     /// Source language; `"auto"` lets the model decide.
@@ -56,6 +58,8 @@ impl Default for AppSettings {
             // Alt (not Shift) avoids colliding with the history shortcut above.
             plain_text_shortcut: "CommandOrControl+Alt+V".to_string(),
             plain_text_enabled: true,
+            // Off by default: recording clipboard history is opt-in for privacy.
+            clipboard_watch_enabled: false,
             target_language: "zh-Hans".to_string(),
             source_language: "auto".to_string(),
             theme: "system".to_string(),
