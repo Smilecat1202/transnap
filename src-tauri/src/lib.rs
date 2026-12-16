@@ -674,6 +674,8 @@ pub fn run() {
             if settings.plain_text_enabled {
                 register_accelerator(app.handle(), &settings.plain_text_shortcut);
             }
+            // Fixed shortcut for hiding and showing all pin windows.
+            register_accelerator(app.handle(), TOGGLE_PINS_ACCELERATOR);
 
             // Restore clipboard monitoring when it was enabled before quit.
             if settings.clipboard_watch_enabled {
@@ -750,6 +752,7 @@ pub fn run() {
             pin::pin_capture,
             pin::get_pin_image,
             pin::close_pin,
+            pin::toggle_pins,
             store::add_image_item,
             store::add_text_item,
             store::list_items,
@@ -824,6 +827,9 @@ fn ensure_window_on_primary(app: &AppHandle) {
     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
 }
 
+/// Fixed global shortcut that hides or shows every pin window.
+const TOGGLE_PINS_ACCELERATOR: &str = "Shift+F3";
+
 fn register_accelerator(app: &AppHandle, accelerator: &str) {
     match accelerator.parse::<Shortcut>() {
         Ok(shortcut) => {
@@ -845,6 +851,15 @@ fn handle_shortcut(
     }
 
     let settings = config::load(app);
+
+    if let Ok(toggle_pins) = TOGGLE_PINS_ACCELERATOR.parse::<Shortcut>()
+        && shortcut == &toggle_pins
+    {
+        if let Err(error) = pin::toggle_pins(app.clone()) {
+            eprintln!("[transnap] toggle pins failed: {error}");
+        }
+        return;
+    }
 
     if settings.plain_text_enabled
         && let Ok(plain_text) = settings.plain_text_shortcut.parse::<Shortcut>()

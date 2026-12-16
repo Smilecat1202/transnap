@@ -5,10 +5,23 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Holds PNG bytes for pinned windows in memory. Pinned images never touch the
 /// disk; entries are removed when the pin window closes.
-#[derive(Default)]
 pub struct PinStore {
     next_id: Mutex<u64>,
     images: Mutex<HashMap<String, Vec<u8>>>,
+    /// Whether pin windows should be visible. Toggled by the global shortcut;
+    /// newly created pins follow this so the state never drifts from reality.
+    pins_visible: Mutex<bool>,
+}
+
+impl Default for PinStore {
+    fn default() -> Self {
+        Self {
+            next_id: Mutex::new(0),
+            images: Mutex::new(HashMap::new()),
+            // Pins start visible.
+            pins_visible: Mutex::new(true),
+        }
+    }
 }
 
 impl PinStore {
@@ -39,6 +52,22 @@ impl PinStore {
             .lock()
             .expect("pin images lock poisoned")
             .remove(id);
+    }
+
+    /// Whether pin windows are currently meant to be visible.
+    pub fn are_pins_visible(&self) -> bool {
+        *self
+            .pins_visible
+            .lock()
+            .expect("pin visibility lock poisoned")
+    }
+
+    /// Record the intended visibility of pin windows.
+    pub fn set_pins_visible(&self, visible: bool) {
+        *self
+            .pins_visible
+            .lock()
+            .expect("pin visibility lock poisoned") = visible;
     }
 }
 
@@ -76,7 +105,36 @@ pub fn pin_capture(
     .build()
     .map_err(|error| error.to_string())?;
 
+    // While pins are globally hidden, a freshly created pin must stay hidden too
+    // so the visibility flag stays consistent with the actual windows.
+    if !app.state::<PinStore>().are_pins_visible()
+        && let Some(window) = app.get_webview_window(id.as_str())
+    {
+        let _ = window.hide();
+    }
+
     Ok(id)
+}
+
+/// Show or hide every pin window at once. Returns the resulting visibility
+/// (`true` = shown). Driven by the global shortcut and the tray menu.
+#[tauri::command]
+pub fn toggle_pins(app: AppHandle) -> Result<bool, String> {
+    let store = app.state::<PinStore>();
+    let visible = !store.are_pins_visible();
+    store.set_pins_visible(visible);
+
+    for (label, window) in app.webview_windows() {
+        if label.starts_with("pin-") {
+            if visible {
+                let _ = window.show();
+            } else {
+                let _ = window.hide();
+            }
+        }
+    }
+
+    Ok(visible)
 }
 
 /// Fetch the PNG bytes for a pin window (called once on mount).
@@ -124,5 +182,15 @@ mod tests {
 
         store.remove(&id);
         assert!(store.get_image(&id).is_none());
+    }
+
+    #[test]
+    fn pins_are_visible_by_default_and_toggle() {
+        let store = PinStore::default();
+        assert!(store.are_pins_visible());
+        store.set_pins_visible(false);
+        assert!(!store.are_pins_visible());
+        store.set_pins_visible(true);
+        assert!(store.are_pins_visible());
     }
 }
