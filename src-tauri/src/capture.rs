@@ -118,27 +118,22 @@ fn monitor_meta(monitor: &Monitor, index: usize) -> Result<ScreenMeta, String> {
 ///
 /// On macOS the modern ScreenCaptureKit path is preferred (single-shot, much
 /// faster), with the xcap/CGWindowList path kept as an automatic fallback.
-pub fn capture_all_screens() -> Result<Vec<RawScreen>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        match capture_with_screencapturekit() {
-            Ok(screens) => {
-                println!(
-                    "[transnap] captured {} screen(s) via ScreenCaptureKit",
-                    screens.len()
-                );
-                return Ok(screens);
-            }
-            Err(error) => {
-                eprintln!("[transnap] ScreenCaptureKit failed, falling back to xcap: {error}");
-            }
-        }
-    }
-    capture_with_xcap()
+/// ScreenCaptureKit grab on macOS. The caller keeps the overlay windows on
+/// screen and passes their window numbers so they are excluded from the frame.
+#[cfg(target_os = "macos")]
+pub fn capture_with_screencapturekit(
+    excluded_window_ids: &[u32],
+) -> Result<Vec<RawScreen>, String> {
+    capture_screencapturekit_impl(excluded_window_ids)
 }
 
-/// xcap/CGWindowList fallback, and the implementation on non-macOS platforms.
-fn capture_with_xcap() -> Result<Vec<RawScreen>, String> {
+/// xcap/CGWindowList grab. Used on non-macOS platforms and as the macOS
+/// fallback; the caller hides the overlay windows first so they are not grabbed.
+pub fn capture_with_xcap() -> Result<Vec<RawScreen>, String> {
+    capture_with_xcap_impl()
+}
+
+fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
     let monitors = Monitor::all().map_err(|e| e.to_string())?;
     let mut screens = Vec::with_capacity(monitors.len());
 
@@ -173,9 +168,10 @@ static SHAREABLE_CONTENT: std::sync::OnceLock<
 /// ScreenCaptureKit single-shot capture (macOS 14+). One CGImage per display,
 /// read straight into tightly packed RGBA with no stream lifecycle to manage.
 #[cfg(target_os = "macos")]
-fn capture_with_screencapturekit() -> Result<Vec<RawScreen>, String> {
+fn capture_screencapturekit_impl(excluded_window_ids: &[u32]) -> Result<Vec<RawScreen>, String> {
     use screencapturekit::screenshot_manager::{CGImageExt, SCScreenshotManager};
     use screencapturekit::shareable_content::SCShareableContent;
+    use screencapturekit::shareable_content::window::SCWindow;
     use screencapturekit::stream::{
         configuration::SCStreamConfiguration, content_filter::SCContentFilter,
     };
@@ -219,8 +215,18 @@ fn capture_with_screencapturekit() -> Result<Vec<RawScreen>, String> {
             .find(|candidate| candidate.display_id() == display_id)
             .ok_or_else(|| format!("display {display_id} not found in shareable content"))?;
 
+        // The overlay windows are already on screen for instant feedback, so
+        // exclude them from the grab; otherwise their loading mask would be
+        // frozen into the frame. Every other on-screen window is kept as-is.
+        let content_windows = content.windows();
+        let excluded: Vec<&SCWindow> = content_windows
+            .iter()
+            .filter(|window| excluded_window_ids.contains(&window.window_id()))
+            .collect();
+
         let filter = SCContentFilter::create()
             .with_display(display)
+            .with_excluding_windows(&excluded)
             .build()
             .map_err(|e| e.to_string())?;
 

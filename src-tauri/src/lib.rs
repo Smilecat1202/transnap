@@ -1150,31 +1150,46 @@ pub(crate) fn start_capture(app: &AppHandle) {
 
     // Keep the system menu bar and Dock visible: the overlays never hide the
     // surrounding desktop UI. The focus monitor makes each overlay key as the
-    // pointer enters its screen. The overlays stay hidden until the grab ends,
-    // so the frame can capture every on-screen window exactly as it is.
+    // pointer enters its screen.
     install_capture_focus_monitor(app);
+
+    // Order the pre-created overlays in immediately (showing a hidden window is
+    // sub-millisecond). Their loading mask gives instant feedback while the
+    // frames are grabbed in the background, instead of making the user wait for
+    // the capture before anything appears.
+    let overlay_window_ids = show_capture_overlays(app);
 
     let handle = app.clone();
     std::thread::spawn(move || {
-        // Grab first while the overlay windows are still hidden, so the frame
-        // contains every on-screen window — including our own settings window —
-        // exactly as the user sees it. Nothing is hidden or reordered.
-        match capture::capture_all_screens() {
+        // Grab with the overlay windows already on screen. ScreenCaptureKit
+        // excludes them; the xcap fallback hides them first so the frames still
+        // contain every other on-screen window — including the settings window.
+        let grab_result = {
+            #[cfg(target_os = "macos")]
+            {
+                match capture::capture_with_screencapturekit(&overlay_window_ids) {
+                    Ok(screens) => Ok(screens),
+                    Err(error) => {
+                        eprintln!("[transnap] ScreenCaptureKit failed, xcap fallback: {error}");
+                        hide_capture_overlays(&handle);
+                        let result = capture::capture_with_xcap();
+                        let _ = show_capture_overlays(&handle);
+                        result
+                    }
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = overlay_window_ids;
+                capture::capture_with_xcap()
+            }
+        };
+
+        match grab_result {
             Ok(screens) => {
                 let current = handle.state::<capture::CaptureState>();
                 if let Ok(mut stored) = current.screens.lock() {
                     *stored = screens;
-                }
-
-                // Now order the pre-created overlays in (showing a hidden window
-                // is sub-millisecond) and make each one key, so its webview
-                // receives mouse and keyboard events. On mount each overlay pulls
-                // the ready frame itself; the event below is a backup.
-                for (label, window) in handle.webview_windows() {
-                    if label.starts_with("capture-") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
                 }
 
                 // WKWebView resets NSCursor while the windows become key: push the
@@ -1190,11 +1205,78 @@ pub(crate) fn start_capture(app: &AppHandle) {
             }
             Err(error) => {
                 eprintln!("[transnap] capture failed: {error}");
-                // Overlays were never shown; just reset the session state.
+                // Reset the session and take the already-visible overlays down.
                 dismiss_capture(&handle);
             }
         }
     });
+}
+
+/// Hide every overlay window. Used before the xcap fallback grab so the
+/// loading masks are not frozen into the frame.
+fn hide_capture_overlays(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with("capture-") {
+            let _ = window.hide();
+        }
+    }
+}
+
+/// Immediately show every pre-created overlay window and, on macOS, return its
+/// window number so the grab can exclude the loading masks. Returns an empty
+/// list on non-macOS platforms.
+fn show_capture_overlays(app: &AppHandle) -> Vec<u32> {
+    let mut window_numbers: Vec<u32> = Vec::new();
+
+    for (label, window) in app.webview_windows() {
+        if !label.starts_with("capture-") {
+            continue;
+        }
+        let _ = window.show();
+        let _ = window.set_focus();
+
+        #[cfg(target_os = "macos")]
+        {
+            let number = std::sync::Arc::new(std::sync::Mutex::new(0isize));
+            let number_in_closure = number.clone();
+            let result = window.with_webview(move |webview| {
+                use objc2_app_kit::{NSView, NSWindow};
+                unsafe {
+                    let ns_window = webview.ns_window() as *mut NSWindow;
+                    if let Some(ns_window) = ns_window.as_ref() {
+                        if let Ok(mut guard) = number_in_closure.lock() {
+                            *guard = ns_window.windowNumber();
+                        }
+                        // A hidden, transparent WKWebView does not re-commit its
+                        // layer when the window is ordered back in, which would
+                        // leave the loading mask invisible. Force a layout pass
+                        // and repaint across the whole view tree.
+                        if let Some(content) = ns_window.contentView() {
+                            let content: &NSView = &content;
+                            fn mark_for_redraw(view: &NSView) {
+                                view.setNeedsDisplay(true);
+                                for child in view.subviews() {
+                                    mark_for_redraw(&child);
+                                }
+                            }
+                            mark_for_redraw(content);
+                            content.setNeedsLayout(true);
+                            content.layoutSubtreeIfNeeded();
+                            content.displayIfNeeded();
+                        }
+                    }
+                }
+            });
+            if result.is_ok()
+                && let Ok(guard) = number.lock()
+                && *guard > 0
+            {
+                window_numbers.push(*guard as u32);
+            }
+        }
+    }
+
+    window_numbers
 }
 
 #[cfg(test)]
