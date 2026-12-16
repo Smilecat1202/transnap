@@ -40,6 +40,13 @@ interface PencilShape {
   color: string;
   lineWidth: number;
 }
+interface LineStripShape {
+  type: "lineStrip";
+  // Ordered vertices; consecutive points are joined by straight segments.
+  points: { x: number; y: number }[];
+  color: string;
+  lineWidth: number;
+}
 interface ArrowShape {
   type: "arrow";
   x1: number;
@@ -97,6 +104,7 @@ export type Shape =
   | RectShape
   | EllipseShape
   | PencilShape
+  | LineStripShape
   | ArrowShape
   | MosaicShape
   | BlurShape
@@ -230,12 +238,15 @@ export function hitTestShape(shape: Shape, x: number, y: number): boolean {
         distToSegment(x, y, shape.x1, shape.y1, shape.x2, shape.y2) <= tol
       );
     case "pencil":
+    case "lineStrip":
       for (let i = 0; i < shape.points.length - 1; i++) {
         const a = shape.points[i];
         const b = shape.points[i + 1];
         if (distToSegment(x, y, a.x, a.y, b.x, b.y) <= tol) return true;
       }
-      return false;
+      // A single vertex with no segment still counts when the cursor is on it.
+      return shape.points.length === 1 &&
+        Math.hypot(x - shape.points[0].x, y - shape.points[0].y) <= tol;
     case "highlight":
     case "mosaic":
     case "blur":
@@ -357,6 +368,18 @@ export function renderShapes(
         ctx.stroke();
         break;
       case "pencil":
+        if (shape.points.length > 0) {
+          ctx.strokeStyle = shape.color;
+          ctx.lineWidth = shape.lineWidth;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          ctx.moveTo(shape.points[0].x, shape.points[0].y);
+          for (const p of shape.points.slice(1)) ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        }
+        break;
+      case "lineStrip":
         if (shape.points.length > 0) {
           ctx.strokeStyle = shape.color;
           ctx.lineWidth = shape.lineWidth;

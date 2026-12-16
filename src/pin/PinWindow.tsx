@@ -22,7 +22,14 @@ const ANNOT_LINE_WIDTH = 4;
 const ANNOT_FONT_SIZE = 28;
 
 // Core annotation tools offered on a pinned image.
-type AnnotTool = "pencil" | "arrow" | "rect" | "text" | "eraser" | "picker";
+type AnnotTool =
+  | "pencil"
+  | "arrow"
+  | "rect"
+  | "text"
+  | "eraser"
+  | "picker"
+  | "lineStrip";
 
 interface SavedPinState {
   zoom: number;
@@ -98,6 +105,8 @@ export default function PinWindow() {
   // Latest in-progress arrow/rect, so pointer-up can commit the exact shape.
   const lastArrowRef = useRef<Shape | null>(null);
   const lastRectRef = useRef<Shape | null>(null);
+  // In-progress polyline vertices (not yet committed), or null when idle.
+  const lineStripDraftRef = useRef<{ x: number; y: number }[] | null>(null);
   const id = useRef(pinIdFromHash());
 
   const close = useCallback(async () => {
@@ -346,9 +355,14 @@ export default function PinWindow() {
   }, [imageUrl, repaintAnnotations]);
 
   const chooseAnnotTool = useCallback((tool: AnnotTool) => {
+    // Switching away abandons an unfinished polyline.
+    if (tool !== "lineStrip" && lineStripDraftRef.current) {
+      lineStripDraftRef.current = null;
+      repaintAnnotations();
+    }
     annotToolRef.current = tool;
     setAnnotTool(tool);
-  }, []);
+  }, [repaintAnnotations]);
 
   const chooseAnnotColor = useCallback((color: string) => {
     annotColorRef.current = color;
@@ -426,6 +440,50 @@ export default function PinWindow() {
     };
   };
 
+  // Repaint committed shapes then the in-progress polyline, with a preview
+  // segment to the cursor when supplied.
+  const paintLineStrip = (cursor?: { x: number; y: number }) => {
+    const canvas = annotationCanvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    const draft = lineStripDraftRef.current;
+    if (!canvas || !ctx || !draft) return;
+    repaintAnnotations();
+    ctx.strokeStyle = annotColorRef.current;
+    ctx.lineWidth = ANNOT_LINE_WIDTH;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(draft[0].x, draft[0].y);
+    for (const p of draft.slice(1)) ctx.lineTo(p.x, p.y);
+    if (cursor) ctx.lineTo(cursor.x, cursor.y);
+    ctx.stroke();
+  };
+
+  // Commit the polyline. A single click point can be passed as the final vertex.
+  const finishLineStrip = (cursor?: { x: number; y: number }) => {
+    const draft = lineStripDraftRef.current;
+    if (!draft) return;
+    const points = cursor ? [...draft, cursor] : [...draft];
+    if (points.length >= 2) {
+      const shape: Shape = {
+        type: "lineStrip",
+        points,
+        color: annotColorRef.current,
+        lineWidth: ANNOT_LINE_WIDTH,
+      };
+      shapesRef.current.push(shape);
+      setShapes([...shapesRef.current]);
+      void persistCurrent();
+    }
+    lineStripDraftRef.current = null;
+    repaintAnnotations();
+  };
+
+  const cancelLineStrip = () => {
+    lineStripDraftRef.current = null;
+    repaintAnnotations();
+  };
+
   const onAnnotPointerDown = (event: ReactPointerEvent) => {
     if (event.button !== 0) return;
     const point = toAnnotationPoint(event);
@@ -452,6 +510,18 @@ export default function PinWindow() {
       return;
     }
 
+    if (annotToolRef.current === "lineStrip") {
+      if (event.detail === 2) {
+        // Double click ends the polyline; the repeat click is not a vertex.
+        finishLineStrip();
+        return;
+      }
+      if (!lineStripDraftRef.current) lineStripDraftRef.current = [point];
+      else lineStripDraftRef.current.push(point);
+      paintLineStrip();
+      return;
+    }
+
     event.currentTarget.setPointerCapture?.(event.pointerId);
     drawState.current.active = true;
     drawState.current.start = point;
@@ -462,6 +532,11 @@ export default function PinWindow() {
     // While picking, update the color bubble instead of drawing.
     if (pickingRef.current || annotToolRef.current === "picker") {
       sampleAt(event);
+      return;
+    }
+    // Polyline: show a preview segment from the last vertex to the cursor.
+    if (annotToolRef.current === "lineStrip" && lineStripDraftRef.current) {
+      paintLineStrip(toAnnotationPoint(event));
       return;
     }
     const draw = drawState.current;
@@ -672,7 +747,18 @@ export default function PinWindow() {
         }
         return;
       }
+      if (event.key === "Enter" && lineStripDraftRef.current) {
+        event.preventDefault();
+        finishLineStrip();
+        return;
+      }
       if (event.key === "Escape") {
+        // An in-progress polyline is discarded first, without leaving annotation.
+        if (lineStripDraftRef.current) {
+          event.preventDefault();
+          cancelLineStrip();
+          return;
+        }
         if (annotatingRef.current) {
           event.preventDefault();
           toggleAnnotating();
@@ -865,6 +951,13 @@ export default function PinWindow() {
             onClick={() => chooseAnnotTool("picker")}
           >
             取色
+          </button>
+          <button
+            type="button"
+            className={annotTool === "lineStrip" ? "active" : ""}
+            onClick={() => chooseAnnotTool("lineStrip")}
+          >
+            折线
           </button>
           <span className="pin-toolbar-sep" />
           {COLORS.map((color) => (
