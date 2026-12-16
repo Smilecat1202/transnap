@@ -83,6 +83,9 @@ interface LogicalRect {
   height: number;
 }
 
+// Outline shape of the region itself (not the annotation shape tool).
+type SelectionShape = "rect" | "ellipse";
+
 type AdjustState =
   | { mode: "move"; origin: Point; startRect: LogicalRect }
   | { mode: "resize"; handle: HandleId; startRect: LogicalRect };
@@ -149,6 +152,10 @@ export default function CaptureOverlay() {
   const [meta, setMeta] = useState<ScreenMeta | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
   const [rect, setRect] = useState<LogicalRect | null>(null);
+  // Selection outline shape. Rectangle and ellipse share the same bounding
+  // geometry; only the mask, border and encoded alpha differ. Toggled with E.
+  const [shape, setShape] = useState<SelectionShape>("rect");
+  const shapeRef = useRef<SelectionShape>("rect");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [ocrText, setOcrText] = useState("");
@@ -391,6 +398,13 @@ export default function CaptureOverlay() {
       canvas.height = sh;
       const context = canvas.getContext("2d");
       if (!context) throw new Error("canvas context unavailable");
+      // Ellipse regions keep the area outside the oval fully transparent:
+      // clip to the ellipse before drawing so no pixels land outside it.
+      if (shapeRef.current === "ellipse") {
+        context.beginPath();
+        context.ellipse(sw / 2, sh / 2, sw / 2, sh / 2, 0, 0, Math.PI * 2);
+        context.clip();
+      }
       context.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
 
       return new Promise((resolve, reject) => {
@@ -764,6 +778,26 @@ export default function CaptureOverlay() {
     ];
   }, [rect, detectedRect, meta, phase]);
 
+  // Ellipse dimming: a single full-screen path with the oval cut out using the
+  // evenodd rule, so the area outside the ellipse is dimmed while the inside
+  // stays bright (rectangle mode uses the four blocks above).
+  const ellipseDim = useMemo(() => {
+    if (!meta || shape !== "ellipse") return null;
+    const W = meta.logicalWidth;
+    const H = meta.logicalHeight;
+    const active = phase === "selecting" ? rect ?? detectedRect : rect;
+    if (!active) return { d: `M0 0 H${W} V${H} H0 Z`, W, H };
+    const cx = active.x + active.width / 2;
+    const cy = active.y + active.height / 2;
+    const rx = active.width / 2;
+    const ry = active.height / 2;
+    const screen = `M0 0 H${W} V${H} H0 Z`;
+    const oval = `M${cx},${cy - ry} A${rx},${ry} 0 1,0 ${cx},${
+      cy + ry
+    } A${rx},${ry} 0 1,0 ${cx},${cy - ry} Z`;
+    return { d: screen + oval, W, H };
+  }, [rect, detectedRect, meta, phase, shape]);
+
   const toolbarPlacement = useMemo(() => {
     if (!rect || !meta) return null;
     const bottom = rect.y + rect.height;
@@ -977,6 +1011,36 @@ export default function CaptureOverlay() {
 
       // Annotation owns every other key while it is active.
       if (phase === "annotate") return;
+      // E toggles the region outline between rectangle and ellipse (Snipaste).
+      if (
+        event.key.toLowerCase() === "e" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        (phase === "selecting" || phase === "selected")
+      ) {
+        event.preventDefault();
+        const next: SelectionShape = shape === "ellipse" ? "rect" : "ellipse";
+        setShape(next);
+        shapeRef.current = next;
+        // Re-encode the current region so the PNG reflects the new alpha shape.
+        const region = rectRef.current;
+        if (region) {
+          encodeSeq.current += 1;
+          const seq = encodeSeq.current;
+          void encodeRegion(region)
+            .then((png) => {
+              if (seq !== encodeSeq.current) return;
+              pngBytes.current = png;
+              setImageUrl((url) => {
+                if (url) URL.revokeObjectURL(url);
+                return URL.createObjectURL(new Blob([png], { type: "image/png" }));
+              });
+            })
+            .catch(() => undefined);
+        }
+        return;
+      }
       // Tab toggles automatic window detection on/off (Snipaste).
       if (event.key === "Tab") {
         event.preventDefault();
@@ -1023,6 +1087,7 @@ export default function CaptureOverlay() {
     pixelInfo,
     showHex,
     phase,
+    shape,
     autoDetect,
     meta,
   ]);
@@ -1153,16 +1218,32 @@ export default function CaptureOverlay() {
 
       {/* Four dim blocks leave the selection bright (cut-out). They stay in
           place during colour picking / measuring so the region is preserved;
-          the magnifier still shows the true pixel colour, unaffected by dim. */}
-      {dimBlocks.map((block, index) => (
-        <div key={index} className="dim-block" style={block} />
-      ))}
+          the magnifier still shows the true pixel colour, unaffected by dim.
+          Ellipse mode instead cuts an oval hole in one full-screen layer. */}
+      {shape === "ellipse" && ellipseDim ? (
+        <svg
+          className="dim-svg"
+          width={ellipseDim.W}
+          height={ellipseDim.H}
+          viewBox={`0 0 ${ellipseDim.W} ${ellipseDim.H}`}
+        >
+          <path
+            d={ellipseDim.d}
+            fill="rgba(15, 23, 42, 0.55)"
+            fillRule="evenodd"
+          />
+        </svg>
+      ) : (
+        dimBlocks.map((block, index) => (
+          <div key={index} className="dim-block" style={block} />
+        ))
+      )}
 
       {/* Selection border + size bubble. Kept visible in the colour-picker and
           ruler sub-modes so the region stays anchored while the tool changes. */}
       {rect && meta && (
         <div
-          className="selection-border"
+          className={`selection-border ${shape === "ellipse" ? "is-ellipse" : ""}`}
           style={{
             left: rect.x,
             top: rect.y,

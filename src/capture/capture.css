@@ -86,6 +86,13 @@ body {
   pointer-events: none;
 }
 
+/* Full-screen ellipse dim layer (the oval is cut out via evenodd). */
+.dim-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 /* Selection outline (the inside is the bright cut-out). A white halo plus a
    soft blue glow keep it readable on both light and busy backgrounds. */
 .selection-border {
@@ -97,6 +104,11 @@ body {
     0 0 0 4px rgba(59, 130, 246, 0.35);
   box-sizing: border-box;
   pointer-events: none;
+}
+
+/* Ellipse outline: 50% radius turns the bounding box into an oval. */
+.selection-border.is-ellipse {
+  border-radius: 50%;
 }
 
 /* Window detected under the cursor; slightly heavier outline to distinguish
