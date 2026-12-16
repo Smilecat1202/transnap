@@ -199,6 +199,11 @@ export default function CaptureOverlay() {
   // Holds the selection before a new drag, so a plain click outside can restore
   // it instead of leaving an empty, stuck selection.
   const previousRectRef = useRef<LogicalRect | null>(null);
+  // Selection history for the current session: comma/period walk back and forth
+  // through rectangles the user has committed. The index points at the active
+  // entry; committing a new rect while browsing the past truncates the future.
+  const selectionHistoryRef = useRef<LogicalRect[]>([]);
+  const historyIndexRef = useRef<number>(-1);
   const [hoverCursor, setHoverCursor] = useState("crosshair");
   const [magnifier, setMagnifier] = useState<{ x: number; y: number } | null>(
     null,
@@ -273,6 +278,8 @@ export default function CaptureOverlay() {
         // Reset per-session state so a reused window starts clean.
         setRect(null);
         setImageUrl(null);
+        selectionHistoryRef.current = [];
+        historyIndexRef.current = -1;
         // Each session starts as a rectangle even if the last one was an ellipse.
         setShape("rect");
         shapeRef.current = "rect";
@@ -310,6 +317,8 @@ export default function CaptureOverlay() {
       setMeta(null);
       setRect(null);
       setImageUrl(null);
+      selectionHistoryRef.current = [];
+      historyIndexRef.current = -1;
       setShape("rect");
       shapeRef.current = "rect";
       hideMagnifier();
@@ -428,6 +437,55 @@ export default function CaptureOverlay() {
       });
     },
     [meta],
+  );
+
+  // Push a committed rectangle onto the session history. When the user is
+  // viewing an older entry, drop the branch ahead of it first. Duplicates of the
+  // current top entry only move the pointer and do not grow the stack.
+  const commitToHistory = useCallback((region: LogicalRect) => {
+    const list = selectionHistoryRef.current;
+    if (historyIndexRef.current < list.length - 1) {
+      list.length = historyIndexRef.current + 1;
+    }
+    const last = list[list.length - 1];
+    if (last && rectsEqual(last, region)) {
+      historyIndexRef.current = list.length - 1;
+      return;
+    }
+    list.push(region);
+    historyIndexRef.current = list.length - 1;
+  }, []);
+
+  // Restore a rectangle from the history stack at newIndex and re-encode it so
+  // copy/pin/save operate on the recalled region. Out-of-range indices are a
+  // no-op (already at the oldest/newest entry).
+  const restoreFromHistory = useCallback(
+    async (newIndex: number) => {
+      const list = selectionHistoryRef.current;
+      if (newIndex < 0 || newIndex >= list.length) return;
+      historyIndexRef.current = newIndex;
+      const region = list[newIndex];
+      setRect(region);
+      rectRef.current = region;
+      setDetectedRect(null);
+      setMeasureLine(null);
+      setPhase("selected");
+
+      encodeSeq.current += 1;
+      const seq = encodeSeq.current;
+      try {
+        const png = await encodeRegion(region);
+        if (seq !== encodeSeq.current) return;
+        pngBytes.current = png;
+        setImageUrl((url) => {
+          if (url) URL.revokeObjectURL(url);
+          return URL.createObjectURL(new Blob([png], { type: "image/png" }));
+        });
+      } catch {
+        /* non-fatal: the recalled border still shows */
+      }
+    },
+    [encodeRegion],
   );
 
   // Clamp a point to this screen so a drag that runs past the window edge still
@@ -700,6 +758,7 @@ export default function CaptureOverlay() {
       const detected = detectedRef.current;
       if (detected && autoDetect) {
         setRect(detected);
+        commitToHistory(detected);
         const seq = encodeSeq.current;
         try {
           const png = await encodeRegion(detected);
@@ -728,6 +787,7 @@ export default function CaptureOverlay() {
       return;
     }
     setRect(region);
+    commitToHistory(region);
 
     const seq = encodeSeq.current;
     try {
@@ -972,6 +1032,7 @@ export default function CaptureOverlay() {
           };
           setRect(full);
           rectRef.current = full;
+          commitToHistory(full);
           setDetectedRect(null);
           setMeasureLine(null);
           measuringRef.current = false;
@@ -1016,6 +1077,25 @@ export default function CaptureOverlay() {
 
       // Annotation owns every other key while it is active.
       if (phase === "annotate") return;
+      // Comma/period walk through this session's selection history (Snipaste).
+      // Unmodified so the binding cannot collide with a system shortcut.
+      if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        (phase === "selecting" || phase === "selected")
+      ) {
+        if (event.key === ",") {
+          event.preventDefault();
+          void restoreFromHistory(historyIndexRef.current - 1);
+          return;
+        }
+        if (event.key === ".") {
+          event.preventDefault();
+          void restoreFromHistory(historyIndexRef.current + 1);
+          return;
+        }
+      }
       // E toggles the region outline between rectangle and ellipse (Snipaste).
       if (
         event.key.toLowerCase() === "e" &&
@@ -1088,6 +1168,7 @@ export default function CaptureOverlay() {
     handleNudge,
     handlePin,
     encodeRegion,
+    restoreFromHistory,
     magnifier,
     pixelInfo,
     showHex,
