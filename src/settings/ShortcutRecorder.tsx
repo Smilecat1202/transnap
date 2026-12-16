@@ -7,17 +7,35 @@ interface ShortcutRecorderProps {
   disabled?: boolean;
 }
 
+/// Physical key codes that are themselves modifiers; their own keydown event
+/// must never be treated as the finished shortcut's main key.
+const MODIFIER_CODES = new Set([
+  "ShiftLeft",
+  "ShiftRight",
+  "MetaLeft",
+  "MetaRight",
+  "ControlLeft",
+  "ControlRight",
+  "AltLeft",
+  "AltRight",
+  "OSLeft",
+  "OSRight",
+]);
+
 /// Build an accelerator string from a keyboard event.
 function acceleratorFromEvent(event: KeyboardEvent): string | null {
+  const code = event.code;
+  // Wait for a real main key: a modifier pressed on its own is not finished.
+  if (!code || MODIFIER_CODES.has(code)) return null;
+
   const parts: string[] = [];
   if (event.metaKey) parts.push("CommandOrControl");
   if (event.ctrlKey && !event.metaKey) parts.push("Control");
   if (event.altKey) parts.push("Alt");
   if (event.shiftKey) parts.push("Shift");
 
-  const code = event.code;
-  // A modifier pressed alone is not a finished shortcut.
-  if (!code || parts.length === 0) return null;
+  // At least one modifier is required for a global shortcut.
+  if (parts.length === 0) return null;
   parts.push(code);
   return parts.join("+");
 }
