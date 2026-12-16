@@ -749,11 +749,24 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
               label="自定义颜色"
               placement={primaryBelow ? "up" : "down"}
             >
-              <label className="custom-color">
+              <label
+                className={`custom-color ${
+                  COLORS.includes(color) ? "" : "active"
+                }`}
+              >
+                <span
+                  className="custom-color-swatch"
+                  style={{ background: color }}
+                  aria-hidden="true"
+                />
+                <span className="custom-color-plus" aria-hidden="true">
+                  +
+                </span>
                 <input
                   type="color"
                   value={/^#[0-9a-f]{6}$/i.test(color) ? color : "#3b82f6"}
                   onChange={(event) => setColor(event.target.value)}
+                  aria-label="选择自定义颜色"
                 />
               </label>
             </Tooltip>

@@ -204,27 +204,63 @@
   background: #e2e8f0;
 }
 
-/* Custom color picker: native color input presented as a small swatch. */
+/* Custom color picker. The native color input is kept fully transparent on
+   top (so it still opens the system picker on click), while the visible
+   swatch and plus mark are drawn by us to match the preset dots. A
+   transparent border reserves space so the active ring does not shift the
+   layout; a dashed border is avoided because on a small circle it renders
+   as gear-like dashes. */
 .custom-color {
   position: relative;
   display: inline-flex;
+  flex: none;
   width: 20px;
   height: 20px;
   margin: 0 2px;
   border-radius: 50%;
-  border: 2px dashed #94a3b8;
+  border: 2px solid transparent;
   overflow: hidden;
   cursor: pointer;
 }
 
+/* When the active color is a custom (non-preset) value, show the same solid
+   active border the preset dots use. */
+.custom-color.active {
+  border-color: #334155;
+}
+
+.custom-color-swatch {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+.custom-color-plus {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 0 2px rgba(15, 23, 42, 0.55);
+  pointer-events: none;
+  z-index: 1;
+}
+
 .custom-color input[type="color"] {
   position: absolute;
-  inset: -4px;
-  width: calc(100% + 8px);
-  height: calc(100% + 8px);
+  inset: 0;
+  width: 100%;
+  height: 100%;
   padding: 0;
   border: none;
+  background: transparent;
+  opacity: 0;
   cursor: pointer;
+  z-index: 2;
 }
 
 /* Mini segmented controls for stroke weight and text size. */
@@ -299,8 +335,8 @@
   background: rgba(255, 255, 255, 0.12);
 }
 
-:root[data-theme="dark"] .custom-color {
-  border-color: #9aa3b2;
+:root[data-theme="dark"] .custom-color.active {
+  border-color: #c2c8d6;
 }
 
 :root[data-theme="dark"] .mini-segmented {
