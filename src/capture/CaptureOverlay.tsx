@@ -273,6 +273,9 @@ export default function CaptureOverlay() {
         // Reset per-session state so a reused window starts clean.
         setRect(null);
         setImageUrl(null);
+        // Each session starts as a rectangle even if the last one was an ellipse.
+        setShape("rect");
+        shapeRef.current = "rect";
         hideMagnifier();
         setPixelInfo(null);
         setMeasureLine(null);
@@ -307,6 +310,8 @@ export default function CaptureOverlay() {
       setMeta(null);
       setRect(null);
       setImageUrl(null);
+      setShape("rect");
+      shapeRef.current = "rect";
       hideMagnifier();
       setPixelInfo(null);
       setMeasureLine(null);
