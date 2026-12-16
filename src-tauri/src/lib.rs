@@ -1228,9 +1228,22 @@ fn hide_capture_overlays(app: &AppHandle) {
 fn show_capture_overlays(app: &AppHandle) -> Vec<u32> {
     let mut window_numbers: Vec<u32> = Vec::new();
 
+    // A hidden overlay can be parked off-screen instead of keeping its
+    // build-time position, so re-anchor each window to its monitor origin
+    // before ordering it back in. Labels follow the monitor enumeration order.
+    let monitors = xcap::Monitor::all().unwrap_or_default();
+
     for (label, window) in app.webview_windows() {
         if !label.starts_with("capture-") {
             continue;
+        }
+        if let Some(index) = label
+            .strip_prefix("capture-")
+            .and_then(|suffix| suffix.parse::<usize>().ok())
+            && let Some(monitor) = monitors.get(index)
+            && let (Ok(monitor_x), Ok(monitor_y)) = (monitor.x(), monitor.y())
+        {
+            let _ = window.set_position(tauri::PhysicalPosition::new(monitor_x, monitor_y));
         }
         let _ = window.show();
         let _ = window.set_focus();

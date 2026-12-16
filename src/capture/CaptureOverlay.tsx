@@ -766,11 +766,7 @@ export default function CaptureOverlay() {
 
   const toolbarPlacement = useMemo(() => {
     if (!rect || !meta) return null;
-    const placeBelow =
-      rect.y + rect.height + TOOLBAR_HEIGHT <= meta.logicalHeight;
-    const top = placeBelow
-      ? rect.y + rect.height + 8
-      : rect.y - TOOLBAR_HEIGHT - 8;
+    const bottom = rect.y + rect.height;
     // Snipaste convention: a selection is usually dragged top-left to
     // bottom-right, so the toolbar anchors to the selection's right edge
     // (bottom-right), then clamps inside the screen when it would overflow.
@@ -779,7 +775,23 @@ export default function CaptureOverlay() {
       8,
       Math.min(idealLeft, meta.logicalWidth - toolbarWidth - 8),
     );
-    return { top, left, placeBelow };
+
+    // Prefer just below the selection; fall back to above it. When the
+    // selection fills the whole screen (W), there is room on neither side,
+    // so anchor inside the selection's bottom edge instead of off-screen.
+    let top: number;
+    let placeBelow = false;
+    let inside = false;
+    if (bottom + TOOLBAR_HEIGHT + 8 <= meta.logicalHeight) {
+      placeBelow = true;
+      top = bottom + 8;
+    } else if (rect.y - TOOLBAR_HEIGHT - 8 >= 0) {
+      top = rect.y - TOOLBAR_HEIGHT - 8;
+    } else {
+      inside = true;
+      top = rect.y + rect.height - TOOLBAR_HEIGHT - 8;
+    }
+    return { top, left, placeBelow, inside };
   }, [rect, meta, toolbarWidth]);
 
   // Arrow-key nudge: move or resize the selection, then re-encode so the
@@ -877,6 +889,40 @@ export default function CaptureOverlay() {
         else void handleCopy();
         return;
       }
+      // W selects the whole screen (Snipaste). Ignore modified presses so the
+      // key binding never collides with a system shortcut.
+      if (
+        event.key.toLowerCase() === "w" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        if (
+          meta &&
+          (phase === "selecting" ||
+            phase === "selected" ||
+            phase === "picking" ||
+            phase === "measuring")
+        ) {
+          event.preventDefault();
+          const full: LogicalRect = {
+            x: 0,
+            y: 0,
+            width: meta.logicalWidth,
+            height: meta.logicalHeight,
+          };
+          setRect(full);
+          rectRef.current = full;
+          setDetectedRect(null);
+          setMeasureLine(null);
+          measuringRef.current = false;
+          hideMagnifier();
+          setPixelInfo(null);
+          setPhase("selected");
+        }
+        return;
+      }
+
       // Annotation owns every other key while it is active.
       if (phase === "annotate") return;
       // Tab toggles automatic window detection on/off (Snipaste).
@@ -924,6 +970,7 @@ export default function CaptureOverlay() {
     showHex,
     phase,
     autoDetect,
+    meta,
   ]);
 
   // Suppress the native WKWebView context menu at the capture phase: relying
@@ -1233,7 +1280,7 @@ export default function CaptureOverlay() {
         toolbarPlacement && (
         <div
           ref={setPrimaryToolbarRef}
-          className="capture-toolbar"
+          className={`capture-toolbar ${toolbarPlacement.inside ? "inside" : ""}`}
           style={{
             top: toolbarPlacement.top,
             left: toolbarPlacement.left,
