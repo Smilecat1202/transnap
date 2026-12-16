@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { toast } from "../components/toast";
+import { renderTextToPng } from "../components/textPin";
 import "./history.css";
 
 interface HistoryItem {
@@ -44,6 +45,34 @@ function ResultThumb({ file }: { file: string }) {
 
   if (!url) return <div className="history-thumb placeholder">加载中…</div>;
   return <img className="history-thumb" src={url} alt="截图" />;
+}
+
+/// Logical (CSS point) dimensions of an image file, accounting for HiDPI.
+function loadImageSize(url: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      const dpr = window.devicePixelRatio || 1;
+      resolve({
+        width: image.naturalWidth / dpr,
+        height: image.naturalHeight / dpr,
+      });
+    };
+    image.onerror = reject;
+    image.src = url;
+  });
+}
+
+/// Centre a pin on the currently available screen area.
+function centerPosition(width: number, height: number): { x: number; y: number } {
+  const screen = window.screen as Screen & {
+    availLeft?: number;
+    availTop?: number;
+  };
+  return {
+    x: (screen.availLeft ?? 0) + (screen.availWidth - width) / 2,
+    y: (screen.availTop ?? 0) + (screen.availHeight - height) / 2,
+  };
 }
 
 export default function HistoryWindow() {
@@ -112,6 +141,38 @@ export default function HistoryWindow() {
       runSearch();
     } catch {
       toast.error("操作失败");
+    }
+  };
+
+  const pinItem = async (item: HistoryItem) => {
+    try {
+      if (item.kind === "text" && item.text) {
+        const rendered = await renderTextToPng(item.text);
+        const { x, y } = centerPosition(rendered.width, rendered.height);
+        await invoke("pin_capture", {
+          png: Array.from(rendered.png),
+          x,
+          y,
+          width: rendered.width,
+          height: rendered.height,
+        });
+      } else if (item.imageFile) {
+        const path = await invoke<string>("image_path", { file: item.imageFile });
+        const url = convertFileSrc(path);
+        const buffer = await (await fetch(url)).arrayBuffer();
+        const { width, height } = await loadImageSize(url);
+        const { x, y } = centerPosition(width, height);
+        await invoke("pin_capture", {
+          png: Array.from(new Uint8Array(buffer)),
+          x,
+          y,
+          width,
+          height,
+        });
+      }
+      toast.success("已贴图");
+    } catch {
+      toast.error("贴图失败，请重试");
     }
   };
 
@@ -211,6 +272,17 @@ export default function HistoryWindow() {
             </div>
 
             <div className="item-actions">
+              <button
+                type="button"
+                className="item-action-btn"
+                title="贴图到屏幕"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void pinItem(item);
+                }}
+              >
+                贴图
+              </button>
               <button
                 type="button"
                 className="item-action-btn"

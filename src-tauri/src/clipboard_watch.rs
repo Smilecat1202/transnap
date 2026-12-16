@@ -6,6 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use arboard::Clipboard;
+use serde::Serialize;
 use tauri::AppHandle;
 
 /// Built-in ignore list matched (case-insensitive substring) against the
@@ -147,4 +148,58 @@ fn watch_loop(app: AppHandle, running: Arc<AtomicBool>) {
             }
         }
     }
+}
+
+/// Current clipboard content prepared for direct pinning, without taking a
+/// screenshot first. Images come back as PNG with logical dimensions; text is
+/// returned as-is and rendered by the frontend.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ClipboardPinContent {
+    Image {
+        png: Vec<u8>,
+        width: f64,
+        height: f64,
+    },
+    Text {
+        text: String,
+    },
+    Empty,
+}
+
+/// Read the current clipboard for one-click pinning.
+#[tauri::command]
+pub fn read_clipboard_for_pin() -> Result<ClipboardPinContent, String> {
+    let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
+
+    if let Ok(text) = clipboard.get_text()
+        && !text.is_empty()
+    {
+        return Ok(ClipboardPinContent::Text { text });
+    }
+
+    if let Ok(image) = clipboard.get_image() {
+        let (pixel_width, pixel_height) = (image.width, image.height);
+        let scale = xcap::Monitor::all()
+            .ok()
+            .and_then(|monitors| {
+                monitors
+                    .iter()
+                    .find(|monitor| monitor.is_primary().unwrap_or(false))
+                    .and_then(|monitor| monitor.scale_factor().ok())
+                    .map(|scale| scale as f64)
+            })
+            .unwrap_or(1.0)
+            .max(1.0);
+
+        if let Some(png) = encode_png(image) {
+            return Ok(ClipboardPinContent::Image {
+                png,
+                width: pixel_width as f64 / scale,
+                height: pixel_height as f64 / scale,
+            });
+        }
+    }
+
+    Ok(ClipboardPinContent::Empty)
 }

@@ -760,6 +760,7 @@ pub fn run() {
             start_clipboard_watch,
             stop_clipboard_watch,
             is_clipboard_watching,
+            clipboard_watch::read_clipboard_for_pin,
             copy_as_plain_text,
             copy_text_to_clipboard,
             update_history_shortcut,
