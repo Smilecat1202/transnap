@@ -214,13 +214,53 @@ export default function PinWindow() {
     await persistCurrent();
   }, [persistCurrent]);
 
+  // Render the pin exactly as it appears—zoom, rotation, flip and opacity—onto
+  // an offscreen canvas and return PNG bytes. The output bounds swap axes at
+  // 90°/270°, and opacity is baked into the alpha channel.
+  const renderTransformedPng = useCallback(async (): Promise<number[]> => {
+    const url = imageUrl;
+    if (!url) throw new Error("image not loaded");
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    const z = zoomRef.current;
+    const rot = rotationRef.current;
+    const swapped = rot === 90 || rot === 270;
+    const canvasW = Math.max(1, Math.round((swapped ? nh : nw) * z));
+    const canvasH = Math.max(1, Math.round((swapped ? nw : nh) * z));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = canvasW;
+    canvas.height = canvasH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("canvas unavailable");
+
+    ctx.clearRect(0, 0, canvasW, canvasH);
+    ctx.globalAlpha = opacityRef.current;
+    ctx.translate(canvasW / 2, canvasH / 2);
+    ctx.rotate((rot * Math.PI) / 180);
+    ctx.scale(flipHRef.current ? -1 : 1, flipVRef.current ? -1 : 1);
+    const drawW = nw * z;
+    const drawH = nh * z;
+    ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/png"),
+    );
+    if (!blob) throw new Error("encode failed");
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  }, [imageUrl]);
+
   // Save the pinned image to Pictures/Transnap. Reuses the shared command so
   // the path/unique-name logic stays in one place; the button briefly confirms.
   const savePin = useCallback(async () => {
     try {
-      const bytes = await invoke<number[]>("get_pin_image", { id: id.current });
+      const png = await renderTransformedPng();
       const name = await invoke<string>("save_image_to_pictures", {
-        png: bytes,
+        png,
         defaultName: "transnap-pin.png",
       });
       setSavedName(name);
@@ -229,7 +269,7 @@ export default function PinWindow() {
       setSavedName("保存失败");
       setTimeout(() => setSavedName(null), 1600);
     }
-  }, []);
+  }, [renderTransformedPng]);
 
   // Keyboard: Esc closes; 1/2 rotate 90° (counter-clockwise/clockwise);
   // 3/4 flip horizontally/vertically; Cmd/Ctrl+T toggles click-through.
