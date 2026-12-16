@@ -27,6 +27,12 @@ pub struct PersistedPin {
     pub opacity: f64,
     #[serde(default)]
     pub click_through: bool,
+    /// Horizontal mirror (left/right flip).
+    #[serde(default)]
+    pub flip_h: bool,
+    /// Vertical mirror (top/bottom flip).
+    #[serde(default)]
+    pub flip_v: bool,
 }
 
 fn default_one() -> f64 {
@@ -223,6 +229,8 @@ pub fn pin_capture(
             rotation: 0.0,
             opacity: 1.0,
             click_through: false,
+            flip_h: false,
+            flip_v: false,
         },
     )?;
 
@@ -270,6 +278,9 @@ pub fn get_pin_image(app: AppHandle, id: String) -> Result<Vec<u8>, String> {
 /// Persist the current appearance of a pin. The window position is read from
 /// the actual window so the saved geometry never drifts from what the user sees.
 /// Called after zoom/rotation/opacity changes and (debounced) after dragging.
+// Flat arguments map directly to the JS invoke payload; a wrapper struct would
+// only add serialization boilerplate for this single command.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn update_pin_state(
     app: AppHandle,
@@ -278,6 +289,8 @@ pub fn update_pin_state(
     rotation: f64,
     opacity: f64,
     click_through: bool,
+    flip_h: bool,
+    flip_v: bool,
 ) -> Result<(), String> {
     let Some(window) = app.get_webview_window(id.as_str()) else {
         return Err("pin window not found".to_string());
@@ -305,6 +318,8 @@ pub fn update_pin_state(
             rotation,
             opacity,
             click_through,
+            flip_h,
+            flip_v,
         },
     )
 }
@@ -402,6 +417,8 @@ mod tests {
             rotation: 0.0,
             opacity: 1.0,
             click_through: false,
+            flip_h: false,
+            flip_v: false,
         }
     }
 
@@ -501,6 +518,8 @@ mod tests {
         assert_eq!(records[0].opacity, 1.0);
         assert_eq!(records[0].rotation, 0.0);
         assert!(!records[0].click_through);
+        assert!(!records[0].flip_h);
+        assert!(!records[0].flip_v);
     }
 
     #[test]
@@ -508,5 +527,23 @@ mod tests {
         let value = serde_json::to_value(sample_pin("pin-3", 1.0, 2.0)).expect("serialize");
         assert!(value.get("clickThrough").is_some());
         assert!(value.get("click_through").is_none());
+        assert!(value.get("flipH").is_some());
+        assert!(value.get("flipV").is_some());
+    }
+
+    #[test]
+    fn flip_state_round_trips_through_disk() {
+        let dir = temp_pins_dir();
+        let mut pin = sample_pin("pin-1", 10.0, 20.0);
+        pin.flip_h = true;
+        pin.flip_v = true;
+        upsert_to_dir(&dir, pin).unwrap();
+
+        let loaded = load_from_dir(&dir);
+        assert_eq!(loaded.len(), 1);
+        assert!(loaded[0].flip_h);
+        assert!(loaded[0].flip_v);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

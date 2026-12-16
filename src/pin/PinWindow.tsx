@@ -13,6 +13,8 @@ interface SavedPinState {
   rotation: number;
   opacity: number;
   clickThrough: boolean;
+  flipH: boolean;
+  flipV: boolean;
 }
 
 function pinIdFromHash(): string {
@@ -27,12 +29,16 @@ export default function PinWindow() {
   const [rotation, setRotation] = useState(0);
   const [opacity, setOpacity] = useState(1);
   const [clickThrough, setClickThrough] = useState(false);
+  const [flipH, setFlipH] = useState(false);
+  const [flipV, setFlipV] = useState(false);
   const [toolbarVisible, setToolbarVisible] = useState(false);
   const baseSize = useRef<{ width: number; height: number } | null>(null);
   const zoomRef = useRef(1);
   const rotationRef = useRef(0);
   const opacityRef = useRef(1);
   const clickThroughRef = useRef(false);
+  const flipHRef = useRef(false);
+  const flipVRef = useRef(false);
   const id = useRef(pinIdFromHash());
 
   const close = useCallback(async () => {
@@ -72,6 +78,8 @@ export default function PinWindow() {
       rotation: rotationRef.current,
       opacity: opacityRef.current,
       clickThrough: clickThroughRef.current,
+      flipH: flipHRef.current,
+      flipV: flipVRef.current,
     }).catch(() => undefined);
   }, []);
 
@@ -97,10 +105,14 @@ export default function PinWindow() {
         rotationRef.current = saved.rotation;
         opacityRef.current = saved.opacity;
         clickThroughRef.current = saved.clickThrough;
+        flipHRef.current = saved.flipH;
+        flipVRef.current = saved.flipV;
         setZoom(saved.zoom);
         setRotation(saved.rotation);
         setOpacity(saved.opacity);
         setClickThrough(saved.clickThrough);
+        setFlipH(saved.flipH);
+        setFlipV(saved.flipV);
         if (saved.clickThrough) {
           await win.setIgnoreCursorEvents(true).catch(() => undefined);
         }
@@ -163,6 +175,24 @@ export default function PinWindow() {
     [applyLayout, persistCurrent],
   );
 
+  // Mirror the pin. Flipping never changes the window bounds, only the image's
+  // transform, so no layout resize is needed.
+  const toggleFlip = useCallback(
+    async (axis: "h" | "v") => {
+      if (axis === "h") {
+        const next = !flipHRef.current;
+        flipHRef.current = next;
+        setFlipH(next);
+      } else {
+        const next = !flipVRef.current;
+        flipVRef.current = next;
+        setFlipV(next);
+      }
+      await persistCurrent();
+    },
+    [persistCurrent],
+  );
+
   const applyOpacity = useCallback(
     (next: number) => {
       const clamped = Math.min(1, Math.max(MIN_OPACITY, next));
@@ -183,8 +213,8 @@ export default function PinWindow() {
     await persistCurrent();
   }, [persistCurrent]);
 
-  // Keyboard: Esc closes, 1/2 rotate 90° (counter-clockwise/clockwise),
-  // Cmd/Ctrl+T toggles click-through.
+  // Keyboard: Esc closes; 1/2 rotate 90° (counter-clockwise/clockwise);
+  // 3/4 flip horizontally/vertically; Cmd/Ctrl+T toggles click-through.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -195,6 +225,12 @@ export default function PinWindow() {
       } else if (event.key === "2" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
         void rotateBy(90);
+      } else if (event.key === "3" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        void toggleFlip("h");
+      } else if (event.key === "4" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        void toggleFlip("v");
       } else if (event.key.toLowerCase() === "t" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         toggleClickThrough();
@@ -202,7 +238,7 @@ export default function PinWindow() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [close, rotateBy, toggleClickThrough]);
+  }, [close, rotateBy, toggleClickThrough, toggleFlip]);
 
   const onWheel = (event: React.WheelEvent) => {
     const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
@@ -220,7 +256,10 @@ export default function PinWindow() {
           className={`pin-image ${rotation === 90 || rotation === 270 ? "swapped" : ""}`}
           src={imageUrl}
           alt="pinned capture"
-          style={{ opacity, transform: `translate(-50%, -50%) rotate(${rotation}deg)` }}
+          style={{
+            opacity,
+            transform: `translate(-50%, -50%) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
+          }}
           data-tauri-drag-region
           onWheel={onWheel}
           onDoubleClick={close}
@@ -260,6 +299,22 @@ export default function PinWindow() {
           onClick={() => rotateBy(90)}
         >
           ⟳
+        </button>
+        <button
+          type="button"
+          title="水平翻转（3）"
+          className={flipH ? "active" : ""}
+          onClick={() => toggleFlip("h")}
+        >
+          ↔
+        </button>
+        <button
+          type="button"
+          title="垂直翻转（4）"
+          className={flipV ? "active" : ""}
+          onClick={() => toggleFlip("v")}
+        >
+          ↕
         </button>
         <span className="pin-toolbar-sep" />
         <button
