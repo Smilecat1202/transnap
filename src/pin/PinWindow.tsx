@@ -7,6 +7,7 @@ import "./pin.css";
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 4;
 const MIN_OPACITY = 0.15;
+const THUMB_ZOOM = 0.2;
 
 interface SavedPinState {
   zoom: number;
@@ -15,6 +16,8 @@ interface SavedPinState {
   clickThrough: boolean;
   flipH: boolean;
   flipV: boolean;
+  thumbnail: boolean;
+  preThumbZoom: number;
 }
 
 function pinIdFromHash(): string {
@@ -31,6 +34,7 @@ export default function PinWindow() {
   const [clickThrough, setClickThrough] = useState(false);
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
+  const [thumbnail, setThumbnail] = useState(false);
   const [toolbarVisible, setToolbarVisible] = useState(false);
   const [savedName, setSavedName] = useState<string | null>(null);
   const baseSize = useRef<{ width: number; height: number } | null>(null);
@@ -40,6 +44,8 @@ export default function PinWindow() {
   const clickThroughRef = useRef(false);
   const flipHRef = useRef(false);
   const flipVRef = useRef(false);
+  const thumbnailRef = useRef(false);
+  const preThumbZoomRef = useRef(1);
   const id = useRef(pinIdFromHash());
 
   const close = useCallback(async () => {
@@ -81,6 +87,8 @@ export default function PinWindow() {
       clickThrough: clickThroughRef.current,
       flipH: flipHRef.current,
       flipV: flipVRef.current,
+      thumbnail: thumbnailRef.current,
+      preThumbZoom: preThumbZoomRef.current,
     }).catch(() => undefined);
   }, []);
 
@@ -108,12 +116,15 @@ export default function PinWindow() {
         clickThroughRef.current = saved.clickThrough;
         flipHRef.current = saved.flipH;
         flipVRef.current = saved.flipV;
+        thumbnailRef.current = saved.thumbnail;
+        preThumbZoomRef.current = saved.preThumbZoom;
         setZoom(saved.zoom);
         setRotation(saved.rotation);
         setOpacity(saved.opacity);
         setClickThrough(saved.clickThrough);
         setFlipH(saved.flipH);
         setFlipV(saved.flipV);
+        setThumbnail(saved.thumbnail);
         if (saved.clickThrough) {
           await win.setIgnoreCursorEvents(true).catch(() => undefined);
         }
@@ -213,6 +224,21 @@ export default function PinWindow() {
       .catch(() => undefined);
     await persistCurrent();
   }, [persistCurrent]);
+
+  // Collapse to a thumbnail (Shift + double-click) or restore the prior zoom.
+  // applyZoom resizes the window and persists, so no extra save is needed.
+  const toggleThumbnail = useCallback(async () => {
+    if (thumbnailRef.current) {
+      thumbnailRef.current = false;
+      setThumbnail(false);
+      await applyZoom(preThumbZoomRef.current);
+    } else {
+      preThumbZoomRef.current = zoomRef.current;
+      thumbnailRef.current = true;
+      setThumbnail(true);
+      await applyZoom(THUMB_ZOOM);
+    }
+  }, [applyZoom]);
 
   // Render the pin exactly as it appears—zoom, rotation, flip and opacity—onto
   // an offscreen canvas and return PNG bytes. The output bounds swap axes at
@@ -320,7 +346,10 @@ export default function PinWindow() {
           }}
           data-tauri-drag-region
           onWheel={onWheel}
-          onDoubleClick={close}
+          onDoubleClick={(event) => {
+            if (event.shiftKey) void toggleThumbnail();
+            else void close();
+          }}
           draggable={false}
         />
       ) : (
@@ -397,6 +426,14 @@ export default function PinWindow() {
           onClick={toggleClickThrough}
         >
           穿透
+        </button>
+        <button
+          type="button"
+          title="缩略图（Shift+双击）"
+          className={thumbnail ? "active" : ""}
+          onClick={toggleThumbnail}
+        >
+          缩略
         </button>
         <button
           type="button"

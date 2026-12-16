@@ -33,6 +33,12 @@ pub struct PersistedPin {
     /// Vertical mirror (top/bottom flip).
     #[serde(default)]
     pub flip_v: bool,
+    /// Whether the pin is collapsed to a thumbnail (Shift + double-click).
+    #[serde(default)]
+    pub thumbnail: bool,
+    /// Zoom to restore when leaving the thumbnail.
+    #[serde(default = "default_one")]
+    pub pre_thumb_zoom: f64,
 }
 
 fn default_one() -> f64 {
@@ -231,6 +237,8 @@ pub fn pin_capture(
             click_through: false,
             flip_h: false,
             flip_v: false,
+            thumbnail: false,
+            pre_thumb_zoom: 1.0,
         },
     )?;
 
@@ -291,6 +299,8 @@ pub fn update_pin_state(
     click_through: bool,
     flip_h: bool,
     flip_v: bool,
+    thumbnail: bool,
+    pre_thumb_zoom: f64,
 ) -> Result<(), String> {
     let Some(window) = app.get_webview_window(id.as_str()) else {
         return Err("pin window not found".to_string());
@@ -320,6 +330,8 @@ pub fn update_pin_state(
             click_through,
             flip_h,
             flip_v,
+            thumbnail,
+            pre_thumb_zoom,
         },
     )
 }
@@ -419,6 +431,8 @@ mod tests {
             click_through: false,
             flip_h: false,
             flip_v: false,
+            thumbnail: false,
+            pre_thumb_zoom: 1.0,
         }
     }
 
@@ -520,6 +534,8 @@ mod tests {
         assert!(!records[0].click_through);
         assert!(!records[0].flip_h);
         assert!(!records[0].flip_v);
+        assert!(!records[0].thumbnail);
+        assert_eq!(records[0].pre_thumb_zoom, 1.0);
     }
 
     #[test]
@@ -543,6 +559,21 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert!(loaded[0].flip_h);
         assert!(loaded[0].flip_v);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn thumbnail_state_round_trips_through_disk() {
+        let dir = temp_pins_dir();
+        let mut pin = sample_pin("pin-1", 10.0, 20.0);
+        pin.thumbnail = true;
+        pin.pre_thumb_zoom = 1.4;
+        upsert_to_dir(&dir, pin).unwrap();
+
+        let loaded = load_from_dir(&dir);
+        assert!(loaded[0].thumbnail);
+        assert_eq!(loaded[0].pre_thumb_zoom, 1.4);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
