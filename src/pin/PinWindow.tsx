@@ -32,6 +32,7 @@ export default function PinWindow() {
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
   const [toolbarVisible, setToolbarVisible] = useState(false);
+  const [savedName, setSavedName] = useState<string | null>(null);
   const baseSize = useRef<{ width: number; height: number } | null>(null);
   const zoomRef = useRef(1);
   const rotationRef = useRef(0);
@@ -213,6 +214,23 @@ export default function PinWindow() {
     await persistCurrent();
   }, [persistCurrent]);
 
+  // Save the pinned image to Pictures/Transnap. Reuses the shared command so
+  // the path/unique-name logic stays in one place; the button briefly confirms.
+  const savePin = useCallback(async () => {
+    try {
+      const bytes = await invoke<number[]>("get_pin_image", { id: id.current });
+      const name = await invoke<string>("save_image_to_pictures", {
+        png: bytes,
+        defaultName: "transnap-pin.png",
+      });
+      setSavedName(name);
+      setTimeout(() => setSavedName(null), 1600);
+    } catch {
+      setSavedName("保存失败");
+      setTimeout(() => setSavedName(null), 1600);
+    }
+  }, []);
+
   // Keyboard: Esc closes; 1/2 rotate 90° (counter-clockwise/clockwise);
   // 3/4 flip horizontally/vertically; Cmd/Ctrl+T toggles click-through.
   useEffect(() => {
@@ -339,6 +357,14 @@ export default function PinWindow() {
           onClick={toggleClickThrough}
         >
           穿透
+        </button>
+        <button
+          type="button"
+          title="保存到图片文件夹"
+          className={savedName ? "active" : ""}
+          onClick={savePin}
+        >
+          {savedName ? "已存" : "保存"}
         </button>
         <button type="button" title="关闭（Esc / 双击）" onClick={close}>
           关闭
