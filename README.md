@@ -19,14 +19,15 @@
 
 ## Features
 
-- Configurable global hotkey to capture any region, with live size readout and Esc to cancel
+- Configurable global hotkey to capture any region, with live size readout and Esc to cancel; press E to switch between rectangle and ellipse regions (the area outside an ellipse is transparent)
 - Multi-monitor support with one independent overlay per screen; the whole screen dims and freezes on entry
 - Snipaste-style automatic window detection: the window under the cursor is selected until you drag a free region (Tab to toggle)
 - Pixel magnifier at the cursor, colour picker and distance ruler, with keyboard nudging and eight-way selection handles
 - Native OCR for Chinese and English, with per-word bounding boxes
 - AI translation with a processing indicator and real progress; result overlaid in place
 - Result panel: side-by-side view, copy, re-translate, switch target language
-- Screen pin: keep a capture always on top, with zoom, opacity, click-through and drag
+- Screen pin: keep a capture always on top, with zoom, rotation, flip, opacity, click-through and drag; pins persist across restarts, can be saved to files, and shown or hidden all at once
+- Turn clipboard text or images directly into a pin without taking a new screenshot first
 - In-place annotation: rectangle, ellipse, arrow, pencil, highlight, mosaic, number badges and text, with undo/redo and a colour palette
 - AI explain & follow-up: multimodal explanation of the whole screenshot, streamed, with multi-turn chat
 - Screen-edge shelf: captures and clips stack as cards, click to copy, double-click to remove, star to keep
