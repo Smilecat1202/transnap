@@ -7,13 +7,23 @@
 }
 
 .pin-image {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100vw;
+  height: 100vh;
   display: block;
   object-fit: fill;
   user-select: none;
   -webkit-user-drag: none;
   cursor: move;
+}
+
+/* At 90°/270° the unrotated image swaps axes; the rotate() transform then
+   makes it fill the (already swapped) window exactly. */
+.pin-image.swapped {
+  width: 100vh;
+  height: 100vw;
 }
 
 .pin-loading {

@@ -856,6 +856,26 @@ export default function CaptureOverlay() {
     }
   }, [ocrText]);
 
+  // Pin the current selection to the screen as an always-on-top window.
+  // Declared before the keyboard effect so the P shortcut can call it.
+  const handlePin = useCallback(async () => {
+    await commitAnnotations();
+    if (!rect || !pngBytes.current || !meta) return;
+    try {
+      await invoke("pin_capture", {
+        png: Array.from(pngBytes.current),
+        x: meta.x + rect.x,
+        y: meta.y + rect.y,
+        width: rect.width,
+        height: rect.height,
+      });
+      finish();
+    } catch (error) {
+      // Keep the overlay open and report why pinning failed.
+      toast.error(`贴图失败：${String(error)}`);
+    }
+  }, [commitAnnotations, rect, meta, finish]);
+
   // Keyboard: Esc cancels, Enter copies, arrows move (Shift resizes) 1 unit.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -919,7 +939,39 @@ export default function CaptureOverlay() {
           hideMagnifier();
           setPixelInfo(null);
           setPhase("selected");
+          // Encode the full-screen region so pin/copy/save have a ready PNG.
+          // W changes the rect without a pointer-up, which is the other path
+          // that normally triggers encoding.
+          encodeSeq.current += 1;
+          const seq = encodeSeq.current;
+          void encodeRegion(full)
+            .then((png) => {
+              if (seq !== encodeSeq.current) return;
+              pngBytes.current = png;
+              setImageUrl((url) => {
+                if (url) URL.revokeObjectURL(url);
+                return URL.createObjectURL(new Blob([png], { type: "image/png" }));
+              });
+            })
+            .catch((error) => {
+              if (seq === encodeSeq.current)
+                toast.error(`生成截图失败：${String(error)}`);
+            });
         }
+        return;
+      }
+      // P pins the current selection to the screen without dismissing it, a
+      // keyboard entry for the pin toolbar action. Unmodified so it cannot
+      // collide with a system shortcut.
+      if (
+        event.key.toLowerCase() === "p" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        (phase === "selected" || phase === "selecting")
+      ) {
+        event.preventDefault();
+        void handlePin();
         return;
       }
 
@@ -965,6 +1017,8 @@ export default function CaptureOverlay() {
     handleCopy,
     handleCopyOcr,
     handleNudge,
+    handlePin,
+    encodeRegion,
     magnifier,
     pixelInfo,
     showHex,
@@ -982,24 +1036,6 @@ export default function CaptureOverlay() {
     window.addEventListener("contextmenu", suppress, true);
     return () => window.removeEventListener("contextmenu", suppress, true);
   }, []);
-
-  const handlePin = useCallback(async () => {
-    await commitAnnotations();
-    if (!rect || !pngBytes.current || !meta) return;
-    try {
-      await invoke("pin_capture", {
-        png: Array.from(pngBytes.current),
-        x: meta.x + rect.x,
-        y: meta.y + rect.y,
-        width: rect.width,
-        height: rect.height,
-      });
-      finish();
-    } catch (error) {
-      // Keep the overlay open and report why pinning failed.
-      toast.error(`贴图失败：${String(error)}`);
-    }
-  }, [commitAnnotations, rect, meta, finish]);
 
   const handleSave = useCallback(async () => {
     await commitAnnotations();

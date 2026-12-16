@@ -17,10 +17,13 @@ function pinIdFromHash(): string {
 export default function PinWindow() {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [rotation, setRotation] = useState(0);
   const [opacity, setOpacity] = useState(1);
   const [clickThrough, setClickThrough] = useState(false);
   const [toolbarVisible, setToolbarVisible] = useState(false);
   const baseSize = useRef<{ width: number; height: number } | null>(null);
+  const zoomRef = useRef(1);
+  const rotationRef = useRef(0);
   const id = useRef(pinIdFromHash());
 
   const close = useCallback(async () => {
@@ -57,22 +60,42 @@ export default function PinWindow() {
     };
   }, []);
 
-  const applyZoom = useCallback(
-    async (nextZoom: number) => {
-      const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom));
+  // Resize the window to match the current zoom and rotation. At 90°/270° the
+  // visual width/height swap, so the window bounds swap too.
+  const applyLayout = useCallback(
+    async (nextZoom: number, nextRotation: number) => {
       const base = baseSize.current;
       if (!base) return;
-      setZoom(clamped);
+      const swapped = nextRotation === 90 || nextRotation === 270;
+      const width = (swapped ? base.height : base.width) * nextZoom;
+      const height = (swapped ? base.width : base.height) * nextZoom;
       await getCurrentWindow()
         .setSize(
-          new LogicalSize(
-            Math.max(40, base.width * clamped),
-            Math.max(40, base.height * clamped),
-          ),
+          new LogicalSize(Math.max(40, width), Math.max(40, height)),
         )
         .catch(() => undefined);
     },
     [],
+  );
+
+  const applyZoom = useCallback(
+    async (nextZoom: number) => {
+      const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom));
+      zoomRef.current = clamped;
+      setZoom(clamped);
+      await applyLayout(clamped, rotationRef.current);
+    },
+    [applyLayout],
+  );
+
+  const rotateBy = useCallback(
+    async (delta: number) => {
+      const next = (rotationRef.current + delta + 360) % 360;
+      rotationRef.current = next;
+      setRotation(next);
+      await applyLayout(zoomRef.current, next);
+    },
+    [applyLayout],
   );
 
   const applyOpacity = useCallback((next: number) => {
@@ -88,11 +111,18 @@ export default function PinWindow() {
       .catch(() => undefined);
   }, [clickThrough]);
 
-  // Keyboard: Esc closes, Cmd/Ctrl+T toggles click-through.
+  // Keyboard: Esc closes, 1/2 rotate 90° (counter-clockwise/clockwise),
+  // Cmd/Ctrl+T toggles click-through.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         close();
+      } else if (event.key === "1" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        void rotateBy(-90);
+      } else if (event.key === "2" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        void rotateBy(90);
       } else if (event.key.toLowerCase() === "t" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         toggleClickThrough();
@@ -100,7 +130,7 @@ export default function PinWindow() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [close, toggleClickThrough]);
+  }, [close, rotateBy, toggleClickThrough]);
 
   const onWheel = (event: React.WheelEvent) => {
     const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
@@ -115,10 +145,10 @@ export default function PinWindow() {
     >
       {imageUrl ? (
         <img
-          className="pin-image"
+          className={`pin-image ${rotation === 90 || rotation === 270 ? "swapped" : ""}`}
           src={imageUrl}
           alt="pinned capture"
-          style={{ opacity }}
+          style={{ opacity, transform: `translate(-50%, -50%) rotate(${rotation}deg)` }}
           data-tauri-drag-region
           onWheel={onWheel}
           onDoubleClick={close}
@@ -143,6 +173,21 @@ export default function PinWindow() {
           onClick={() => applyZoom(zoom * 1.2)}
         >
           +
+        </button>
+        <span className="pin-toolbar-sep" />
+        <button
+          type="button"
+          title="逆时针旋转 90°（1）"
+          onClick={() => rotateBy(-90)}
+        >
+          ⟲
+        </button>
+        <button
+          type="button"
+          title="顺时针旋转 90°（2）"
+          onClick={() => rotateBy(90)}
+        >
+          ⟳
         </button>
         <span className="pin-toolbar-sep" />
         <button

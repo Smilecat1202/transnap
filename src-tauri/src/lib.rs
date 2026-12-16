@@ -1243,7 +1243,14 @@ fn show_capture_overlays(app: &AppHandle) -> Vec<u32> {
             && let Some(monitor) = monitors.get(index)
             && let (Ok(monitor_x), Ok(monitor_y)) = (monitor.x(), monitor.y())
         {
-            let _ = window.set_position(tauri::PhysicalPosition::new(monitor_x, monitor_y));
+            // xcap reports monitor origin in logical points (e.g. a display to
+            // the left starts at x=-1920), not physical pixels. Wrapping it in a
+            // PhysicalPosition would make Tauri divide by the scale factor again
+            // and shift the window half a screen, so use a LogicalPosition.
+            let _ = window.set_position(tauri::LogicalPosition::new(
+                monitor_x as f64,
+                monitor_y as f64,
+            ));
         }
         let _ = window.show();
         let _ = window.set_focus();
