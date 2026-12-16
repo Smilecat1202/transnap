@@ -325,17 +325,14 @@ function drawBlur(
   ctx.restore();
 }
 
-/** Paint the base image then every committed shape onto the annotation canvas. */
-export function render(
+/** Paint every committed shape onto the canvas, assuming the base is already
+ * drawn (or transparent, for an overlay that sits above a separate image).
+ * Mosaic/blur need the base canvas to sample pixels; pass it when present. */
+export function renderShapes(
   ctx: CanvasRenderingContext2D,
-  base: HTMLCanvasElement,
   shapes: Shape[],
-  canvasWidth: number,
-  canvasHeight: number,
+  base?: HTMLCanvasElement,
 ) {
-  ctx.clearRect(0, 0, canvasWidth, canvasHeight);
-  ctx.drawImage(base, 0, 0);
-
   for (const shape of shapes) {
     ctx.save();
     switch (shape.type) {
@@ -383,10 +380,10 @@ export function render(
         ctx.fillRect(shape.x, shape.y, shape.w, shape.h);
         break;
       case "mosaic":
-        drawMosaic(ctx, base, shape);
+        if (base) drawMosaic(ctx, base, shape);
         break;
       case "blur":
-        drawBlur(ctx, base, shape);
+        if (base) drawBlur(ctx, base, shape);
         break;
       case "number":
         ctx.fillStyle = shape.color;
@@ -408,4 +405,17 @@ export function render(
     }
     ctx.restore();
   }
+}
+
+/** Paint the base image then every committed shape onto the annotation canvas. */
+export function render(
+  ctx: CanvasRenderingContext2D,
+  base: HTMLCanvasElement,
+  shapes: Shape[],
+  canvasWidth: number,
+  canvasHeight: number,
+) {
+  ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+  ctx.drawImage(base, 0, 0);
+  renderShapes(ctx, shapes, base);
 }

@@ -26,14 +26,16 @@ export function rgbToText(r: number, g: number, b: number): string {
   return `${clampByte(r)}, ${clampByte(g)}, ${clampByte(b)}`;
 }
 
-/** Read the pixel at a physical (frame) coordinate, clamped to the frame. */
+/** Read the pixel at a physical (frame) coordinate, clamped to the frame.
+ * Coordinates are frame-space and can far exceed 255, so they must not use
+ * the byte-channel clamp. */
 export function sampleRgba(
   data: ImageData,
   physicalX: number,
   physicalY: number,
 ): Rgba {
-  const x = clampByte(Math.min(physicalX, data.width - 1));
-  const y = clampByte(Math.min(physicalY, data.height - 1));
+  const x = Math.max(0, Math.min(data.width - 1, Math.round(physicalX)));
+  const y = Math.max(0, Math.min(data.height - 1, Math.round(physicalY)));
   const offset = (y * data.width + x) * 4;
   const d = data.data;
   return { r: d[offset], g: d[offset + 1], b: d[offset + 2], a: d[offset + 3] };

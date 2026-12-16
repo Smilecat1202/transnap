@@ -39,10 +39,18 @@ pub struct PersistedPin {
     /// Zoom to restore when leaving the thumbnail.
     #[serde(default = "default_one")]
     pub pre_thumb_zoom: f64,
+    /// Annotation shapes added on top of the pin, stored as an opaque JSON array.
+    /// The frontend owns the shape schema; the backend only round-trips it.
+    #[serde(default = "default_annotations")]
+    pub annotations: serde_json::Value,
 }
 
 fn default_one() -> f64 {
     1.0
+}
+
+fn default_annotations() -> serde_json::Value {
+    serde_json::json!([])
 }
 
 fn pins_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -239,6 +247,7 @@ pub fn pin_capture(
             flip_v: false,
             thumbnail: false,
             pre_thumb_zoom: 1.0,
+            annotations: serde_json::json!([]),
         },
     )?;
 
@@ -301,6 +310,7 @@ pub fn update_pin_state(
     flip_v: bool,
     thumbnail: bool,
     pre_thumb_zoom: f64,
+    annotations: serde_json::Value,
 ) -> Result<(), String> {
     let Some(window) = app.get_webview_window(id.as_str()) else {
         return Err("pin window not found".to_string());
@@ -332,6 +342,7 @@ pub fn update_pin_state(
             flip_v,
             thumbnail,
             pre_thumb_zoom,
+            annotations,
         },
     )
 }
@@ -433,6 +444,7 @@ mod tests {
             flip_v: false,
             thumbnail: false,
             pre_thumb_zoom: 1.0,
+            annotations: serde_json::json!([]),
         }
     }
 
@@ -536,6 +548,7 @@ mod tests {
         assert!(!records[0].flip_v);
         assert!(!records[0].thumbnail);
         assert_eq!(records[0].pre_thumb_zoom, 1.0);
+        assert_eq!(records[0].annotations, serde_json::json!([]));
     }
 
     #[test]
@@ -574,6 +587,23 @@ mod tests {
         let loaded = load_from_dir(&dir);
         assert!(loaded[0].thumbnail);
         assert_eq!(loaded[0].pre_thumb_zoom, 1.4);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn annotations_round_trip_through_disk() {
+        let dir = temp_pins_dir();
+        let mut pin = sample_pin("pin-1", 10.0, 20.0);
+        pin.annotations = serde_json::json!([
+            {"type": "arrow", "x1": 1, "y1": 2, "x2": 3, "y2": 4, "color": "#ef4444", "lineWidth": 3},
+            {"type": "rect", "x": 0, "y": 0, "w": 10, "h": 12, "color": "#3b82f6", "lineWidth": 2}
+        ]);
+        upsert_to_dir(&dir, pin).unwrap();
+
+        let loaded = load_from_dir(&dir);
+        assert_eq!(loaded[0].annotations.as_array().unwrap().len(), 2);
+        assert_eq!(loaded[0].annotations[0]["type"], "arrow");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

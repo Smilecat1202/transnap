@@ -1,13 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize } from "@tauri-apps/api/dpi";
+import {
+  COLORS,
+  normRect,
+  renderShapes,
+  hitTestShape,
+  type Shape,
+} from "../capture/annotate";
+import { rgbToHex, sampleRgba, type Rgba } from "../capture/color";
 import "./pin.css";
 
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 4;
 const MIN_OPACITY = 0.15;
 const THUMB_ZOOM = 0.2;
+// Annotation stroke width in physical pixels (base image space).
+const ANNOT_LINE_WIDTH = 4;
+const ANNOT_FONT_SIZE = 28;
+
+// Core annotation tools offered on a pinned image.
+type AnnotTool = "pencil" | "arrow" | "rect" | "text" | "eraser" | "picker";
 
 interface SavedPinState {
   zoom: number;
@@ -18,6 +33,7 @@ interface SavedPinState {
   flipV: boolean;
   thumbnail: boolean;
   preThumbZoom: number;
+  annotations: Shape[];
 }
 
 function pinIdFromHash(): string {
@@ -35,6 +51,23 @@ export default function PinWindow() {
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
   const [thumbnail, setThumbnail] = useState(false);
+  const [annotating, setAnnotating] = useState(false);
+  const [shapes, setShapes] = useState<Shape[]>([]);
+  const [annotTool, setAnnotTool] = useState<AnnotTool>("pencil");
+  const [annotColor, setAnnotColor] = useState(COLORS[5]);
+  const [textDraft, setTextDraft] = useState<{
+    x: number;
+    y: number;
+    value: string;
+  } | null>(null);
+  // Color picker: picking is true while Alt is held (or the picker tool is
+  // active); picked holds the color under the cursor and its screen position.
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<{
+    rgba: Rgba;
+    screenX: number;
+    screenY: number;
+  } | null>(null);
   const [toolbarVisible, setToolbarVisible] = useState(false);
   const [savedName, setSavedName] = useState<string | null>(null);
   const baseSize = useRef<{ width: number; height: number } | null>(null);
@@ -46,6 +79,25 @@ export default function PinWindow() {
   const flipVRef = useRef(false);
   const thumbnailRef = useRef(false);
   const preThumbZoomRef = useRef(1);
+  const annotatingRef = useRef(false);
+  const shapesRef = useRef<Shape[]>([]);
+  const annotToolRef = useRef<AnnotTool>("pencil");
+  const annotColorRef = useRef(COLORS[5]);
+  const annotationCanvasRef = useRef<HTMLCanvasElement>(null);
+  // Offscreen canvas holding the unmodified base frame, for pixel sampling.
+  const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const baseImageDataRef = useRef<ImageData | null>(null);
+  const pickingRef = useRef(false);
+  // Natural (physical) size of the base image, the coordinate space of shapes.
+  const naturalSize = useRef<{ width: number; height: number } | null>(null);
+  const drawState = useRef<{
+    active: boolean;
+    start: { x: number; y: number };
+    pencil: { x: number; y: number }[];
+  }>({ active: false, start: { x: 0, y: 0 }, pencil: [] });
+  // Latest in-progress arrow/rect, so pointer-up can commit the exact shape.
+  const lastArrowRef = useRef<Shape | null>(null);
+  const lastRectRef = useRef<Shape | null>(null);
   const id = useRef(pinIdFromHash());
 
   const close = useCallback(async () => {
@@ -89,6 +141,7 @@ export default function PinWindow() {
       flipV: flipVRef.current,
       thumbnail: thumbnailRef.current,
       preThumbZoom: preThumbZoomRef.current,
+      annotations: shapesRef.current,
     }).catch(() => undefined);
   }, []);
 
@@ -118,6 +171,7 @@ export default function PinWindow() {
         flipVRef.current = saved.flipV;
         thumbnailRef.current = saved.thumbnail;
         preThumbZoomRef.current = saved.preThumbZoom;
+        shapesRef.current = Array.isArray(saved.annotations) ? saved.annotations : [];
         setZoom(saved.zoom);
         setRotation(saved.rotation);
         setOpacity(saved.opacity);
@@ -125,6 +179,7 @@ export default function PinWindow() {
         setFlipH(saved.flipH);
         setFlipV(saved.flipV);
         setThumbnail(saved.thumbnail);
+        setShapes(shapesRef.current);
         if (saved.clickThrough) {
           await win.setIgnoreCursorEvents(true).catch(() => undefined);
         }
@@ -240,6 +295,300 @@ export default function PinWindow() {
     }
   }, [applyZoom]);
 
+  // Repaint the annotation overlay from the committed shapes. The canvas is in
+  // base physical pixels; renderShapes only draws the shapes (the base image is
+  // the <img> underneath, so it is not drawn here).
+  const repaintAnnotations = useCallback(() => {
+    const canvas = annotationCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    renderShapes(ctx, shapesRef.current);
+  }, []);
+
+  // Once the base image is available, capture its natural size and size the
+  // annotation canvas to match, then restore any persisted shapes.
+  useEffect(() => {
+    if (!imageUrl) return;
+    let cancelled = false;
+    const image = new Image();
+    image.onload = () => {
+      if (cancelled) return;
+      naturalSize.current = {
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+      };
+      const canvas = annotationCanvasRef.current;
+      if (canvas) {
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+      }
+      // Build an offscreen copy of the base frame for color sampling.
+      const base = document.createElement("canvas");
+      base.width = image.naturalWidth;
+      base.height = image.naturalHeight;
+      const baseCtx = base.getContext("2d");
+      baseCtx?.drawImage(image, 0, 0);
+      baseCanvasRef.current = base;
+      baseImageDataRef.current = baseCtx?.getImageData(
+        0,
+        0,
+        base.width,
+        base.height,
+      ) ?? null;
+      repaintAnnotations();
+    };
+    image.src = imageUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [imageUrl, repaintAnnotations]);
+
+  const chooseAnnotTool = useCallback((tool: AnnotTool) => {
+    annotToolRef.current = tool;
+    setAnnotTool(tool);
+  }, []);
+
+  const chooseAnnotColor = useCallback((color: string) => {
+    annotColorRef.current = color;
+    setAnnotColor(color);
+  }, []);
+
+  const setPickingMode = useCallback((active: boolean) => {
+    pickingRef.current = active;
+    setPicking(active);
+    if (!active) setPicked(null);
+  }, []);
+
+  // Read the base-frame pixel under the pointer and show it in the bubble.
+  const sampleAt = useCallback((event: ReactPointerEvent) => {
+    const base = baseCanvasRef.current;
+    const data = baseImageDataRef.current;
+    const canvas = annotationCanvasRef.current;
+    if (!base || !data || !canvas) return;
+    const box = canvas.getBoundingClientRect();
+    const px = ((event.clientX - box.left) / box.width) * base.width;
+    const py = ((event.clientY - box.top) / box.height) * base.height;
+    const rgba = sampleRgba(data, px, py);
+    setPicked({ rgba, screenX: event.clientX, screenY: event.clientY });
+  }, []);
+
+  // Map a client position to base physical pixel coordinates.
+  const physicalPointFromClient = useCallback(
+    (clientX: number, clientY: number) => {
+      const base = baseCanvasRef.current;
+      const canvas = annotationCanvasRef.current;
+      if (!base || !canvas) return null;
+      const box = canvas.getBoundingClientRect();
+      return {
+        x: ((clientX - box.left) / box.width) * base.width,
+        y: ((clientY - box.top) / box.height) * base.height,
+      };
+    },
+    [],
+);
+
+  // Pick the color at the event, select it and copy its hex value.
+  const applyPickAt = useCallback(
+    async (event: ReactPointerEvent) => {
+      const data = baseImageDataRef.current;
+      const pp = physicalPointFromClient(event.clientX, event.clientY);
+      if (!data || !pp) return;
+      const rgba = sampleRgba(data, pp.x, pp.y);
+      const hex = rgbToHex(rgba.r, rgba.g, rgba.b);
+      chooseAnnotColor(hex);
+      try {
+        await navigator.clipboard.writeText(hex);
+      } catch {
+        // ignore clipboard failure; color is still selected
+      }
+      setPickingMode(false);
+    },
+    [physicalPointFromClient, chooseAnnotColor, setPickingMode],
+  );
+
+  // Enter/leave annotation mode. Leaving keeps the shapes; they are already
+  // persisted on every change.
+  const toggleAnnotating = useCallback(() => {
+    const next = !annotatingRef.current;
+    annotatingRef.current = next;
+    setAnnotating(next);
+  }, []);
+
+  // Convert a pointer event to base physical pixel coordinates.
+  const toAnnotationPoint = (event: ReactPointerEvent) => {
+    const canvas = annotationCanvasRef.current!;
+    const box = canvas.getBoundingClientRect();
+    return {
+      x: ((event.clientX - box.left) / box.width) * canvas.width,
+      y: ((event.clientY - box.top) / box.height) * canvas.height,
+    };
+  };
+
+  const onAnnotPointerDown = (event: ReactPointerEvent) => {
+    if (event.button !== 0) return;
+    const point = toAnnotationPoint(event);
+
+    if (annotToolRef.current === "eraser") {
+      for (let i = shapesRef.current.length - 1; i >= 0; i--) {
+        if (!hitTestShape(shapesRef.current[i], point.x, point.y)) continue;
+        shapesRef.current.splice(i, 1);
+        setShapes([...shapesRef.current]);
+        repaintAnnotations();
+        void persistCurrent();
+        break;
+      }
+      return;
+    }
+
+    if (annotToolRef.current === "text") {
+      setTextDraft({ x: point.x, y: point.y, value: "" });
+      return;
+    }
+
+    if (annotToolRef.current === "picker" || pickingRef.current) {
+      void applyPickAt(event);
+      return;
+    }
+
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    drawState.current.active = true;
+    drawState.current.start = point;
+    drawState.current.pencil = annotToolRef.current === "pencil" ? [point] : [];
+  };
+
+  const onAnnotPointerMove = (event: ReactPointerEvent) => {
+    // While picking, update the color bubble instead of drawing.
+    if (pickingRef.current || annotToolRef.current === "picker") {
+      sampleAt(event);
+      return;
+    }
+    const draw = drawState.current;
+    if (!draw.active) return;
+    const point = toAnnotationPoint(event);
+    const color = annotColorRef.current;
+
+    if (annotToolRef.current === "pencil") {
+      draw.pencil.push(point);
+      const pencilShape: Shape = {
+        type: "pencil",
+        points: draw.pencil,
+        color,
+        lineWidth: ANNOT_LINE_WIDTH,
+      };
+      paintDraft(pencilShape);
+      return;
+    }
+
+    if (annotToolRef.current === "arrow") {
+      const arrowDraft: Shape = {
+        type: "arrow",
+        x1: draw.start.x,
+        y1: draw.start.y,
+        x2: point.x,
+        y2: point.y,
+        color,
+        lineWidth: ANNOT_LINE_WIDTH,
+      };
+      lastArrowRef.current = arrowDraft;
+      paintDraft(arrowDraft);
+      return;
+    }
+
+    if (annotToolRef.current === "rect") {
+      const r = normRect(
+        draw.start.x,
+        draw.start.y,
+        point.x - draw.start.x,
+        point.y - draw.start.y,
+      );
+      const rectDraft: Shape = {
+        type: "rect",
+        x: r.x,
+        y: r.y,
+        w: r.w,
+        h: r.h,
+        color,
+        lineWidth: ANNOT_LINE_WIDTH,
+      };
+      lastRectRef.current = rectDraft;
+      paintDraft(rectDraft);
+    }
+  };
+
+  // Draw the in-progress shape on top of the committed shapes without
+  // committing it, so dragging previews live.
+  const paintDraft = (draft: Shape) => {
+    const canvas = annotationCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    renderShapes(ctx, shapesRef.current);
+    renderShapes(ctx, [draft]);
+  };
+
+  const onAnnotPointerUp = () => {
+    const draw = drawState.current;
+    if (!draw.active) return;
+    draw.active = false;
+    // The last painted draft becomes a committed shape. Re-read it from the
+    // canvas is lossy, so reconstruct from the stored draw data instead.
+    const color = annotColorRef.current;
+    let committed: Shape | null = null;
+
+    if (annotToolRef.current === "pencil" && draw.pencil.length > 0) {
+      committed = {
+        type: "pencil",
+        points: draw.pencil,
+        color,
+        lineWidth: ANNOT_LINE_WIDTH,
+      };
+    } else if (annotToolRef.current === "arrow") {
+      committed = lastArrowRef.current;
+    } else if (annotToolRef.current === "rect") {
+      committed = lastRectRef.current;
+    }
+
+    if (committed) {
+      shapesRef.current.push(committed);
+      setShapes([...shapesRef.current]);
+      void persistCurrent();
+    }
+    repaintAnnotations();
+  };
+
+  const confirmText = useCallback(() => {
+    setTextDraft((draft) => {
+      if (draft && draft.value.trim() !== "") {
+        const shape: Shape = {
+          type: "text",
+          x: draft.x,
+          y: draft.y,
+          text: draft.value,
+          color: annotColorRef.current,
+          fontSize: ANNOT_FONT_SIZE,
+          bold: false,
+          italic: false,
+        };
+        shapesRef.current.push(shape);
+        setShapes([...shapesRef.current]);
+        repaintAnnotations();
+        void persistCurrent();
+      }
+      return null;
+    });
+  }, [persistCurrent, repaintAnnotations]);
+
+  const undoAnnotation = useCallback(() => {
+    if (shapesRef.current.length === 0) return;
+    shapesRef.current.pop();
+    setShapes([...shapesRef.current]);
+    repaintAnnotations();
+    void persistCurrent();
+  }, [persistCurrent, repaintAnnotations]);
+
   // Render the pin exactly as it appears—zoom, rotation, flip and opacity—onto
   // an offscreen canvas and return PNG bytes. The output bounds swap axes at
   // 90°/270°, and opacity is baked into the alpha channel.
@@ -258,6 +607,16 @@ export default function PinWindow() {
     const canvasW = Math.max(1, Math.round((swapped ? nh : nw) * z));
     const canvasH = Math.max(1, Math.round((swapped ? nw : nh) * z));
 
+    // First composite the base image and its annotation shapes at natural
+    // resolution, so annotations are part of the image before transforming.
+    const composited = document.createElement("canvas");
+    composited.width = nw;
+    composited.height = nh;
+    const baseCtx = composited.getContext("2d");
+    if (!baseCtx) throw new Error("canvas unavailable");
+    baseCtx.drawImage(img, 0, 0);
+    renderShapes(baseCtx, shapesRef.current);
+
     const canvas = document.createElement("canvas");
     canvas.width = canvasW;
     canvas.height = canvasH;
@@ -271,7 +630,7 @@ export default function PinWindow() {
     ctx.scale(flipHRef.current ? -1 : 1, flipVRef.current ? -1 : 1);
     const drawW = nw * z;
     const drawH = nh * z;
-    ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.drawImage(composited, -drawW / 2, -drawH / 2, drawW, drawH);
 
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, "image/png"),
@@ -297,13 +656,33 @@ export default function PinWindow() {
     }
   }, [renderTransformedPng]);
 
-  // Keyboard: Esc closes; 1/2 rotate 90° (counter-clockwise/clockwise);
-  // 3/4 flip horizontally/vertically; Cmd/Ctrl+T toggles click-through.
+  // Keyboard: Space toggles annotation; Esc leaves annotation first, then
+  // closes; 1/2 rotate; 3/4 flip; Cmd/Ctrl+T toggles click-through. While
+  // annotating, the transform shortcuts are suspended to avoid conflicts.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Alt") {
+        if (!textDraft && !pickingRef.current) setPickingMode(true);
+        return;
+      }
+      if (event.key === " ") {
+        if (!textDraft) {
+          event.preventDefault();
+          toggleAnnotating();
+        }
+        return;
+      }
       if (event.key === "Escape") {
-        close();
-      } else if (event.key === "1" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (annotatingRef.current) {
+          event.preventDefault();
+          toggleAnnotating();
+        } else {
+          close();
+        }
+        return;
+      }
+      if (annotatingRef.current) return;
+      if (event.key === "1" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
         void rotateBy(-90);
       } else if (event.key === "2" && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -320,9 +699,19 @@ export default function PinWindow() {
         toggleClickThrough();
       }
     };
+    // Releasing Alt leaves temporary picking; the picker tool stays active.
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "Alt" && annotToolRef.current !== "picker") {
+        setPickingMode(false);
+      }
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [close, rotateBy, toggleClickThrough, toggleFlip]);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [close, rotateBy, toggleClickThrough, toggleFlip, toggleAnnotating, textDraft, setPickingMode]);
 
   const onWheel = (event: React.WheelEvent) => {
     const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
@@ -334,6 +723,14 @@ export default function PinWindow() {
       className="pin-root"
       onMouseEnter={() => setToolbarVisible(true)}
       onMouseLeave={() => setToolbarVisible(false)}
+      onPointerMove={(event) => {
+        if (pickingRef.current) sampleAt(event);
+      }}
+      onPointerDown={(event) => {
+        if (pickingRef.current && annotToolRef.current !== "picker") {
+          void applyPickAt(event);
+        }
+      }}
     >
       {imageUrl ? (
         <img
@@ -354,6 +751,140 @@ export default function PinWindow() {
         />
       ) : (
         <div className="pin-loading">加载中…</div>
+      )}
+
+      {/* Annotation overlay in base physical pixels. It shares the image's
+          transform so shapes follow rotation/flip; it only intercepts events
+          while annotation mode is active. */}
+      <canvas
+        ref={annotationCanvasRef}
+        data-shape-count={shapes.length}
+        className={`pin-annotation ${
+          rotation === 90 || rotation === 270 ? "swapped" : ""
+        } ${annotating ? "is-active" : ""}`}
+        style={{
+          transform: `translate(-50%, -50%) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
+        }}
+        onPointerDown={annotating ? onAnnotPointerDown : undefined}
+        onPointerMove={annotating ? onAnnotPointerMove : undefined}
+        onPointerUp={annotating ? onAnnotPointerUp : undefined}
+      />
+
+      {textDraft && naturalSize.current && (
+        <input
+          className="pin-text-input"
+          autoFocus
+          value={textDraft.value}
+          style={{
+            left: `${(textDraft.x / naturalSize.current.width) * 100}%`,
+            top: `${(textDraft.y / naturalSize.current.height) * 100}%`,
+            color: annotColor,
+            fontSize:
+              ANNOT_FONT_SIZE *
+              (window.innerWidth / naturalSize.current.width),
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onChange={(event) =>
+            setTextDraft({ ...textDraft, value: event.target.value })
+          }
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === "Enter") confirmText();
+            if (event.key === "Escape") setTextDraft(null);
+          }}
+        />
+      )}
+
+      {picking && picked && (
+        <div
+          className="pin-picker-bubble"
+          style={{
+            left: picked.screenX + 14,
+            top: picked.screenY + 14,
+          }}
+        >
+          <span
+            className="pin-picker-swatch"
+            style={{
+              background: rgbToHex(
+                picked.rgba.r,
+                picked.rgba.g,
+                picked.rgba.b,
+              ),
+            }}
+          />
+          <span className="pin-picker-hex">
+            {rgbToHex(picked.rgba.r, picked.rgba.g, picked.rgba.b)}
+          </span>
+          <span className="pin-picker-rgb">
+            {picked.rgba.r}, {picked.rgba.g}, {picked.rgba.b}
+          </span>
+        </div>
+      )}
+
+      {annotating && (
+        <div className="pin-annot-toolbar">
+          <button
+            type="button"
+            className={annotTool === "pencil" ? "active" : ""}
+            onClick={() => chooseAnnotTool("pencil")}
+          >
+            画笔
+          </button>
+          <button
+            type="button"
+            className={annotTool === "arrow" ? "active" : ""}
+            onClick={() => chooseAnnotTool("arrow")}
+          >
+            箭头
+          </button>
+          <button
+            type="button"
+            className={annotTool === "rect" ? "active" : ""}
+            onClick={() => chooseAnnotTool("rect")}
+          >
+            矩形
+          </button>
+          <button
+            type="button"
+            className={annotTool === "text" ? "active" : ""}
+            onClick={() => chooseAnnotTool("text")}
+          >
+            文字
+          </button>
+          <button
+            type="button"
+            className={annotTool === "eraser" ? "active" : ""}
+            onClick={() => chooseAnnotTool("eraser")}
+          >
+            橡皮
+          </button>
+          <button
+            type="button"
+            className={annotTool === "picker" ? "active" : ""}
+            onClick={() => chooseAnnotTool("picker")}
+          >
+            取色
+          </button>
+          <span className="pin-toolbar-sep" />
+          {COLORS.map((color) => (
+            <button
+              key={color}
+              type="button"
+              aria-label={color}
+              className={`pin-color-dot ${annotColor === color ? "active" : ""}`}
+              style={{ background: color }}
+              onClick={() => chooseAnnotColor(color)}
+            />
+          ))}
+          <span className="pin-toolbar-sep" />
+          <button type="button" onClick={undoAnnotation}>
+            撤销
+          </button>
+          <button type="button" className="active" onClick={toggleAnnotating}>
+            完成
+          </button>
+        </div>
       )}
 
       <div className={`pin-toolbar ${toolbarVisible ? "visible" : ""}`}>
