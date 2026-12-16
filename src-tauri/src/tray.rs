@@ -46,6 +46,10 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let capture_item = MenuItem::with_id(app, "capture", "立即截图", true, None::<&str>)?;
     let shelf_item = MenuItem::with_id(app, "shelf", "置物架", true, None::<&str>)?;
     let history_item = MenuItem::with_id(app, "history", "历史搜索", true, None::<&str>)?;
+    let pins_separator = PredefinedMenuItem::separator(app)?;
+    // Neutral label: the item toggles visibility, so the text reads both ways.
+    let toggle_pins_item =
+        MenuItem::with_id(app, "toggle-pins", "显示/隐藏所有贴图", true, None::<&str>)?;
     let tool_separator = PredefinedMenuItem::separator(app)?;
     let qr_item = MenuItem::with_id(app, "tool-qr", "二维码", true, None::<&str>)?;
     let batch_item = MenuItem::with_id(app, "tool-batch", "图片批处理", true, None::<&str>)?;
@@ -60,6 +64,8 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &capture_item,
             &shelf_item,
             &history_item,
+            &pins_separator,
+            &toggle_pins_item,
             &tool_separator,
             &qr_item,
             &batch_item,
@@ -79,6 +85,11 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "capture" => crate::start_capture(app),
             "shelf" => crate::open_shelf_window(app),
             "history" => crate::open_history_window(app),
+            "toggle-pins" => {
+                // Toggle every pin window; the label is neutral so it stays valid
+                // regardless of the resulting visibility.
+                let _ = crate::pin::toggle_pins(app.clone());
+            }
             "tool-qr" => crate::open_tools_window(app, "qr"),
             "tool-batch" => crate::open_tools_window(app, "batch"),
             "tool-ocr" => crate::open_tools_window(app, "ocr"),
