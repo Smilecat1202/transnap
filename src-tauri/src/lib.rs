@@ -689,6 +689,9 @@ pub fn run() {
                 eprintln!("[transnap] failed to build tray: {error}");
             }
 
+            // Rebuild pins that were open before the app quit.
+            pin::restore_pins(app.handle());
+
             // Launch at login. The plugin is given an `--autostart` argument so
             // the app can tell a login launch apart from a normal one and stay
             // silent in the tray rather than popping the main window.
@@ -753,6 +756,8 @@ pub fn run() {
             pin::get_pin_image,
             pin::close_pin,
             pin::toggle_pins,
+            pin::update_pin_state,
+            pin::get_pin_state,
             store::add_image_item,
             store::add_text_item,
             store::list_items,

@@ -1,7 +1,98 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+const PINS_DIR: &str = "pins";
+const PINS_FILE: &str = "pins.json";
+
+/// Persisted geometry and appearance of one pin window, so pins can be rebuilt
+/// after the app restarts. Coordinates and sizes are logical points.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedPin {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    /// Base (unzoomed, unrotated) logical size.
+    pub width: f64,
+    pub height: f64,
+    #[serde(default = "default_one")]
+    pub zoom: f64,
+    #[serde(default)]
+    pub rotation: f64,
+    #[serde(default = "default_one")]
+    pub opacity: f64,
+    #[serde(default)]
+    pub click_through: bool,
+}
+
+fn default_one() -> f64 {
+    1.0
+}
+
+fn pins_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join(PINS_DIR);
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir)
+}
+
+// Directory-based core of the persistence logic. Keeping these free of the
+// AppHandle makes the read/write/upsert/delete behaviour testable with a plain
+// temporary directory.
+fn load_from_dir(dir: &Path) -> Vec<PersistedPin> {
+    let Ok(bytes) = std::fs::read(dir.join(PINS_FILE)) else {
+        return Vec::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn write_to_dir(dir: &Path, records: &[PersistedPin]) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(records).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join(PINS_FILE), bytes).map_err(|error| error.to_string())
+}
+
+fn upsert_to_dir(dir: &Path, record: PersistedPin) -> Result<(), String> {
+    let mut records = load_from_dir(dir);
+    if let Some(existing) = records.iter_mut().find(|item| item.id == record.id) {
+        *existing = record;
+    } else {
+        records.push(record);
+    }
+    write_to_dir(dir, &records)
+}
+
+fn delete_from_dir(dir: &Path, id: &str) -> Result<(), String> {
+    let mut records = load_from_dir(dir);
+    records.retain(|item| item.id != id);
+    write_to_dir(dir, &records)?;
+    let _ = std::fs::remove_file(dir.join(format!("{id}.png")));
+    Ok(())
+}
+
+fn load_persisted(app: &AppHandle) -> Vec<PersistedPin> {
+    pins_dir(app)
+        .map(|dir| load_from_dir(&dir))
+        .unwrap_or_default()
+}
+
+/// Insert or replace one pin's metadata while preserving every other record.
+fn upsert_persisted(app: &AppHandle, record: PersistedPin) -> Result<(), String> {
+    let dir = pins_dir(app)?;
+    upsert_to_dir(&dir, record)
+}
+
+/// Remove one pin's metadata and its PNG file.
+fn delete_persisted(app: &AppHandle, id: &str) -> Result<(), String> {
+    let dir = pins_dir(app)?;
+    delete_from_dir(&dir, id)
+}
 
 /// Holds PNG bytes for pinned windows in memory. Pinned images never touch the
 /// disk; entries are removed when the pin window closes.
@@ -29,6 +120,15 @@ impl PinStore {
         let mut next = self.next_id.lock().expect("pin id lock poisoned");
         *next += 1;
         format!("pin-{next}")
+    }
+
+    /// Advance the counter past restored ids so newly created pins never collide
+    /// with windows rebuilt from disk.
+    fn ensure_next_id_at_least(&self, value: u64) {
+        let mut next = self.next_id.lock().expect("pin id lock poisoned");
+        if *next < value {
+            *next = value;
+        }
     }
 
     fn insert(&self, id: &str, png: Vec<u8>) {
@@ -82,10 +182,13 @@ pub fn pin_capture(
     width: f64,
     height: f64,
 ) -> Result<String, String> {
+    let base_width = width.max(40.0);
+    let base_height = height.max(40.0);
+
     let id = {
         let store = app.state::<PinStore>();
         let id = store.take_id();
-        store.insert(&id, png);
+        store.insert(&id, png.clone());
         id
     };
 
@@ -95,7 +198,7 @@ pub fn pin_capture(
         WebviewUrl::App(format!("index.html#/pin?id={id}").into()),
     )
     .position(x, y)
-    .inner_size(width.max(40.0), height.max(40.0))
+    .inner_size(base_width, base_height)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
@@ -104,6 +207,24 @@ pub fn pin_capture(
     .shadow(false)
     .build()
     .map_err(|error| error.to_string())?;
+
+    // Persist the PNG and its initial geometry so the pin survives restarts.
+    std::fs::write(pins_dir(&app)?.join(format!("{id}.png")), &png)
+        .map_err(|error| error.to_string())?;
+    upsert_persisted(
+        &app,
+        PersistedPin {
+            id: id.clone(),
+            x,
+            y,
+            width: base_width,
+            height: base_height,
+            zoom: 1.0,
+            rotation: 0.0,
+            opacity: 1.0,
+            click_through: false,
+        },
+    )?;
 
     // While pins are globally hidden, a freshly created pin must stay hidden too
     // so the visibility flag stays consistent with the actual windows.
@@ -146,19 +267,154 @@ pub fn get_pin_image(app: AppHandle, id: String) -> Result<Vec<u8>, String> {
         .ok_or_else(|| "pin image not found".to_string())
 }
 
-/// Close a pin window and drop its in-memory image.
+/// Persist the current appearance of a pin. The window position is read from
+/// the actual window so the saved geometry never drifts from what the user sees.
+/// Called after zoom/rotation/opacity changes and (debounced) after dragging.
+#[tauri::command]
+pub fn update_pin_state(
+    app: AppHandle,
+    id: String,
+    zoom: f64,
+    rotation: f64,
+    opacity: f64,
+    click_through: bool,
+) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(id.as_str()) else {
+        return Err("pin window not found".to_string());
+    };
+    let scale_factor = window.scale_factor().map_err(|error| error.to_string())?;
+    let position = window
+        .outer_position()
+        .map_err(|error| error.to_string())?
+        .to_logical(scale_factor);
+
+    let record = load_persisted(&app).into_iter().find(|item| item.id == id);
+    let (width, height) = record
+        .map(|item| (item.width, item.height))
+        .unwrap_or((40.0, 40.0));
+
+    upsert_persisted(
+        &app,
+        PersistedPin {
+            id,
+            x: position.x,
+            y: position.y,
+            width,
+            height,
+            zoom,
+            rotation,
+            opacity,
+            click_through,
+        },
+    )
+}
+
+/// Return the persisted appearance of a pin so a rebuilt window can restore its
+/// zoom/rotation/opacity instead of starting from defaults.
+#[tauri::command]
+pub fn get_pin_state(app: AppHandle, id: String) -> Option<PersistedPin> {
+    load_persisted(&app).into_iter().find(|item| item.id == id)
+}
+
+/// Rebuild every pin recorded on disk. Runs once during startup.
+pub fn restore_pins(app: &AppHandle) {
+    let records = load_persisted(app);
+    if records.is_empty() {
+        return;
+    }
+
+    let store = app.state::<PinStore>();
+    let mut highest = 0_u64;
+
+    for record in records {
+        // Track the numeric suffix to keep new ids from colliding.
+        if let Some(suffix) = record.id.strip_prefix("pin-")
+            && let Ok(number) = suffix.parse::<u64>()
+        {
+            highest = highest.max(number);
+        }
+
+        let Ok(png) = std::fs::read(
+            pins_dir(app)
+                .unwrap_or_default()
+                .join(format!("{}.png", record.id)),
+        ) else {
+            eprintln!("[transnap] missing pin image for {}, skipping", record.id);
+            continue;
+        };
+        store.insert(&record.id, png);
+
+        let built = WebviewWindowBuilder::new(
+            app,
+            record.id.as_str(),
+            WebviewUrl::App(format!("index.html#/pin?id={}", record.id).into()),
+        )
+        .position(record.x, record.y)
+        .inner_size(record.width, record.height)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(true)
+        .shadow(false)
+        .build();
+
+        match built {
+            Ok(window) => {
+                if record.click_through {
+                    let _ = window.set_ignore_cursor_events(true);
+                }
+                // The frontend applies zoom/rotation/opacity on mount and resizes
+                // the window accordingly.
+            }
+            Err(error) => eprintln!("[transnap] failed to restore pin {}: {error}", record.id),
+        }
+    }
+
+    store.ensure_next_id_at_least(highest);
+}
+
+/// Close a pin window, drop its in-memory image, and delete its persisted data.
 #[tauri::command]
 pub fn close_pin(app: AppHandle, id: String) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(id.as_str()) {
         let _ = window.close();
     }
     app.state::<PinStore>().remove(&id);
+    delete_persisted(&app, &id)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::PinStore;
+    use std::path::PathBuf;
+
+    use super::{PersistedPin, PinStore, delete_from_dir, load_from_dir, upsert_to_dir};
+
+    fn sample_pin(id: &str, x: f64, y: f64) -> PersistedPin {
+        PersistedPin {
+            id: id.to_string(),
+            x,
+            y,
+            width: 40.0,
+            height: 40.0,
+            zoom: 1.0,
+            rotation: 0.0,
+            opacity: 1.0,
+            click_through: false,
+        }
+    }
+
+    // Each test gets a fresh, uniquely named directory so runs never collide.
+    fn temp_pins_dir() -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock before unix epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("transnap-test-pins-{nanos}"));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
 
     #[test]
     fn ids_are_unique_and_sequential() {
@@ -192,5 +448,65 @@ mod tests {
         assert!(!store.are_pins_visible());
         store.set_pins_visible(true);
         assert!(store.are_pins_visible());
+    }
+
+    #[test]
+    fn upsert_and_load_persisted_pins() {
+        let dir = temp_pins_dir();
+        assert!(load_from_dir(&dir).is_empty());
+
+        upsert_to_dir(&dir, sample_pin("pin-1", 100.0, 200.0)).unwrap();
+        upsert_to_dir(&dir, sample_pin("pin-2", 300.0, 400.0)).unwrap();
+
+        let loaded = load_from_dir(&dir);
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].id, "pin-1");
+        assert_eq!(loaded[0].x, 100.0);
+
+        // Replacing an existing id must not add a duplicate.
+        upsert_to_dir(&dir, sample_pin("pin-1", 150.0, 250.0)).unwrap();
+        let reloaded = load_from_dir(&dir);
+        assert_eq!(reloaded.len(), 2);
+        let replaced = reloaded
+            .iter()
+            .find(|pin| pin.id == "pin-1")
+            .expect("pin-1 present");
+        assert_eq!(replaced.x, 150.0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_removes_metadata_and_png() {
+        let dir = temp_pins_dir();
+        upsert_to_dir(&dir, sample_pin("pin-1", 1.0, 1.0)).unwrap();
+        std::fs::write(dir.join("pin-1.png"), [9u8, 8, 7]).unwrap();
+        assert!(dir.join("pin-1.png").exists());
+
+        delete_from_dir(&dir, "pin-1").unwrap();
+        assert!(load_from_dir(&dir).is_empty());
+        assert!(!dir.join("pin-1.png").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deserializes_legacy_record_with_defaults() {
+        // An older record that omits zoom/rotation/opacity/clickThrough.
+        let json = r#"[{"id":"pin-9","x":10,"y":20,"width":100,"height":50}]"#;
+        let records: Vec<PersistedPin> = serde_json::from_str(json).expect("parse legacy");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].id, "pin-9");
+        assert_eq!(records[0].zoom, 1.0);
+        assert_eq!(records[0].opacity, 1.0);
+        assert_eq!(records[0].rotation, 0.0);
+        assert!(!records[0].click_through);
+    }
+
+    #[test]
+    fn serializes_with_camel_case_keys() {
+        let value = serde_json::to_value(sample_pin("pin-3", 1.0, 2.0)).expect("serialize");
+        assert!(value.get("clickThrough").is_some());
+        assert!(value.get("click_through").is_none());
     }
 }

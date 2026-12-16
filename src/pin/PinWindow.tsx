@@ -8,6 +8,13 @@ const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 4;
 const MIN_OPACITY = 0.15;
 
+interface SavedPinState {
+  zoom: number;
+  rotation: number;
+  opacity: number;
+  clickThrough: boolean;
+}
+
 function pinIdFromHash(): string {
   const query = window.location.hash.split("?")[1] ?? "";
   const params = new URLSearchParams(query);
@@ -24,6 +31,8 @@ export default function PinWindow() {
   const baseSize = useRef<{ width: number; height: number } | null>(null);
   const zoomRef = useRef(1);
   const rotationRef = useRef(0);
+  const opacityRef = useRef(1);
+  const clickThroughRef = useRef(false);
   const id = useRef(pinIdFromHash());
 
   const close = useCallback(async () => {
@@ -33,31 +42,6 @@ export default function PinWindow() {
     } else {
       await getCurrentWindow().close().catch(() => undefined);
     }
-  }, []);
-
-  // Load the pinned image once and remember the initial logical size.
-  useEffect(() => {
-    let createdUrl: string | null = null;
-    (async () => {
-      const win = getCurrentWindow();
-      const factor = await win.scaleFactor();
-      const physical = await win.innerSize();
-      baseSize.current = {
-        width: physical.width / factor,
-        height: physical.height / factor,
-      };
-
-      const bytes = await invoke<number[]>("get_pin_image", {
-        id: id.current,
-      });
-      const blob = new Blob([new Uint8Array(bytes)], { type: "image/png" });
-      createdUrl = URL.createObjectURL(blob);
-      setImageUrl(createdUrl);
-    })().catch(() => undefined);
-
-    return () => {
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
-    };
   }, []);
 
   // Resize the window to match the current zoom and rotation. At 90°/270° the
@@ -78,14 +62,94 @@ export default function PinWindow() {
     [],
   );
 
+  // Persist the current appearance; the backend reads the window position, so we
+  // only send the values tracked in refs. Failures are non-fatal: a missed save
+  // never blocks interaction.
+  const persistCurrent = useCallback(async () => {
+    await invoke("update_pin_state", {
+      id: id.current,
+      zoom: zoomRef.current,
+      rotation: rotationRef.current,
+      opacity: opacityRef.current,
+      clickThrough: clickThroughRef.current,
+    }).catch(() => undefined);
+  }, []);
+
+  // Load the pinned image once, remember the initial logical size, and—when the
+  // window was rebuilt from disk—restore its zoom/rotation/opacity.
+  useEffect(() => {
+    let createdUrl: string | null = null;
+    (async () => {
+      const win = getCurrentWindow();
+      const factor = await win.scaleFactor();
+      const physical = await win.innerSize();
+      baseSize.current = {
+        width: physical.width / factor,
+        height: physical.height / factor,
+      };
+
+      const saved = await invoke<SavedPinState | null>("get_pin_state", {
+        id: id.current,
+      }).catch(() => null);
+
+      if (saved) {
+        zoomRef.current = saved.zoom;
+        rotationRef.current = saved.rotation;
+        opacityRef.current = saved.opacity;
+        clickThroughRef.current = saved.clickThrough;
+        setZoom(saved.zoom);
+        setRotation(saved.rotation);
+        setOpacity(saved.opacity);
+        setClickThrough(saved.clickThrough);
+        if (saved.clickThrough) {
+          await win.setIgnoreCursorEvents(true).catch(() => undefined);
+        }
+        // Resize the rebuilt window to match the restored zoom and rotation.
+        await applyLayout(saved.zoom, saved.rotation);
+      }
+
+      const bytes = await invoke<number[]>("get_pin_image", {
+        id: id.current,
+      });
+      const blob = new Blob([new Uint8Array(bytes)], { type: "image/png" });
+      createdUrl = URL.createObjectURL(blob);
+      setImageUrl(createdUrl);
+    })().catch(() => undefined);
+
+    return () => {
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [applyLayout]);
+
+  // Save after dragging; onMoved fires continuously, so debounce the write until
+  // the user pauses or releases.
+  useEffect(() => {
+    const win = getCurrentWindow();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unlisten: (() => void) | undefined;
+    win.onMoved(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        void persistCurrent();
+      }, 400);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+      if (timer) clearTimeout(timer);
+    };
+  }, [persistCurrent]);
+
   const applyZoom = useCallback(
     async (nextZoom: number) => {
       const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom));
       zoomRef.current = clamped;
       setZoom(clamped);
       await applyLayout(clamped, rotationRef.current);
+      await persistCurrent();
     },
-    [applyLayout],
+    [applyLayout, persistCurrent],
   );
 
   const rotateBy = useCallback(
@@ -94,22 +158,30 @@ export default function PinWindow() {
       rotationRef.current = next;
       setRotation(next);
       await applyLayout(zoomRef.current, next);
+      await persistCurrent();
     },
-    [applyLayout],
+    [applyLayout, persistCurrent],
   );
 
-  const applyOpacity = useCallback((next: number) => {
-    const clamped = Math.min(1, Math.max(MIN_OPACITY, next));
-    setOpacity(clamped);
-  }, []);
+  const applyOpacity = useCallback(
+    (next: number) => {
+      const clamped = Math.min(1, Math.max(MIN_OPACITY, next));
+      opacityRef.current = clamped;
+      setOpacity(clamped);
+      void persistCurrent();
+    },
+    [persistCurrent],
+  );
 
   const toggleClickThrough = useCallback(async () => {
-    const next = !clickThrough;
+    const next = !clickThroughRef.current;
+    clickThroughRef.current = next;
     setClickThrough(next);
     await getCurrentWindow()
       .setIgnoreCursorEvents(next)
       .catch(() => undefined);
-  }, [clickThrough]);
+    await persistCurrent();
+  }, [persistCurrent]);
 
   // Keyboard: Esc closes, 1/2 rotate 90° (counter-clockwise/clockwise),
   // Cmd/Ctrl+T toggles click-through.
