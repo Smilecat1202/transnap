@@ -57,6 +57,7 @@
 | --- | --- | --- | --- | --- |
 | F12 | 贴图钉屏 | ✅ | P1 | 缩放、半透明、鼠标穿透 |
 | F11 | 屏幕置物架 | ✅ | P1 | 边缘卡片，单击复制、双击移除 |
+| — | 修复置物架点 × 无法隐藏 | ✅ | P1 | wry 的 set_visible 只对 WKWebView setHidden、不 orderOut NSWindow；新增 set_window_visible_native 在 macOS 直接 orderOut/orderFront 原生窗口，非 macOS 回退普通 show/hide |
 
 ### 图像与系统
 

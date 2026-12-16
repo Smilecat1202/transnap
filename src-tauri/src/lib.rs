@@ -351,21 +351,79 @@ fn cancel_capture(app: AppHandle) {
 #[tauri::command]
 fn toggle_shelf(app: AppHandle) {
     if let Some(window) = app.get_webview_window("shelf") {
-        if window.is_visible().unwrap_or(false) {
-            let _ = window.hide();
-        } else {
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
+        let visible = !window.is_visible().unwrap_or(false);
+        let _ = set_window_visible_native(app.clone(), "shelf".to_string(), visible);
         return;
     }
     open_shelf_window(&app);
 }
 
+/// Show or hide a window by driving the native window directly.
+///
+/// On macOS wry's `hide()` only calls `setHidden` on the WKWebView and never
+/// orders the NSWindow out, so a borderless transparent window (the shelf)
+/// stays on screen even though the hide command ran. Order the NSWindow
+/// out/front directly to make it actually disappear and reappear.
+#[tauri::command]
+fn set_window_visible_native(
+    app: AppHandle,
+    label: String,
+    visible: bool,
+) -> std::result::Result<(), String> {
+    let Some(window) = app.get_webview_window(&label) else {
+        return Err(format!("window {label} not found"));
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        window
+            .with_webview(move |webview| {
+                use objc2_app_kit::NSWindow;
+                unsafe {
+                    let ns_window = webview.ns_window() as *mut NSWindow;
+                    if let Some(ns_window) = ns_window.as_ref() {
+                        if visible {
+                            ns_window.orderFront(None);
+                        } else {
+                            ns_window.orderOut(None);
+                        }
+                    }
+                }
+            })
+            .map_err(|error| error.to_string())?;
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    if visible {
+        let _ = window.show();
+        let _ = window.set_focus();
+    } else {
+        let _ = window.hide();
+    }
+
+    Ok(())
+}
+
 /// Create the shelf window docked to the right edge of the primary monitor.
 pub(crate) fn open_shelf_window(app: &AppHandle) {
     if let Some(existing) = app.get_webview_window("shelf") {
-        let _ = existing.show();
+        // It may have been ordered out via the native command, so a plain
+        // webview show is not enough; bring the NSWindow back to the front.
+        #[cfg(target_os = "macos")]
+        let _ = existing.with_webview(|webview| {
+            use objc2_app_kit::NSWindow;
+            unsafe {
+                let ns_window = webview.ns_window() as *mut NSWindow;
+                if let Some(ns_window) = ns_window.as_ref() {
+                    ns_window.orderFront(None);
+                }
+            }
+        });
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = existing.show();
+            let _ = existing.set_focus();
+        }
         return;
     }
 
@@ -752,6 +810,7 @@ pub fn run() {
             update_shortcut,
             cancel_capture,
             toggle_shelf,
+            set_window_visible_native,
             pin::pin_capture,
             pin::get_pin_image,
             pin::close_pin,

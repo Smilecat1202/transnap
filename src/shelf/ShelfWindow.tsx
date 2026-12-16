@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./shelf.css";
 
 interface HistoryItem {
@@ -104,7 +103,7 @@ export default function ShelfWindow() {
   };
 
   const hideShelf = () => {
-    getCurrentWindow().hide();
+    invoke("set_window_visible_native", { label: "shelf", visible: false });
   };
 
   return (
