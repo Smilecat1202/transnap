@@ -26,6 +26,7 @@ import {
 } from "./selection";
 import type { HandleId, Point } from "./selection";
 import { rgbToHex, rgbToText, sampleRgba } from "./color";
+import { renderColorSwatchToPng } from "./colorSwatch";
 import {
   formatDistance,
   formatDelta,
@@ -975,6 +976,31 @@ export default function CaptureOverlay() {
     }
   }, [commitAnnotations, rect, meta, finish]);
 
+  // Pin the picked colour as a swatch card (block + hex) instead of only
+  // copying the hex string. The card is offset from the hotspot so it does not
+  // land under the magnifier.
+  const pinPickedColor = useCallback(async () => {
+    if (!pixelInfo || !meta) return;
+    try {
+      const card = await renderColorSwatchToPng(pixelInfo.r, pixelInfo.g, pixelInfo.b);
+      const pointer = lastPointerRef.current;
+      const baseX = (pointer ? meta.x + pointer.x : meta.x) + 12;
+      const baseY = (pointer ? meta.y + pointer.y : meta.y) + 12;
+      await invoke("pin_capture", {
+        png: Array.from(card.png),
+        x: baseX,
+        y: baseY,
+        width: card.width,
+        height: card.height,
+      });
+      hideMagnifier();
+      setPixelInfo(null);
+      setPhase("selected");
+    } catch (error) {
+      toast.error(`贴图失败：${String(error)}`);
+    }
+  }, [pixelInfo, meta, hideMagnifier]);
+
   // Keyboard: Esc cancels, Enter copies, arrows move (Shift resizes) 1 unit.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1392,7 +1418,21 @@ export default function CaptureOverlay() {
                     ? rgbToHex(pixelInfo.r, pixelInfo.g, pixelInfo.b)
                     : rgbToText(pixelInfo.r, pixelInfo.g, pixelInfo.b)}
                 </div>
-                <div className="mag-hint">C 复制颜色 · Shift 切换</div>
+                <div className="mag-hint">
+                  <span>C 复制颜色 · Shift 切换</span>
+                  <button
+                    type="button"
+                    className="mag-pin-btn"
+                    title="把这个颜色贴到屏幕上"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void pinPickedColor();
+                    }}
+                  >
+                    贴图
+                  </button>
+                </div>
               </>
             )}
           </div>

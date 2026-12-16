@@ -217,8 +217,29 @@ body {
 
 .mag-hint {
   margin-top: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: #64748b;
   font-size: 10px;
+}
+
+.mag-pin-btn {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 5px;
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+  font-size: 10px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.mag-pin-btn:hover {
+  border-color: rgba(96, 165, 250, 0.8);
+  color: #f8fafc;
 }
 
 /* Centre crosshair marking the exact target pixel */
