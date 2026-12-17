@@ -58,10 +58,13 @@ pub struct ScreenMeta {
 }
 
 /// One captured screen: metadata plus the full-resolution raw RGBA frame.
+/// `png` is the same frame PNG-encoded once, so the overlay can display it via
+/// the reliable drawImage path instead of a full-frame putImageData.
 #[derive(Debug)]
 pub struct RawScreen {
     pub meta: ScreenMeta,
     pub rgba: Vec<u8>,
+    pub png: Vec<u8>,
 }
 
 /// Process-wide capture state. The pre-created overlay windows stay alive for
@@ -151,7 +154,11 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
 
         let image = monitor.capture_image().map_err(|e| e.to_string())?;
         let rgba = image.into_raw();
-        screens.push(RawScreen { meta, rgba });
+        screens.push(RawScreen {
+            meta,
+            rgba,
+            png: Vec::new(),
+        });
     }
 
     Ok(screens)
@@ -246,7 +253,11 @@ fn capture_screencapturekit_impl(excluded_window_ids: &[u32]) -> Result<Vec<RawS
             ));
         }
 
-        screens.push(RawScreen { meta, rgba });
+        screens.push(RawScreen {
+            meta,
+            rgba,
+            png: Vec::new(),
+        });
     }
 
     Ok(screens)
@@ -255,6 +266,13 @@ fn capture_screencapturekit_impl(excluded_window_ids: &[u32]) -> Result<Vec<RawS
 /// Parse a frame request path such as `/frame/2` into its screen index.
 pub fn parse_frame_index(path: &str) -> Option<usize> {
     path.strip_prefix("/frame/")
+        .and_then(|raw| raw.split('/').next())
+        .and_then(|raw| raw.parse::<usize>().ok())
+}
+
+/// Parse a PNG frame request such as `/framepng/2` into its screen index.
+pub fn parse_png_frame_index(path: &str) -> Option<usize> {
+    path.strip_prefix("/framepng/")
         .and_then(|raw| raw.split('/').next())
         .and_then(|raw| raw.parse::<usize>().ok())
 }

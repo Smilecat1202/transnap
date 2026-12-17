@@ -927,26 +927,41 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(shortcut_plugin)
-        // Serve raw RGBA frames to each overlay window without JSON encoding.
+        // Serve frames to each overlay window. `/frame/{n}` returns raw RGBA for
+        // pixel work; `/framepng/{n}` returns a PNG for the drawImage background.
         .register_uri_scheme_protocol("transnap-frame", |ctx, request| {
             let app = ctx.app_handle();
-            let builder = http::Response::builder()
-                .header("Content-Type", "application/octet-stream")
-                .header("Access-Control-Allow-Origin", "*");
+            let path = request.uri().path();
+            let want_png = path.starts_with("/framepng/");
+            let builder = http::Response::builder().header("Access-Control-Allow-Origin", "*");
 
-            let Some(index) = capture::parse_frame_index(request.uri().path()) else {
+            let parsed = if want_png {
+                capture::parse_png_frame_index(path)
+            } else {
+                capture::parse_frame_index(path)
+            };
+            let Some(index) = parsed else {
                 return builder.status(404).body(Vec::new()).unwrap();
             };
 
             let state = app.state::<capture::CaptureState>();
             let screens = state.screens.lock().unwrap_or_else(|e| e.into_inner());
-            match screens.get(index) {
-                Some(screen) => builder
+            let Some(screen) = screens.get(index) else {
+                return builder.status(404).body(Vec::new()).unwrap();
+            };
+
+            if want_png {
+                builder
+                    .header("Content-Type", "image/png")
+                    .body(screen.png.clone())
+                    .unwrap()
+            } else {
+                builder
+                    .header("Content-Type", "application/octet-stream")
                     .header("X-Frame-Width", screen.meta.physical_width.to_string())
                     .header("X-Frame-Height", screen.meta.physical_height.to_string())
                     .body(screen.rgba.clone())
-                    .unwrap(),
-                None => builder.status(404).body(Vec::new()).unwrap(),
+                    .unwrap()
             }
         })
         .manage(pin::PinStore::default())
@@ -1355,8 +1370,7 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
             unsafe {
                 let ns_window = webview.ns_window() as *mut NSWindow;
                 let ns_window = &*ns_window;
-                // Float above the menu bar (24) and Dock (20) so the entire
-                // screen, including both, is covered and frozen.
+                // Above the menu bar and Dock so the overlay covers everything.
                 ns_window.setLevel(NSScreenSaverWindowLevel);
                 ns_window.setCollectionBehavior(
                     NSWindowCollectionBehavior::CanJoinAllSpaces
@@ -1452,6 +1466,20 @@ fn spawn_watchdog(app: AppHandle, generation: u64) {
 /// hotkey callback never blocks the UI; once ready, every pre-created overlay
 /// window is shown. Each window renders only its own screen, so multi-display
 /// setups work without a single cross-screen window.
+/// PNG-encode one raw RGBA frame. Runs on the capture worker thread so the
+/// cost is paid before `capture-ready`, keeping the webview's drawImage path
+/// fast and avoiding a full-frame putImageData compositing failure.
+fn encode_frame_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder;
+    use image::codecs::png::PngEncoder;
+
+    let mut buf = Vec::new();
+    PngEncoder::new(&mut buf)
+        .write_image(rgba, width, height, image::ExtendedColorType::Rgba8)
+        .map_err(|error| error.to_string())?;
+    Ok(buf)
+}
+
 pub(crate) fn start_capture(app: &AppHandle) {
     let state = app.state::<capture::CaptureState>();
     if state.active.lock().map(|active| *active).unwrap_or(false) {
@@ -1510,7 +1538,20 @@ pub(crate) fn start_capture(app: &AppHandle) {
         };
 
         match grab_result {
-            Ok(screens) => {
+            Ok(mut screens) => {
+                // Encode each frame to PNG here (worker thread) so the overlay can
+                // fetch and drawImage it directly; a failed encode is non-fatal.
+                for screen in &mut screens {
+                    match encode_frame_png(
+                        &screen.rgba,
+                        screen.meta.physical_width,
+                        screen.meta.physical_height,
+                    ) {
+                        Ok(png) => screen.png = png,
+                        Err(error) => eprintln!("[transnap] png encode failed: {error}"),
+                    }
+                }
+
                 let current = handle.state::<capture::CaptureState>();
                 if let Ok(mut stored) = current.screens.lock() {
                     *stored = screens;
@@ -1636,5 +1677,29 @@ mod tests {
             .timeout(std::time::Duration::from_secs(10))
             .build();
         assert!(client.is_ok(), "reqwest client should build with ring");
+    }
+
+    #[test]
+    fn encode_frame_png_roundtrip_writes_valid_png() {
+        let width = 4u32;
+        let height = 2u32;
+        // Two solid rows: red then green, fully opaque.
+        let mut rgba = Vec::new();
+        for _ in 0..width {
+            rgba.extend_from_slice(&[255, 0, 0, 255]);
+        }
+        for _ in 0..width {
+            rgba.extend_from_slice(&[0, 255, 0, 255]);
+        }
+        let png = super::encode_frame_png(&rgba, width, height).expect("encodes");
+        assert!(png.starts_with(&[0x89, 0x50, 0x4E, 0x47]), "png signature");
+
+        // Decode back and confirm the pixels survive the round trip.
+        let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .expect("decodes")
+            .to_rgba8();
+        assert_eq!(decoded.dimensions(), (width, height));
+        assert_eq!(decoded.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        assert_eq!(decoded.get_pixel(0, 1).0, [0, 255, 0, 255]);
     }
 }

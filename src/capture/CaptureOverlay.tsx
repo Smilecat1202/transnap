@@ -344,9 +344,30 @@ export default function CaptureOverlay() {
   // exist during the loading phase, so drawing happens after React commits.
   useEffect(() => {
     if (phase !== "selecting" && phase !== "selected") return;
-    const data = frameData.current;
-    if (!data) return;
-    bgCanvasRef.current?.getContext("2d")?.putImageData(data, 0, 0);
+    const canvas = bgCanvasRef.current;
+    const currentMeta = meta;
+    if (!frameData.current || !canvas || !currentMeta) return;
+
+    let cancelled = false;
+    (async () => {
+      // The PNG is encoded on the Rust worker thread before capture-ready, so
+      // the webview only fetches, builds a bitmap and draws it — no expensive
+      // in-page PNG compression, and no full-frame putImageData.
+      const pngUrl = currentMeta.frameUrl.replace("/frame/", "/framepng/");
+      const response = await fetch(pngUrl);
+      const blob = await response.blob();
+      const bitmap = await createImageBitmap(blob);
+      if (cancelled) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [phase, meta]);
 
   // Keep the ref in lockstep so pointer handlers always read the current rect.
