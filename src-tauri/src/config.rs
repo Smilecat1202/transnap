@@ -98,15 +98,41 @@ pub fn load(app: &AppHandle) -> AppSettings {
     let Ok(path) = settings_path(app) else {
         return AppSettings::default();
     };
-    let Ok(bytes) = std::fs::read(path) else {
+    let Ok(bytes) = std::fs::read(&path) else {
+        // A missing file on first launch is expected, so stay silent here.
         return AppSettings::default();
     };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    match serde_json::from_slice::<AppSettings>(&bytes) {
+        Ok(settings) => settings,
+        Err(error) => {
+            // Never fall back silently: a corrupted file would otherwise look
+            // exactly like the shortcuts "resetting themselves" to defaults.
+            eprintln!("[transnap] settings.json 解析失败，已回退默认设置（文件可能损坏）: {error}");
+            AppSettings::default()
+        }
+    }
 }
 
-/// Persist settings as JSON inside the app config directory.
+/// Persist settings atomically inside the app config directory.
+///
+/// The bytes are first written to a temporary file in the same directory and
+/// then renamed over the target. A same-directory rename is atomic, so a crash
+/// or a full disk can never leave a half-written `settings.json` (which the
+/// next launch would parse and silently reset to defaults).
 pub fn save(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
     let path = settings_path(app)?;
     let bytes = serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?;
-    std::fs::write(path, bytes).map_err(|error| error.to_string())
+
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(SETTINGS_FILE);
+    let tmp_path = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+
+    std::fs::write(&tmp_path, &bytes).map_err(|error| error.to_string())?;
+    std::fs::rename(&tmp_path, &path).map_err(|error| {
+        let _ = std::fs::remove_file(&tmp_path);
+        error.to_string()
+    })?;
+    Ok(())
 }
