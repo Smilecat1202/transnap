@@ -1,160 +1,375 @@
+/* ============================================================
+   Shelf — a Liquid Glass edge rail. Uses the shared design tokens
+   (theme.css) so it follows light/dark and matches every other surface.
+   ============================================================ */
+
 .shelf-root {
   display: flex;
   flex-direction: column;
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  background: rgba(24, 24, 27, 0.86);
-  backdrop-filter: blur(18px);
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.38);
-  color: #f2f2f7;
+  border-radius: var(--radius-window);
+  color: var(--tn-text);
+  background: var(--glass-bg);
+  backdrop-filter:
+    blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    var(--glass-lift),
+    inset 0 0 0 0.5px var(--glass-hairline),
+    inset 0 1px 0 var(--glass-rim-top);
 }
+
+/* ---------- Header ---------- */
 
 .shelf-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px 8px;
+  padding: 12px 12px 6px;
   flex-shrink: 0;
 }
 
 .shelf-title {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-  color: #d1d1d6;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
 .shelf-hide {
   width: 24px;
   height: 24px;
   border: none;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
-  color: #c7c7cc;
+  color: var(--tn-muted);
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .shelf-hide:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--control-bg);
+  color: var(--tn-text);
 }
+
+.shelf-hide:focus-visible {
+  outline: 2px solid var(--tn-accent);
+  outline-offset: 1px;
+}
+
+/* ---------- Type filter (segmented) ---------- */
+
+.shelf-filters {
+  display: flex;
+  gap: 4px;
+  margin: 2px 12px 10px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+  flex-shrink: 0;
+}
+
+.shelf-filters button {
+  flex: 1;
+  height: 26px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--tn-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.shelf-filters button.active {
+  background: var(--card-bg);
+  color: var(--tn-text);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.16);
+}
+
+.shelf-filters button:focus-visible {
+  outline: 2px solid var(--tn-accent);
+  outline-offset: 1px;
+}
+
+/* ---------- List ---------- */
 
 .shelf-list {
   flex: 1;
   overflow-y: auto;
-  padding: 2px 10px 12px;
+  padding: 0 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  scroll-behavior: smooth;
 }
 
 .shelf-list::-webkit-scrollbar {
   width: 5px;
 }
 
+.shelf-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 .shelf-list::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--track-off);
   border-radius: 4px;
 }
 
-.shelf-empty {
-  margin-top: 40px;
-  padding: 0 8px;
-  text-align: center;
-  font-size: 12px;
-  line-height: 1.9;
-  color: #8e8e93;
+.shelf-list::-webkit-scrollbar-thumb:hover {
+  background: var(--tn-muted);
 }
 
-.shelf-card {
+/* ---------- Card base ---------- */
+
+.s-card {
   position: relative;
-  /* Keep each card at its natural height; otherwise flex shrinks the long list
-     into thin lines and the list can never scroll. */
   flex-shrink: 0;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
   overflow: hidden;
   cursor: pointer;
-  transition: background 0.15s ease, transform 0.15s ease;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  animation: s-card-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
-.shelf-card:hover {
-  background: rgba(255, 255, 255, 0.12);
-  transform: translateY(-1px);
+.s-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--tn-accent);
+  box-shadow: var(--card-lift);
 }
 
-.shelf-card-thumb {
+.s-card.is-pinned {
+  border-color: var(--tn-accent);
+  box-shadow:
+    0 0 0 1px var(--tn-accent-soft),
+    var(--card-lift);
+}
+
+@keyframes s-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---------- Image card ---------- */
+
+.s-thumb {
+  position: relative;
+  width: 100%;
+  height: 132px;
+  background: #0f172a;
+}
+
+.s-thumb-img {
   display: block;
   width: 100%;
-  height: 110px;
+  height: 100%;
   object-fit: cover;
-  background: #1c1c1e;
 }
 
-.shelf-card-thumb.placeholder {
+.s-thumb-loading {
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  color: #8e8e93;
+  color: var(--tn-muted);
 }
 
-.shelf-card-text {
-  padding: 10px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #e5e5ea;
+/* ---------- Text card ---------- */
+
+.s-text-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px 0;
+}
+
+.s-kind-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--tn-accent);
+  background: var(--tn-accent-soft);
+  border-radius: 6px;
+  padding: 2px 8px;
+}
+
+.s-color-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.s-color-chip i {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+}
+
+.s-mono {
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.s-text-body {
+  padding: 8px 10px 2px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--tn-text);
   max-height: 96px;
   overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.shelf-card-meta {
+/* ---------- Card footer ---------- */
+
+.s-card-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 9px;
+  padding: 8px 10px;
 }
 
-.shelf-card-time {
+.s-foot-time {
   font-size: 11px;
-  color: #8e8e93;
+  color: var(--tn-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.shelf-pin {
-  width: 22px;
-  height: 22px;
+/* ---------- Favorite button ---------- */
+
+.s-fav {
+  flex: none;
+  width: 24px;
+  height: 24px;
   border: none;
-  border-radius: 5px;
+  border-radius: 7px;
   background: transparent;
-  color: #aeaeb2;
-  font-size: 13px;
+  color: var(--tn-muted);
+  font-size: 14px;
+  line-height: 1;
   cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    transform 0.15s ease;
 }
 
-.shelf-pin:hover {
-  background: rgba(255, 255, 255, 0.12);
+.s-fav:hover {
+  background: var(--control-bg);
+  transform: scale(1.08);
 }
 
-.shelf-pin.active {
-  color: #fbbf24;
+.s-fav.active,
+.s-card.is-pinned .s-fav {
+  color: #f5b731;
 }
 
-.shelf-copied {
+/* Floating over a thumbnail: dark blurred chip so it reads on any photo. */
+.s-fav-float {
   position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.55);
-  font-size: 13px;
+  top: 8px;
+  right: 8px;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(8px);
+  color: #fff;
+}
+
+.s-fav-float:hover {
+  background: rgba(15, 23, 42, 0.75);
+}
+
+.s-fav:focus-visible {
+  outline: 2px solid var(--tn-accent);
+  outline-offset: 1px;
+}
+
+/* ---------- Copy feedback (light, non-blocking) ---------- */
+
+.s-copied-pill {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 11.5px;
   font-weight: 600;
-  color: #ffffff;
+  white-space: nowrap;
   pointer-events: none;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.3);
+  animation: s-pill-in 0.2s ease both;
+}
+
+@keyframes s-pill-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* ---------- Empty state ---------- */
+
+.shelf-empty {
+  margin-top: 56px;
+  padding: 0 18px;
+  text-align: center;
+}
+
+.shelf-empty-glyph {
+  margin: 0 0 14px;
+  font-size: 30px;
+  color: var(--tn-accent);
+  opacity: 0.85;
+}
+
+.shelf-empty-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--tn-text);
+}
+
+.shelf-empty-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--tn-muted);
 }
