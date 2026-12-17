@@ -212,36 +212,6 @@ fn update_native_frame_layer(
     }
 }
 
-/// Push each captured still frame to its overlay's native frame view. All view
-/// work is scheduled on the main thread where AppKit requires it.
-#[cfg(target_os = "macos")]
-fn apply_native_frames(
-    app: &AppHandle,
-    frames: Vec<(
-        usize,
-        screencapturekit::screenshot_manager::CGImage,
-        objc2_foundation::NSSize,
-    )>,
-) {
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        let windows = handle.webview_windows();
-        for (index, cg_image, size) in frames {
-            let label = format!("capture-{index}");
-            let Some(window) = windows.get(label.as_str()) else {
-                continue;
-            };
-            let result = window.with_webview(move |webview| {
-                let ns_window_ptr = webview.ns_window() as *mut objc2_app_kit::NSWindow;
-                if let Some(ns_window) = unsafe { ns_window_ptr.as_ref() } {
-                    update_native_frame_layer(ns_window, &cg_image, size);
-                }
-            });
-            let _ = result;
-        }
-    });
-}
-
 /// Keyboard event forwarded from the native overlay monitor, mirroring the
 /// fields of the DOM `KeyboardEvent` the capture page listens for.
 #[cfg(target_os = "macos")]
@@ -1860,11 +1830,6 @@ pub(crate) fn start_capture(app: &AppHandle) {
         *active = true;
     }
 
-    // Activate the app before ordering the overlays in, otherwise AppKit keeps
-    // the borderless windows from becoming key and the WebView gets no keys.
-    #[cfg(target_os = "macos")]
-    let _ = app.run_on_main_thread(activate_app);
-
     let generation = state
         .generation
         .lock()
@@ -1877,128 +1842,186 @@ pub(crate) fn start_capture(app: &AppHandle) {
     // Safety net: never leave the full-screen overlays (and input lock) stuck.
     spawn_watchdog(app.clone(), generation);
 
-    // Keep the system menu bar and Dock visible: the overlays never hide the
-    // surrounding desktop UI. The focus monitor makes each overlay key as the
-    // pointer enters its screen.
+    // The focus monitor makes each overlay key as the pointer enters its screen.
     install_capture_focus_monitor(app);
 
-    // Order the pre-created overlays in immediately (showing a hidden window is
-    // sub-millisecond). Their loading mask gives instant feedback while the
-    // frames are grabbed in the background, instead of making the user wait for
-    // the capture before anything appears.
-    let overlay_window_ids = show_capture_overlays(app);
-
+    // The overlays stay hidden until the grab finishes. This guarantees the
+    // frozen frame is the screen at the moment the hotkey was pressed (no
+    // loading mask shown first, no stale frames), and lets the window appear
+    // already carrying its frame — with no entrance animation or black flash.
     let handle = app.clone();
     std::thread::spawn(move || {
-        // Grab with the overlay windows already on screen. ScreenCaptureKit
-        // excludes them; the xcap fallback hides them first so the frames still
-        // contain every other on-screen window — including the settings window.
         let grab_result = {
             #[cfg(target_os = "macos")]
             {
-                match capture::capture_with_screencapturekit(&overlay_window_ids) {
+                match capture::capture_with_screencapturekit() {
                     Ok(screens) => Ok(screens),
                     Err(error) => {
                         eprintln!("[transnap] ScreenCaptureKit failed, xcap fallback: {error}");
-                        hide_capture_overlays(&handle);
-                        let result = capture::capture_with_xcap();
-                        let _ = show_capture_overlays(&handle);
-                        result
+                        capture::capture_with_xcap()
                     }
                 }
             }
             #[cfg(not(target_os = "macos"))]
             {
-                let _ = overlay_window_ids;
                 capture::capture_with_xcap()
             }
         };
 
         match grab_result {
             Ok(mut screens) => {
-                // Encode each frame to PNG here (worker thread) so the overlay can
-                // fetch and drawImage it directly; a failed encode is non-fatal.
+                // Only the web-canvas fallback (native_frame=false, i.e. xcap on
+                // Windows or the macOS SCK-failure fallback) needs a PNG: the web
+                // view draws it as its background. The native-frame path (macOS
+                // SCK) keeps the web canvas transparent and never fetches it, so
+                // encoding those frames is pure waste — 4K PNGs cost multiple
+                // seconds and would delay the overlay for no benefit. A failed
+                // encode is non-fatal.
                 for screen in &mut screens {
-                    match encode_frame_png(
+                    if screen.meta.native_frame {
+                        continue;
+                    }
+                    if let Err(error) = encode_frame_png(
                         &screen.rgba,
                         screen.meta.physical_width,
                         screen.meta.physical_height,
-                    ) {
-                        Ok(png) => screen.png = png,
-                        Err(error) => eprintln!("[transnap] png encode failed: {error}"),
+                    )
+                    .map(|png| screen.png = png)
+                    {
+                        eprintln!("[transnap] png encode failed: {error}");
                     }
                 }
-
-                // Gather the native still frames (cheap retain) before moving the
-                // screens into app state, then push them to the opaque frame views.
-                let native_frames: Vec<(
-                    usize,
-                    screencapturekit::screenshot_manager::CGImage,
-                    objc2_foundation::NSSize,
-                )> = screens
-                    .iter()
-                    .filter_map(|screen| {
-                        screen.cg_image.as_ref().map(|image| {
-                            (
-                                screen.meta.index,
-                                image.clone(),
-                                objc2_foundation::NSSize::new(
-                                    screen.meta.logical_width as f64,
-                                    screen.meta.logical_height as f64,
-                                ),
-                            )
-                        })
-                    })
-                    .collect();
 
                 let current = handle.state::<capture::CaptureState>();
                 if let Ok(mut stored) = current.screens.lock() {
                     *stored = screens;
                 }
 
-                apply_native_frames(&handle, native_frames);
-
-                // WKWebView resets NSCursor while the windows become key: push the
-                // crosshair now and again after the transition settles.
-                set_crosshair_cursor(&handle);
-                let delayed = handle.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(300));
-                    set_crosshair_cursor(&delayed);
-                });
+                // Main thread: present the overlays. On macOS the native frames
+                // are loaded into the still-hidden windows first, then they are
+                // ordered in without animation so they appear complete.
+                #[cfg(target_os = "macos")]
+                {
+                    // Gather the native still frames (cheap retain) before moving
+                    // the screens into app state.
+                    let native_frames: Vec<(
+                        usize,
+                        screencapturekit::screenshot_manager::CGImage,
+                        objc2_foundation::NSSize,
+                    )> = current
+                        .screens
+                        .lock()
+                        .iter()
+                        .flat_map(|stored| stored.iter())
+                        .filter_map(|screen| {
+                            screen.cg_image.as_ref().map(|image| {
+                                (
+                                    screen.meta.index,
+                                    image.clone(),
+                                    objc2_foundation::NSSize::new(
+                                        screen.meta.logical_width as f64,
+                                        screen.meta.logical_height as f64,
+                                    ),
+                                )
+                            })
+                        })
+                        .collect();
+                    present_capture_overlays(&handle, native_frames);
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    present_capture_overlays(&handle);
+                }
 
                 let _ = handle.emit("capture-ready", ());
             }
             Err(error) => {
                 eprintln!("[transnap] capture failed: {error}");
-                // Reset the session and take the already-visible overlays down.
                 dismiss_capture(&handle);
             }
         }
     });
 }
 
-/// Hide every overlay window. Used before the xcap fallback grab so the
-/// loading masks are not frozen into the frame.
-fn hide_capture_overlays(app: &AppHandle) {
-    for (label, window) in app.webview_windows() {
-        if label.starts_with("capture-") {
-            let _ = window.hide();
+/// On the main thread: load the freshly grabbed frames into the (still hidden)
+/// overlay windows, then order them in with animation disabled. Because the
+/// frame is already in place when the window appears, there is no loading mask,
+/// no black entrance flash and no fade/slide.
+#[cfg(target_os = "macos")]
+fn present_capture_overlays(
+    app: &AppHandle,
+    frames: Vec<(
+        usize,
+        screencapturekit::screenshot_manager::CGImage,
+        objc2_foundation::NSSize,
+    )>,
+) {
+    use objc2_app_kit::{NSWindow, NSWindowAnimationBehavior};
+
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let windows = handle.webview_windows();
+
+        // 1) Load each frame into its hidden window's native frame view.
+        for (index, cg_image, size) in &frames {
+            let label = format!("capture-{index}");
+            let Some(window) = windows.get(label.as_str()) else {
+                eprintln!("[transnap] present: missing window {label}");
+                continue;
+            };
+            // Clone the retained frame so the 'static webview closure owns it.
+            let frame_image = cg_image.clone();
+            let frame_size = *size;
+            let result = window.with_webview(move |webview| {
+                let ns_window_ptr = webview.ns_window() as *mut NSWindow;
+                if let Some(ns_window) = unsafe { ns_window_ptr.as_ref() } {
+                    update_native_frame_layer(ns_window, &frame_image, frame_size);
+                }
+            });
+            if result.is_err() {
+                eprintln!("[transnap] present: frame load {label} ok={result:?}");
+            }
         }
-    }
+
+        // 2) Re-anchor and order the windows in, animation disabled.
+        let monitors = xcap::Monitor::all().unwrap_or_default();
+        for (label, window) in &windows {
+            if !label.starts_with("capture-") {
+                continue;
+            }
+            if let Some(index) = label
+                .strip_prefix("capture-")
+                .and_then(|suffix| suffix.parse::<usize>().ok())
+                && let Some(monitor) = monitors.get(index)
+                && let (Ok(monitor_x), Ok(monitor_y)) = (monitor.x(), monitor.y())
+            {
+                let _ = window.set_position(tauri::LogicalPosition::new(
+                    monitor_x as f64,
+                    monitor_y as f64,
+                ));
+            }
+            let result = window.with_webview(move |webview| {
+                let ns_window_ptr = webview.ns_window() as *mut NSWindow;
+                if let Some(ns_window) = unsafe { ns_window_ptr.as_ref() } {
+                    ns_window.setAnimationBehavior(NSWindowAnimationBehavior::None);
+                    activate_app();
+                    ns_window.makeKeyAndOrderFront(None);
+                }
+            });
+            if result.is_err() {
+                eprintln!("[transnap] present: order-in {label} ok={result:?}");
+            }
+        }
+
+        set_crosshair_cursor(&handle);
+    });
 }
 
-/// Immediately show every pre-created overlay window and, on macOS, return its
-/// window number so the grab can exclude the loading masks. Returns an empty
-/// list on non-macOS platforms.
-fn show_capture_overlays(app: &AppHandle) -> Vec<u32> {
-    let mut window_numbers: Vec<u32> = Vec::new();
-
-    // A hidden overlay can be parked off-screen instead of keeping its
-    // build-time position, so re-anchor each window to its monitor origin
-    // before ordering it back in. Labels follow the monitor enumeration order.
+/// Non-macOS: re-anchor and show the pre-created overlay windows once the grab
+/// is stored, so they never appear before the frame is ready.
+#[cfg(not(target_os = "macos"))]
+fn present_capture_overlays(app: &AppHandle) {
     let monitors = xcap::Monitor::all().unwrap_or_default();
-
     for (label, window) in app.webview_windows() {
         if !label.starts_with("capture-") {
             continue;
@@ -2009,10 +2032,6 @@ fn show_capture_overlays(app: &AppHandle) -> Vec<u32> {
             && let Some(monitor) = monitors.get(index)
             && let (Ok(monitor_x), Ok(monitor_y)) = (monitor.x(), monitor.y())
         {
-            // xcap reports monitor origin in logical points (e.g. a display to
-            // the left starts at x=-1920), not physical pixels. Wrapping it in a
-            // PhysicalPosition would make Tauri divide by the scale factor again
-            // and shift the window half a screen, so use a LogicalPosition.
             let _ = window.set_position(tauri::LogicalPosition::new(
                 monitor_x as f64,
                 monitor_y as f64,
@@ -2020,54 +2039,7 @@ fn show_capture_overlays(app: &AppHandle) -> Vec<u32> {
         }
         let _ = window.show();
         let _ = window.set_focus();
-
-        #[cfg(target_os = "macos")]
-        {
-            let number = std::sync::Arc::new(std::sync::Mutex::new(0isize));
-            let number_in_closure = number.clone();
-            let result = window.with_webview(move |webview| {
-                use objc2_app_kit::{NSView, NSWindow};
-                unsafe {
-                    let ns_window = webview.ns_window() as *mut NSWindow;
-                    if let Some(ns_window) = ns_window.as_ref() {
-                        if let Ok(mut guard) = number_in_closure.lock() {
-                            *guard = ns_window.windowNumber();
-                        }
-                        // This closure runs on the main thread. Make sure the app
-                        // is active and order this overlay in as the key window so
-                        // its WebView receives Enter/Esc and annotation keys.
-                        activate_app();
-                        ns_window.makeKeyAndOrderFront(None);
-                        // A hidden, transparent WKWebView does not re-commit its
-                        // layer when the window is ordered back in, which would
-                        // leave the loading mask invisible. Force a layout pass
-                        // and repaint across the whole view tree.
-                        if let Some(content) = ns_window.contentView() {
-                            let content: &NSView = &content;
-                            fn mark_for_redraw(view: &NSView) {
-                                view.setNeedsDisplay(true);
-                                for child in view.subviews() {
-                                    mark_for_redraw(&child);
-                                }
-                            }
-                            mark_for_redraw(content);
-                            content.setNeedsLayout(true);
-                            content.layoutSubtreeIfNeeded();
-                            content.displayIfNeeded();
-                        }
-                    }
-                }
-            });
-            if result.is_ok()
-                && let Ok(guard) = number.lock()
-                && *guard > 0
-            {
-                window_numbers.push(*guard as u32);
-            }
-        }
     }
-
-    window_numbers
 }
 
 #[cfg(test)]

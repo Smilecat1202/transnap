@@ -131,13 +131,13 @@ fn monitor_meta(monitor: &Monitor, index: usize) -> Result<ScreenMeta, String> {
 ///
 /// On macOS the modern ScreenCaptureKit path is preferred (single-shot, much
 /// faster), with the xcap/CGWindowList path kept as an automatic fallback.
-/// ScreenCaptureKit grab on macOS. The caller keeps the overlay windows on
-/// screen and passes their window numbers so they are excluded from the frame.
+/// ScreenCaptureKit grab on macOS. The overlay windows are still hidden when
+/// this runs, so every on-screen window is captured exactly as the user sees it
+/// at the moment the hotkey was pressed. A fresh `SCShareableContent` is queried
+/// each time (never a cached snapshot) so the frame can never be stale.
 #[cfg(target_os = "macos")]
-pub fn capture_with_screencapturekit(
-    excluded_window_ids: &[u32],
-) -> Result<Vec<RawScreen>, String> {
-    capture_screencapturekit_impl(excluded_window_ids)
+pub fn capture_with_screencapturekit() -> Result<Vec<RawScreen>, String> {
+    capture_screencapturekit_impl()
 }
 
 /// xcap/CGWindowList grab. Used on non-macOS platforms and as the macOS
@@ -176,57 +176,30 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
     Ok(screens)
 }
 
-/// Process-wide cache of the ScreenCaptureKit shareable-content query. It is
-/// expensive (~65 ms) and only changes when displays are added or removed, so we
-/// keep the first result and re-query only when a known display id is missing.
-#[cfg(target_os = "macos")]
-static SHAREABLE_CONTENT: std::sync::OnceLock<
-    std::sync::Mutex<Option<screencapturekit::shareable_content::SCShareableContent>>,
-> = std::sync::OnceLock::new();
-
 /// ScreenCaptureKit single-shot capture (macOS 14+). One CGImage per display,
 /// read straight into tightly packed RGBA with no stream lifecycle to manage.
+///
+/// A fresh `SCShareableContent` is queried on every call rather than cached, so
+/// the frames always reflect the screen at the instant the hotkey was pressed.
+/// The overlay windows are hidden until this returns, so nothing needs to be
+/// excluded and every on-screen window is frozen exactly as the user sees it.
 #[cfg(target_os = "macos")]
-fn capture_screencapturekit_impl(excluded_window_ids: &[u32]) -> Result<Vec<RawScreen>, String> {
+fn capture_screencapturekit_impl() -> Result<Vec<RawScreen>, String> {
     use screencapturekit::screenshot_manager::{CGImageExt, SCScreenshotManager};
     use screencapturekit::shareable_content::SCShareableContent;
-    use screencapturekit::shareable_content::window::SCWindow;
     use screencapturekit::stream::{
         configuration::SCStreamConfiguration, content_filter::SCContentFilter,
     };
-    use std::sync::Mutex;
 
     let monitors = Monitor::all().map_err(|e| e.to_string())?;
-    let display_ids: Vec<u32> = monitors
-        .iter()
-        .map(|monitor| monitor.id().map_err(|e| e.to_string()))
-        .collect::<Result<_, _>>()?;
 
-    let cache = SHAREABLE_CONTENT.get_or_init(|| Mutex::new(None));
-    let mut guard = cache.lock().map_err(|e| e.to_string())?;
+    // Always query the current shareable content; never reuse a stale snapshot.
+    let content = SCShareableContent::get().map_err(|e| e.to_string())?;
 
-    // Re-query when empty or when a current display is absent (hot-plug).
-    let needs_refresh = match guard.as_ref() {
-        None => true,
-        Some(content) => {
-            let displays = content.displays();
-            display_ids
-                .iter()
-                .any(|id| !displays.iter().any(|display| display.display_id() == *id))
-        }
-    };
-    if needs_refresh {
-        *guard = Some(SCShareableContent::get().map_err(|e| e.to_string())?);
-    }
-    let content = guard.as_ref().expect("shareable content populated above");
-
-    // The grab runs before the overlay windows are shown, so every on-screen
-    // window — including our own settings window — is captured as-is, freezing
-    // the whole screen exactly as the user sees it.
     let mut screens = Vec::with_capacity(monitors.len());
     for (index, monitor) in monitors.iter().enumerate() {
         let meta = monitor_meta(monitor, index)?;
-        let display_id = display_ids[index];
+        let display_id = monitor.id().map_err(|e| e.to_string())?;
 
         let displays = content.displays();
         let display = displays
@@ -234,18 +207,10 @@ fn capture_screencapturekit_impl(excluded_window_ids: &[u32]) -> Result<Vec<RawS
             .find(|candidate| candidate.display_id() == display_id)
             .ok_or_else(|| format!("display {display_id} not found in shareable content"))?;
 
-        // The overlay windows are already on screen for instant feedback, so
-        // exclude them from the grab; otherwise their loading mask would be
-        // frozen into the frame. Every other on-screen window is kept as-is.
-        let content_windows = content.windows();
-        let excluded: Vec<&SCWindow> = content_windows
-            .iter()
-            .filter(|window| excluded_window_ids.contains(&window.window_id()))
-            .collect();
-
+        // No windows are excluded: the overlays stay hidden until the grab ends.
         let filter = SCContentFilter::create()
             .with_display(display)
-            .with_excluding_windows(&excluded)
+            .with_excluding_windows(&[])
             .build()
             .map_err(|e| e.to_string())?;
 
@@ -503,7 +468,6 @@ fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, heigh
 #[tauri::command]
 pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
     use screencapturekit::shareable_content::SCShareableContent;
-    use std::sync::Mutex;
 
     let current_pid = std::process::id() as i32;
 
@@ -518,19 +482,11 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
         .and_then(|monitor| monitor.height().ok())
         .ok_or_else(|| "primary display not found".to_string())? as i32;
 
-    // Reuse the cached shareable content; populate it on first use. Pull the
-    // owned window list out while holding the lock, then release it.
-    let windows = {
-        let cache = SHAREABLE_CONTENT.get_or_init(|| Mutex::new(None));
-        let mut guard = cache.lock().map_err(|error| error.to_string())?;
-        if guard.is_none() {
-            *guard = Some(SCShareableContent::get().map_err(|error| error.to_string())?);
-        }
-        guard
-            .as_ref()
-            .expect("shareable content populated")
-            .windows()
-    };
+    // Query fresh shareable content (this runs once per session) so the window
+    // list and layer ordering are always current.
+    let windows = SCShareableContent::get()
+        .map_err(|error| error.to_string())?
+        .windows();
 
     let mut rects = Vec::new();
     for window in windows {
