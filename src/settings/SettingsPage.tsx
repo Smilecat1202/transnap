@@ -246,13 +246,20 @@ export default function SettingsPage() {
         toast.error("该快捷键已被其他功能占用");
         return;
       }
-      invoke("update_shortcut", { shortcut: captureShortcut })
-        .then(() => {
+      invoke<{ registered: boolean; message: string }>("update_shortcut", {
+        shortcut: captureShortcut,
+      })
+        .then((result) => {
+          // The choice is persisted regardless of whether it is live now.
           patch({ captureShortcut });
-          toast.success("截屏快捷键已更新");
+          if (result.registered) {
+            toast.success(result.message);
+          } else {
+            toast.info(result.message);
+          }
         })
         .catch((error) =>
-          toast.error(`快捷键设置失败，可能被系统或其他应用占用，请更换：${String(error)}`),
+          toast.error(`快捷键设置失败：${String(error)}`),
         );
     },
     [patch, settings],
@@ -268,14 +275,19 @@ export default function SettingsPage() {
         toast.error("该快捷键已被其他功能占用");
         return;
       }
-      invoke("update_history_shortcut", { shortcut: historyShortcut })
-        .then(() => {
+      invoke<{ registered: boolean; message: string }>(
+        "update_history_shortcut",
+        { shortcut: historyShortcut },
+      )
+        .then((result) => {
           patch({ historyShortcut });
-          toast.success("历史记录快捷键已更新");
+          if (result.registered) {
+            toast.success(result.message);
+          } else {
+            toast.info(result.message);
+          }
         })
-        .catch((error) =>
-          toast.error(`快捷键设置失败，可能被系统或其他应用占用，请更换：${String(error)}`),
-        );
+        .catch((error) => toast.error(`快捷键设置失败：${String(error)}`));
     },
     [patch, settings],
   );
@@ -290,14 +302,19 @@ export default function SettingsPage() {
         toast.error("该快捷键已被其他功能占用");
         return;
       }
-      invoke("update_plain_text_shortcut", { shortcut: plainTextShortcut })
-        .then(() => {
+      invoke<{ registered: boolean; message: string }>(
+        "update_plain_text_shortcut",
+        { shortcut: plainTextShortcut },
+      )
+        .then((result) => {
           patch({ plainTextShortcut });
-          toast.success("纯文本粘贴快捷键已更新");
+          if (result.registered) {
+            toast.success(result.message);
+          } else {
+            toast.info(result.message);
+          }
         })
-        .catch((error) =>
-          toast.error(`快捷键设置失败，可能被系统或其他应用占用，请更换：${String(error)}`),
-        );
+        .catch((error) => toast.error(`快捷键设置失败：${String(error)}`));
     },
     [patch, settings],
   );

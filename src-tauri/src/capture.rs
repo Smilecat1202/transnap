@@ -55,6 +55,10 @@ pub struct ScreenMeta {
     pub scale_factor: f64,
     pub is_primary: bool,
     pub frame_url: String,
+    /// True when the opaque native frame view shows the still image, so the web
+    /// canvas must stay transparent. False on the xcap fallback, where the page
+    /// has to paint the frame itself.
+    pub native_frame: bool,
 }
 
 /// One captured screen: metadata plus the full-resolution raw RGBA frame.
@@ -65,6 +69,11 @@ pub struct RawScreen {
     pub meta: ScreenMeta,
     pub rgba: Vec<u8>,
     pub png: Vec<u8>,
+    // The native still frame, kept so the overlay can show it through an opaque
+    // NSImageView instead of relying on a web canvas. Only populated on the
+    // ScreenCaptureKit path; the xcap fallback leaves it None.
+    #[cfg(target_os = "macos")]
+    pub cg_image: Option<screencapturekit::screenshot_manager::CGImage>,
 }
 
 /// Process-wide capture state. The pre-created overlay windows stay alive for
@@ -112,6 +121,7 @@ fn monitor_meta(monitor: &Monitor, index: usize) -> Result<ScreenMeta, String> {
         scale_factor,
         is_primary: monitor.is_primary().unwrap_or(false),
         frame_url: frame_url(index),
+        native_frame: false,
     })
 }
 
@@ -158,6 +168,8 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
             meta,
             rgba,
             png: Vec::new(),
+            #[cfg(target_os = "macos")]
+            cg_image: None,
         });
     }
 
@@ -253,10 +265,13 @@ fn capture_screencapturekit_impl(excluded_window_ids: &[u32]) -> Result<Vec<RawS
             ));
         }
 
+        let mut meta = meta;
+        meta.native_frame = true;
         screens.push(RawScreen {
             meta,
             rgba,
             png: Vec::new(),
+            cg_image: Some(image.clone()),
         });
     }
 
@@ -307,11 +322,16 @@ pub struct WindowRect {
     pub y: i32,
     pub width: u32,
     pub height: u32,
+    /// ScreenCaptureKit window layer (z-order). The frontend sorts descending so
+    /// the topmost window under the cursor wins, front and back alike.
+    pub layer: i32,
 }
 
 /// Axis-aligned rectangle in global logical coordinates used for the
 /// occlusion calculation. Coordinates are signed so multi-monitor setups with
-/// negative origins work without special cases.
+/// negative origins work without special cases. Only the xcap fallback needs
+/// this geometry; the ScreenCaptureKit path reads each window's real frame.
+#[cfg(not(target_os = "macos"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Rect {
     x: i32,
@@ -320,6 +340,7 @@ struct Rect {
     h: u32,
 }
 
+#[cfg(not(target_os = "macos"))]
 impl Rect {
     fn right(&self) -> i32 {
         self.x + self.w as i32
@@ -386,6 +407,7 @@ impl Rect {
 /// True when `candidate` has any area left after every higher window is
 /// subtracted. Windows returned by xcap are ordered front to back, so each
 /// previously accepted rectangle covers the candidate.
+#[cfg(not(target_os = "macos"))]
 fn is_any_part_visible(candidate: Rect, covered: &[Rect]) -> bool {
     let mut visible = vec![candidate];
     for blocker in covered {
@@ -403,6 +425,7 @@ fn is_any_part_visible(candidate: Rect, covered: &[Rect]) -> bool {
 /// True when `candidate` overlaps at least one physical display. xcap can list
 /// windows parked entirely outside every screen (e.g. moved off the top edge);
 /// they can never be seen or clicked, so they are not capture targets.
+#[cfg(not(target_os = "macos"))]
 fn intersects_any_screen(candidate: Rect, screens: &[Rect]) -> bool {
     screens.iter().any(|screen| candidate.intersects(screen))
 }
@@ -450,6 +473,7 @@ fn is_helper_owner(owner: &str) -> bool {
 /// 4. helper-process placeholder windows are excluded by owner;
 /// 5. tiny windows and wide, short strips (input candidate bars) are excluded;
 /// 6. windows outside every screen, or fully covered, are excluded separately.
+#[cfg(not(target_os = "macos"))]
 fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, height: u32) -> bool {
     if window.pid().unwrap_or(0) == current_pid {
         return false;
@@ -470,15 +494,94 @@ fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, heigh
     true
 }
 
-/// Enumerate visible, normal-level application windows so the frontend can
-/// highlight the window under the cursor without a round-trip per mouse move.
-/// Our own windows, system chrome, tiny/strip windows and windows fully hidden
-/// behind higher windows are filtered out.
+/// Enumerate on-screen application windows so the frontend can highlight the
+/// window under the cursor without a round-trip per mouse move. On macOS the
+/// list comes from ScreenCaptureKit, which reports each window's real frame and
+/// window layer; we sort by layer (stable, so same-layer windows keep the
+/// front-to-back order SCK returns) and never do rectangle occlusion math.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
+    use screencapturekit::shareable_content::SCShareableContent;
+    use std::sync::Mutex;
+
+    let current_pid = std::process::id() as i32;
+
+    // SCWindow.frame uses the CoreGraphics global space: origin at the primary
+    // display's bottom-left corner, y growing upward. The overlay works in the
+    // xcap/top-left space (primary top-left is the origin, y growing downward),
+    // so flip each window's y around the primary display's top edge.
+    let primary_height = Monitor::all()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .find(|monitor| monitor.is_primary().unwrap_or(false))
+        .and_then(|monitor| monitor.height().ok())
+        .ok_or_else(|| "primary display not found".to_string())? as i32;
+
+    // Reuse the cached shareable content; populate it on first use. Pull the
+    // owned window list out while holding the lock, then release it.
+    let windows = {
+        let cache = SHAREABLE_CONTENT.get_or_init(|| Mutex::new(None));
+        let mut guard = cache.lock().map_err(|error| error.to_string())?;
+        if guard.is_none() {
+            *guard = Some(SCShareableContent::get().map_err(|error| error.to_string())?);
+        }
+        guard
+            .as_ref()
+            .expect("shareable content populated")
+            .windows()
+    };
+
+    let mut rects = Vec::new();
+    for window in windows {
+        if !window.is_on_screen() {
+            continue;
+        }
+        let Some(app) = window.owning_application() else {
+            continue;
+        };
+        if app.process_id() == current_pid {
+            continue;
+        }
+        let owner = app.application_name();
+        if is_system_owner(&owner) || is_helper_owner(&owner) {
+            continue;
+        }
+        let frame = window.frame();
+        let width = frame.size.width as u32;
+        let height = frame.size.height as u32;
+        if width < MIN_WINDOW_EDGE || height < MIN_WINDOW_EDGE {
+            continue;
+        }
+        if height < STRIP_MAX_HEIGHT && width > STRIP_MIN_WIDTH {
+            continue;
+        }
+        // Window top edge in CoreGraphics (bottom-left) space, then flipped into
+        // the top-left space against the primary display's top edge.
+        let cg_top = frame.origin.y as i32 + height as i32;
+        rects.push(WindowRect {
+            x: frame.origin.x as i32,
+            y: primary_height - cg_top,
+            width,
+            height,
+            layer: window.window_layer(),
+        });
+    }
+
+    // Higher window layer is closer to the user. The sort is stable so windows
+    // sharing a layer keep SCK's front-to-back ordering.
+    rects.sort_by_key(|window| std::cmp::Reverse(window.layer));
+    Ok(rects)
+}
+
+/// Windows/other platforms: enumerate through xcap. Occlusion is still
+/// approximated with rectangle subtraction there; `layer` is reported as 0
+/// because xcap does not expose the platform window layer.
+#[cfg(not(target_os = "macos"))]
 #[tauri::command]
 pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
     let current_pid = std::process::id();
     let windows = xcap::Window::all().map_err(|error| error.to_string())?;
-    // Physical display geometry, used to drop windows parked off every screen.
     let monitors = xcap::Monitor::all().map_err(|error| error.to_string())?;
     let screens: Vec<Rect> = monitors
         .iter()
@@ -506,12 +609,9 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
             w: width,
             h: height,
         };
-        // A window entirely outside every display can never be seen or clicked.
         if !intersects_any_screen(candidate, &screens) {
             continue;
         }
-        // A window completely covered by higher windows cannot be seen or
-        // clicked, so it must never be offered for automatic detection.
         if !is_any_part_visible(candidate, &covered) {
             continue;
         }
@@ -521,6 +621,7 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
             y,
             width,
             height,
+            layer: 0,
         });
     }
 
@@ -552,120 +653,124 @@ mod tests {
         assert!(!windows.is_empty(), "expected at least one window");
     }
 
-    use super::{
-        Rect, intersects_any_screen, is_any_part_visible, is_eligible_window, is_helper_owner,
-        is_system_owner,
-    };
+    use super::{is_helper_owner, is_system_owner};
 
-    fn rect(x: i32, y: i32, w: u32, h: u32) -> Rect {
-        Rect { x, y, w, h }
-    }
+    // Occlusion geometry only exists on the xcap (non-macOS) path, so its
+    // tests live in a platform-gated submodule.
+    #[cfg(not(target_os = "macos"))]
+    mod occlusion {
+        use super::super::{Rect, intersects_any_screen, is_any_part_visible, is_eligible_window};
 
-    #[test]
-    fn subtract_disjoint_is_identity() {
-        let a = rect(0, 0, 100, 100);
-        let b = rect(200, 200, 50, 50);
-        assert_eq!(a.subtract(&b), vec![a]);
-    }
-
-    #[test]
-    fn subtract_full_cover_is_empty() {
-        let a = rect(0, 0, 100, 100);
-        let b = rect(0, 0, 100, 100);
-        assert!(a.subtract(&b).is_empty());
-        // A larger blocker also fully covers the smaller rectangle.
-        let b = rect(-20, -20, 200, 200);
-        assert!(a.subtract(&b).is_empty());
-    }
-
-    #[test]
-    fn subtract_partial_cover_preserves_area() {
-        let a = rect(0, 0, 100, 100);
-        let b = rect(50, 50, 100, 100); // covers the bottom-right quadrant
-        let pieces = a.subtract(&b);
-        let remaining: u32 = pieces.iter().map(|p| p.w * p.h).sum();
-        // 10000 total minus the 50x50 overlap.
-        assert_eq!(remaining, 10_000 - 2_500);
-    }
-
-    #[test]
-    fn fully_occluded_window_is_hidden() {
-        let candidate = rect(0, 0, 100, 100);
-        // Two blockers that together cover the whole candidate.
-        let covered = vec![rect(0, 0, 100, 50), rect(0, 50, 100, 50)];
-        assert!(!is_any_part_visible(candidate, &covered));
-    }
-
-    #[test]
-    fn partially_occluded_window_stays_visible() {
-        let candidate = rect(0, 0, 100, 100);
-        let covered = vec![rect(0, 0, 100, 80)];
-        assert!(is_any_part_visible(candidate, &covered));
-    }
-
-    #[test]
-    fn negative_origin_occlusion_works() {
-        // Multi-monitor windows can have negative coordinates.
-        let candidate = rect(-200, -100, 100, 100);
-        let blocker = rect(-200, -100, 100, 100);
-        assert!(!is_any_part_visible(candidate, &[blocker]));
-    }
-
-    #[test]
-    fn off_screen_window_is_rejected() {
-        // A window parked entirely above the displays (its bottom is still < 0).
-        let candidate = rect(0, -1060, 1280, 960);
-        let screens = vec![rect(0, 0, 1920, 1080), rect(-1920, 0, 1920, 1080)];
-        assert!(!intersects_any_screen(candidate, &screens));
-    }
-
-    #[test]
-    fn partially_on_screen_window_is_kept() {
-        // Overlapping the edge of a display by even a sliver keeps it eligible.
-        let candidate = rect(0, -40, 500, 200);
-        let screens = vec![rect(0, 0, 1920, 1080)];
-        assert!(intersects_any_screen(candidate, &screens));
-    }
-
-    #[test]
-    fn negative_screen_overlap_is_recognized() {
-        // A window on the left monitor uses negative coordinates.
-        let candidate = rect(-1855, 33, 326, 1029);
-        let screens = vec![rect(0, 0, 1920, 1080), rect(-1920, 0, 1920, 1080)];
-        assert!(intersects_any_screen(candidate, &screens));
-    }
-
-    #[test]
-    fn real_windows_survive_occlusion_filter() {
-        // Replay the full get_window_rects pipeline against the live window
-        // list. The filter must never wipe out every on-screen window.
-        let current_pid = std::process::id();
-        let windows = xcap::Window::all().expect("list windows");
-        let mut eligible = 0usize;
-        let mut accepted = 0usize;
-        let mut covered: Vec<Rect> = Vec::new();
-
-        for window in windows {
-            let (x, y, w, h) = (
-                window.x().unwrap(),
-                window.y().unwrap(),
-                window.width().unwrap(),
-                window.height().unwrap(),
-            );
-            if !is_eligible_window(&window, current_pid, w, h) {
-                continue;
-            }
-            eligible += 1;
-            let candidate = Rect { x, y, w, h };
-            if is_any_part_visible(candidate, &covered) {
-                covered.push(candidate);
-                accepted += 1;
-            }
+        fn rect(x: i32, y: i32, w: u32, h: u32) -> Rect {
+            Rect { x, y, w, h }
         }
-        println!("eligible={eligible} accepted-after-occlusion={accepted}");
-        assert!(eligible > 0, "expected eligible windows on the desktop");
-        assert!(accepted > 0, "occlusion filter must not hide every window");
-        assert!(accepted <= eligible);
+
+        #[test]
+        fn subtract_disjoint_is_identity() {
+            let a = rect(0, 0, 100, 100);
+            let b = rect(200, 200, 50, 50);
+            assert_eq!(a.subtract(&b), vec![a]);
+        }
+
+        #[test]
+        fn subtract_full_cover_is_empty() {
+            let a = rect(0, 0, 100, 100);
+            let b = rect(0, 0, 100, 100);
+            assert!(a.subtract(&b).is_empty());
+            // A larger blocker also fully covers the smaller rectangle.
+            let b = rect(-20, -20, 200, 200);
+            assert!(a.subtract(&b).is_empty());
+        }
+
+        #[test]
+        fn subtract_partial_cover_preserves_area() {
+            let a = rect(0, 0, 100, 100);
+            let b = rect(50, 50, 100, 100); // covers the bottom-right quadrant
+            let pieces = a.subtract(&b);
+            let remaining: u32 = pieces.iter().map(|p| p.w * p.h).sum();
+            // 10000 total minus the 50x50 overlap.
+            assert_eq!(remaining, 10_000 - 2_500);
+        }
+
+        #[test]
+        fn fully_occluded_window_is_hidden() {
+            let candidate = rect(0, 0, 100, 100);
+            // Two blockers that together cover the whole candidate.
+            let covered = vec![rect(0, 0, 100, 50), rect(0, 50, 100, 50)];
+            assert!(!is_any_part_visible(candidate, &covered));
+        }
+
+        #[test]
+        fn partially_occluded_window_stays_visible() {
+            let candidate = rect(0, 0, 100, 100);
+            let covered = vec![rect(0, 0, 100, 80)];
+            assert!(is_any_part_visible(candidate, &covered));
+        }
+
+        #[test]
+        fn negative_origin_occlusion_works() {
+            // Multi-monitor windows can have negative coordinates.
+            let candidate = rect(-200, -100, 100, 100);
+            let blocker = rect(-200, -100, 100, 100);
+            assert!(!is_any_part_visible(candidate, &[blocker]));
+        }
+
+        #[test]
+        fn off_screen_window_is_rejected() {
+            // A window parked entirely above the displays (its bottom is still < 0).
+            let candidate = rect(0, -1060, 1280, 960);
+            let screens = vec![rect(0, 0, 1920, 1080), rect(-1920, 0, 1920, 1080)];
+            assert!(!intersects_any_screen(candidate, &screens));
+        }
+
+        #[test]
+        fn partially_on_screen_window_is_kept() {
+            // Overlapping the edge of a display by even a sliver keeps it eligible.
+            let candidate = rect(0, -40, 500, 200);
+            let screens = vec![rect(0, 0, 1920, 1080)];
+            assert!(intersects_any_screen(candidate, &screens));
+        }
+
+        #[test]
+        fn negative_screen_overlap_is_recognized() {
+            // A window on the left monitor uses negative coordinates.
+            let candidate = rect(-1855, 33, 326, 1029);
+            let screens = vec![rect(0, 0, 1920, 1080), rect(-1920, 0, 1920, 1080)];
+            assert!(intersects_any_screen(candidate, &screens));
+        }
+
+        #[test]
+        fn real_windows_survive_occlusion_filter() {
+            // Replay the full get_window_rects pipeline against the live window
+            // list. The filter must never wipe out every on-screen window.
+            let current_pid = std::process::id();
+            let windows = xcap::Window::all().expect("list windows");
+            let mut eligible = 0usize;
+            let mut accepted = 0usize;
+            let mut covered: Vec<Rect> = Vec::new();
+
+            for window in windows {
+                let (x, y, w, h) = (
+                    window.x().unwrap(),
+                    window.y().unwrap(),
+                    window.width().unwrap(),
+                    window.height().unwrap(),
+                );
+                if !is_eligible_window(&window, current_pid, w, h) {
+                    continue;
+                }
+                eligible += 1;
+                let candidate = Rect { x, y, w, h };
+                if is_any_part_visible(candidate, &covered) {
+                    covered.push(candidate);
+                    accepted += 1;
+                }
+            }
+            println!("eligible={eligible} accepted-after-occlusion={accepted}");
+            assert!(eligible > 0, "expected eligible windows on the desktop");
+            assert!(accepted > 0, "occlusion filter must not hide every window");
+            assert!(accepted <= eligible);
+        }
     }
 
     #[test]

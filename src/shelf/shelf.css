@@ -15,10 +15,11 @@
 
   width: 100vw;
   height: 100vh;
-  overflow: hidden;
+  /* No clipping: cards magnify straight outward and only the window's physical
+     edge bounds them. The left space stays transparent. */
+  overflow: visible;
   background: transparent;
-  /* Anchor the narrow panel to the right; the left space stays transparent and
-     holds the magnified card as it grows toward the screen centre. */
+  /* Anchor the narrow card column to the right. */
   display: flex;
   justify-content: flex-end;
   position: relative;
@@ -32,6 +33,11 @@
   --shelf-shadow: -16px 0 46px rgba(0, 0, 0, 0.58), -2px 0 10px rgba(0, 0, 0, 0.42);
 }
 
+/* Dark cards need deeper shadows to read as floating on a dark desktop. */
+:root[data-theme="dark"] .s-card {
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
 /* ---------- Sliding panel ---------- */
 
 .shelf-panel {
@@ -40,10 +46,10 @@
   flex: none;
   width: 240px;
   height: 100%;
-  background: var(--shelf-bg);
-  border-left: 1px solid var(--shelf-border);
-  border-radius: 14px 0 0 14px;
-  box-shadow: var(--shelf-shadow);
+  /* Fully transparent: there is no backing panel, only the opaque cards. */
+  background: transparent;
+  border: none;
+  box-shadow: none;
   color: var(--tn-text);
   transform: translateX(100%);
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
@@ -116,24 +122,15 @@
 
 .shelf-list {
   flex: 1;
-  overflow-y: auto;
+  /* No scroll container and no clipping: cards run straight down. Vertical
+     browsing is a transform translate driven by the pointer. */
+  overflow: visible;
   padding: 0 14px 20px;
   display: flex;
   flex-direction: column;
   gap: 9px;
-}
-
-.shelf-list::-webkit-scrollbar {
-  width: 5px;
-}
-
-.shelf-list::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.shelf-list::-webkit-scrollbar-thumb {
-  background: var(--shelf-border);
-  border-radius: 4px;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 /* ---------- Compact card ---------- */
@@ -143,8 +140,10 @@
   flex-shrink: 0;
   padding: 8px 10px 9px;
   border-radius: 12px;
+  /* Opaque card with its own lift shadow — no panel behind it. */
   background: var(--shelf-surface);
   border: 1px solid var(--shelf-border);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.1);
   cursor: pointer;
   /* Grow toward the left while keeping the right edge anchored. */
   transform-origin: right center;
@@ -380,7 +379,8 @@
 
 /* Reduced motion: drop the fisheye settle animation and rely on opacity. */
 @media (prefers-reduced-motion: reduce) {
-  .s-card {
+  .s-card,
+  .shelf-list {
     transition: none;
   }
 }

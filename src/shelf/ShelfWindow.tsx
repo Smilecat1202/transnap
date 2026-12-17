@@ -160,6 +160,8 @@ export default function ShelfWindow() {
   const [focus, setFocus] = useState<FocusMeta | null>(null);
 
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const scrollOffsetRef = useRef(0);
   const rafRef = useRef(0);
 
   const registerCard = useCallback(
@@ -212,6 +214,36 @@ export default function ShelfWindow() {
   // viewport-relative Y (null once the pointer leaves). Each frame scales the
   // compact cards and reports the single focus card for the floating panel.
   useEffect(() => {
+    // Keep the focus card inside the visible band by translating the whole
+    // column with transform. Unlike overflow:auto this never clips the cards'
+    // horizontal magnification.
+    const keepInView = (focusId: string | null) => {
+      const listEl = listRef.current;
+      if (!focusId || !listEl) return;
+      const card = cardRefs.current.get(focusId);
+      if (!card) return;
+      const cardRect = card.getBoundingClientRect();
+      const listRect = listEl.getBoundingClientRect();
+      const keepTop = listRect.top + 6;
+      const keepBottom = window.innerHeight - 14;
+      let delta = 0;
+      if (cardRect.top < keepTop) {
+        delta = keepTop - cardRect.top;
+      } else if (cardRect.bottom > keepBottom) {
+        delta = keepBottom - cardRect.bottom;
+      }
+      if (delta === 0) return;
+      const maxUp = -(listEl.scrollHeight - listEl.clientHeight);
+      const next = Math.min(
+        0,
+        Math.max(maxUp, scrollOffsetRef.current + delta),
+      );
+      if (next !== scrollOffsetRef.current) {
+        scrollOffsetRef.current = next;
+        listEl.style.transform = `translateY(${next}px)`;
+      }
+    };
+
     const apply = (clientY: number) => {
       let best: FocusMeta | null = null;
       cardRefs.current.forEach((card, id) => {
@@ -231,6 +263,8 @@ export default function ShelfWindow() {
         }
       });
       setFocus(best);
+      const focusId = (best as FocusMeta | null)?.id ?? null;
+      keepInView(focusId);
     };
 
     const reset = () => {
@@ -240,6 +274,12 @@ export default function ShelfWindow() {
         card.style.transform = "scale(1)";
         card.style.zIndex = "0";
       });
+      // Return the column to the top for the next reveal.
+      const listEl = listRef.current;
+      if (listEl) {
+        listEl.style.transform = "";
+      }
+      scrollOffsetRef.current = 0;
       setFocus(null);
     };
 
@@ -261,6 +301,14 @@ export default function ShelfWindow() {
       cancelAnimationFrame(rafRef.current);
     };
   }, [open]);
+
+  // Reset the column offset whenever the view changes.
+  useEffect(() => {
+    scrollOffsetRef.current = 0;
+    if (listRef.current) {
+      listRef.current.style.transform = "";
+    }
+  }, [filter]);
 
   const visibleItems = useMemo(
     () =>
@@ -392,7 +440,7 @@ export default function ShelfWindow() {
           ))}
         </div>
 
-        <div className="shelf-list">
+        <div className="shelf-list" ref={listRef}>
           {visibleItems.length === 0 && (
             <div className="shelf-empty">
               <div className="shelf-empty-glyph">✦</div>

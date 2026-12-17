@@ -65,6 +65,7 @@ interface ScreenMeta {
   scaleFactor: number;
   isPrimary: boolean;
   frameUrl: string;
+  nativeFrame: boolean;
 }
 
 type Phase =
@@ -197,6 +198,18 @@ export default function CaptureOverlay() {
   const adjustRef = useRef<AdjustState | null>(null);
   // Always mirrors the latest rect so event handlers avoid stale state closures.
   const rectRef = useRef<LogicalRect | null>(null);
+  // Always points at the latest key handler so the once-only listeners never
+  // invoke a stale closure. Updated by the keyboard effect on every render.
+  const keyHandlerRef = useRef<
+    (event: {
+      key: string;
+      metaKey: boolean;
+      ctrlKey: boolean;
+      shiftKey: boolean;
+      altKey: boolean;
+      preventDefault: () => void;
+    }) => void
+  >(() => undefined);
   // Holds the selection before a new drag, so a plain click outside can restore
   // it instead of leaving an empty, stuck selection.
   const previousRectRef = useRef<LogicalRect | null>(null);
@@ -348,21 +361,37 @@ export default function CaptureOverlay() {
     const currentMeta = meta;
     if (!frameData.current || !canvas || !currentMeta) return;
 
+    // The opaque native frame view owns the frozen still image. Keep the web
+    // canvas transparent so it can never cover it or leak live content;
+    // frameData stays loaded for the magnifier, colour picker and cropping.
+    if (currentMeta.nativeFrame) {
+      canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+
     let cancelled = false;
     (async () => {
-      // The PNG is encoded on the Rust worker thread before capture-ready, so
-      // the webview only fetches, builds a bitmap and draws it — no expensive
-      // in-page PNG compression, and no full-frame putImageData.
+      // The PNG is encoded on the Rust worker thread before capture-ready.
+      // createImageBitmap returns a 0x0 bitmap for this large PNG in WKWebView,
+      // so decode through an HTMLImageElement (img.decode), then draw it — no
+      // expensive in-page PNG compression and no full-frame putImageData.
       const pngUrl = currentMeta.frameUrl.replace("/frame/", "/framepng/");
       const response = await fetch(pngUrl);
       const blob = await response.blob();
-      const bitmap = await createImageBitmap(blob);
-      if (cancelled) return;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close();
+
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        const img = new Image();
+        img.src = objectUrl;
+        await img.decode();
+        if (cancelled) return;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
     })();
 
     return () => {
@@ -1023,8 +1052,19 @@ export default function CaptureOverlay() {
   }, [pixelInfo, meta, hideMagnifier]);
 
   // Keyboard: Esc cancels, Enter copies, arrows move (Shift resizes) 1 unit.
+  // The native overlay forwards keys via the "capture-key" event because a
+  // borderless, transparent WKWebView does not deliver DOM keydown on macOS;
+  // the DOM listener still covers other platforms/window configurations.
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
+    type CaptureKey = {
+      key: string;
+      metaKey: boolean;
+      ctrlKey: boolean;
+      shiftKey: boolean;
+      altKey: boolean;
+      preventDefault: () => void;
+    };
+    const onKeyDown = (event: CaptureKey) => {
       if (event.key === "Escape") {
         event.preventDefault();
         // In annotation, Esc first returns to the selection, not the desktop.
@@ -1206,8 +1246,8 @@ export default function CaptureOverlay() {
         void handleNudge(step[0], step[1], event.shiftKey);
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    // Expose the freshly built handler to the once-only listeners below.
+    keyHandlerRef.current = onKeyDown;
   }, [
     finish,
     handleCopy,
@@ -1224,6 +1264,39 @@ export default function CaptureOverlay() {
     autoDetect,
     meta,
   ]);
+
+  // The actual DOM/IPC listeners are registered exactly once and never rebound,
+  // so they never leak or hold a stale closure; they forward through the ref.
+  useEffect(() => {
+    const onDomKey = (event: KeyboardEvent) => keyHandlerRef.current(event);
+    window.addEventListener("keydown", onDomKey);
+
+    let unlisten: (() => void) | undefined;
+    void listen<{
+      key: string;
+      meta_key: boolean;
+      ctrl_key: boolean;
+      shift_key: boolean;
+      alt_key: boolean;
+    }>("capture-key", (event) => {
+      const payload = event.payload;
+      keyHandlerRef.current({
+        key: payload.key,
+        metaKey: payload.meta_key,
+        ctrlKey: payload.ctrl_key,
+        shiftKey: payload.shift_key,
+        altKey: payload.alt_key,
+        preventDefault: () => undefined,
+      });
+    }).then((fn) => {
+      unlisten = fn;
+    });
+
+    return () => {
+      window.removeEventListener("keydown", onDomKey);
+      unlisten?.();
+    };
+  }, []);
 
   // Suppress the native WKWebView context menu at the capture phase: relying
   // only on React's onContextMenu can still let the native edit menu appear over

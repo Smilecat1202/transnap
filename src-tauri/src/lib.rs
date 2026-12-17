@@ -75,9 +75,210 @@ static FOCUS_MONITOR: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(No
 /// key, after which its WKWebView forwards events normally. The very first
 /// event on a new screen is dropped, but pointer streams are continuous so the
 /// user never notices.
+/// A borderless, transparent overlay returns `NO` from `canBecomeKeyWindow`
+/// by default, so it can never become the key window and its WKWebView never
+/// receives keyboard events (Enter/Esc and the annotation letter shortcuts).
+/// Move the instance onto a tiny NSWindow subclass that allows becoming key
+/// (and main). Other windows are untouched.
+#[cfg(target_os = "macos")]
+fn allow_overlay_to_become_key(ns_window: *mut objc2_app_kit::NSWindow) {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
+    use objc2::{class, sel};
+
+    extern "C-unwind" fn can_become_key(_this: *mut AnyObject, _cmd: Sel) -> Bool {
+        Bool::YES
+    }
+    extern "C-unwind" fn can_become_main(_this: *mut AnyObject, _cmd: Sel) -> Bool {
+        Bool::YES
+    }
+
+    let name = c"TransnapCaptureWindow";
+    let subclass = match AnyClass::get(name) {
+        Some(existing) => existing,
+        None => {
+            let mut builder = ClassBuilder::new(name, class!(NSWindow))
+                .expect("allocate capture window subclass");
+            // Pointer (non-HRTB) fn pointers, which MethodImplementation supports.
+            let can_key: extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool = can_become_key;
+            let can_main: extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool = can_become_main;
+            // SAFETY: the selectors and `Bool` return match NSWindow's overrides.
+            unsafe {
+                builder.add_method(sel!(canBecomeKeyWindow), can_key);
+                builder.add_method(sel!(canBecomeMainWindow), can_main);
+            }
+            builder.register()
+        }
+    };
+
+    // SAFETY: `subclass` is an NSWindow subclass and the instance is an NSWindow.
+    unsafe {
+        objc2::ffi::object_setClass(
+            ns_window as *mut objc2::runtime::AnyObject,
+            subclass as *const AnyClass,
+        );
+    }
+}
+
+/// Identifier used to locate the native frame view inside the content view.
+#[cfg(target_os = "macos")]
+const FRAME_VIEW_ID: &str = "transnap-frame-layer";
+
+/// Install an opaque, full-screen `NSImageView` beneath the WKWebView and make
+/// the webview transparent. The native image view — not the web canvas — is
+/// what guarantees the frozen frame is always opaque and covers the whole
+/// display, so live content (e.g. a playing video) can never show through.
+#[cfg(target_os = "macos")]
+fn install_native_frame_layer(ns_window: *mut objc2_app_kit::NSWindow) {
+    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{
+        NSAutoresizingMaskOptions, NSImageFrameStyle, NSImageScaling, NSImageView,
+        NSUserInterfaceItemIdentification, NSWindowOrderingMode,
+    };
+    use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding, NSString};
+
+    let mtm = MainThreadMarker::new().expect("install frame layer on main thread");
+    let Some(ns_window) = (unsafe { ns_window.as_ref() }) else {
+        return;
+    };
+    let Some(content) = ns_window.contentView() else {
+        return;
+    };
+
+    // Already installed on a reused window: nothing to do.
+    if content.subviews().iter().any(|view| {
+        view.identifier()
+            .map(|id| id.to_string() == FRAME_VIEW_ID)
+            .unwrap_or(false)
+    }) {
+        return;
+    }
+
+    let image_view = NSImageView::initWithFrame(NSImageView::alloc(mtm), content.bounds());
+    image_view.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    image_view.setImageScaling(NSImageScaling::ScaleAxesIndependently);
+    image_view.setImageFrameStyle(NSImageFrameStyle::None);
+    image_view.setIdentifier(Some(&NSString::from_str(FRAME_VIEW_ID)));
+    // The image view must never be a hit-test target; the webview owns input.
+    image_view.setHidden(false);
+
+    // The WKWebView is the content view's first subview in the Tauri tree.
+    let webview = content.subviews().firstObject();
+    content.addSubview_positioned_relativeTo(
+        &image_view,
+        NSWindowOrderingMode::Below,
+        webview.as_deref(),
+    );
+
+    // WKWebView draws an opaque background by default; disable it so the native
+    // frame view shows through wherever the page itself is transparent.
+    if let Some(webview) = webview {
+        let no = NSNumber::numberWithBool(false);
+        unsafe {
+            webview.setValue_forKey(Some(&no), &NSString::from_str("drawsBackground"));
+        }
+    }
+}
+
+/// Replace the native frame view's image for one overlay window. Runs on the
+/// main thread; `logical_size` is the display size in points.
+#[cfg(target_os = "macos")]
+fn update_native_frame_layer(
+    ns_window: &objc2_app_kit::NSWindow,
+    cg_image: &screencapturekit::screenshot_manager::CGImage,
+    logical_size: objc2_foundation::NSSize,
+) {
+    use objc2::AnyThread;
+    use objc2_app_kit::{NSImage, NSUserInterfaceItemIdentification};
+
+    let Some(content) = ns_window.contentView() else {
+        return;
+    };
+    let Some(frame_view) = content.subviews().iter().find(|view| {
+        view.identifier()
+            .map(|id| id.to_string() == FRAME_VIEW_ID)
+            .unwrap_or(false)
+    }) else {
+        return;
+    };
+
+    // The ScreenCaptureKit image is the same CGImageRef as the AppKit type;
+    // borrow it through a pointer without changing ownership.
+    let native_cg = unsafe { &*(cg_image.as_ptr() as *const objc2_core_graphics::CGImage) };
+    let ns_image = NSImage::initWithCGImage_size(NSImage::alloc(), native_cg, logical_size);
+    if let Some(image_view) = frame_view.downcast_ref::<objc2_app_kit::NSImageView>() {
+        image_view.setImage(Some(&ns_image));
+    }
+}
+
+/// Push each captured still frame to its overlay's native frame view. All view
+/// work is scheduled on the main thread where AppKit requires it.
+#[cfg(target_os = "macos")]
+fn apply_native_frames(
+    app: &AppHandle,
+    frames: Vec<(
+        usize,
+        screencapturekit::screenshot_manager::CGImage,
+        objc2_foundation::NSSize,
+    )>,
+) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let windows = handle.webview_windows();
+        for (index, cg_image, size) in frames {
+            let label = format!("capture-{index}");
+            let Some(window) = windows.get(label.as_str()) else {
+                continue;
+            };
+            let result = window.with_webview(move |webview| {
+                let ns_window_ptr = webview.ns_window() as *mut objc2_app_kit::NSWindow;
+                if let Some(ns_window) = unsafe { ns_window_ptr.as_ref() } {
+                    update_native_frame_layer(ns_window, &cg_image, size);
+                }
+            });
+            let _ = result;
+        }
+    });
+}
+
+/// Keyboard event forwarded from the native overlay monitor, mirroring the
+/// fields of the DOM `KeyboardEvent` the capture page listens for.
+#[cfg(target_os = "macos")]
+#[derive(Clone, serde::Serialize)]
+struct CaptureKeyPayload {
+    key: String,
+    meta_key: bool,
+    ctrl_key: bool,
+    shift_key: bool,
+    alt_key: bool,
+}
+
+/// Map an AppKit key event to the DOM `KeyboardEvent.key` string the page uses.
+#[cfg(target_os = "macos")]
+fn ns_event_key(event: &objc2_app_kit::NSEvent) -> String {
+    match event.keyCode() {
+        36 => "Enter".to_owned(),
+        53 => "Escape".to_owned(),
+        48 => "Tab".to_owned(),
+        56 => "Shift".to_owned(),
+        126 => "ArrowUp".to_owned(),
+        125 => "ArrowDown".to_owned(),
+        123 => "ArrowLeft".to_owned(),
+        124 => "ArrowRight".to_owned(),
+        _ => objc2::rc::autoreleasepool(|pool| {
+            event
+                .charactersIgnoringModifiers()
+                .map(|s| unsafe { s.to_str(pool).to_owned() })
+                .unwrap_or_default()
+        }),
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn install_capture_focus_monitor(app: &AppHandle) {
-    let _ = app.run_on_main_thread(|| {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
         use block2::RcBlock;
         use objc2::rc::Retained;
         use objc2::runtime::AnyObject;
@@ -86,8 +287,29 @@ fn install_capture_focus_monitor(app: &AppHandle) {
 
         remove_capture_focus_monitor_locked();
 
-        let block = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
             let event = unsafe { event.as_ref() };
+            // WKWebView on the borderless, transparent overlay does not deliver
+            // keyDown to the page even though the window is key and the web view
+            // is first responder. Forward the keys over a Tauri event instead.
+            if event.r#type() == objc2_app_kit::NSEventType::KeyDown {
+                let flags = event.modifierFlags();
+                let payload = CaptureKeyPayload {
+                    key: ns_event_key(event),
+                    meta_key: flags.contains(objc2_app_kit::NSEventModifierFlags::Command),
+                    ctrl_key: flags.contains(objc2_app_kit::NSEventModifierFlags::Control),
+                    shift_key: flags.contains(objc2_app_kit::NSEventModifierFlags::Shift),
+                    alt_key: flags.contains(objc2_app_kit::NSEventModifierFlags::Option),
+                };
+                let _ = handle.emit("capture-key", payload);
+            }
+            // Push the crosshair on every move/drag so it can never depend on
+            // the one-shot ordering timing or a CSS cursor update.
+            if event.r#type() == objc2_app_kit::NSEventType::MouseMoved
+                || event.r#type() == objc2_app_kit::NSEventType::LeftMouseDragged
+            {
+                objc2_app_kit::NSCursor::crosshairCursor().set();
+            }
             let global = NSEvent::mouseLocation();
             if let Some(mtm) = objc2::MainThreadMarker::new() {
                 use objc2_app_kit::NSApplication;
@@ -115,7 +337,7 @@ fn install_capture_focus_monitor(app: &AppHandle) {
             event as *const NSEvent as *mut NSEvent
         });
 
-        let mask = NSEventMask::MouseMoved | NSEventMask::LeftMouseDragged;
+        let mask = NSEventMask::MouseMoved | NSEventMask::LeftMouseDragged | NSEventMask::KeyDown;
         if let Some(token) =
             unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) }
         {
@@ -906,6 +1128,15 @@ fn process_images(
     batch::process_batch(dir, inputs, options)
 }
 
+/// Result of changing a shortcut: the user's choice is always persisted, while
+/// `registered` reports whether the accelerator is live right now (it can be
+/// temporarily taken by another app).
+#[derive(serde::Serialize)]
+struct ShortcutUpdateResult {
+    registered: bool,
+    message: String,
+}
+
 /// Register the new accelerator first, then unregister the old one.
 fn replace_shortcut(app: &AppHandle, old: &str, new: &str) -> Result<(), String> {
     let new_parsed: Shortcut = new.parse::<Shortcut>().map_err(|error| error.to_string())?;
@@ -921,37 +1152,93 @@ fn replace_shortcut(app: &AppHandle, old: &str, new: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Replace the capture shortcut and persist the change.
+/// Persist the chosen capture shortcut, then try to make it live. A conflict
+/// no longer discards the user's choice: the saved accelerator activates on the
+/// next launch or once the conflicting app releases it.
 #[tauri::command]
-fn update_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+fn update_shortcut(app: AppHandle, shortcut: String) -> Result<ShortcutUpdateResult, String> {
+    // A malformed accelerator string is the only hard rejection.
+    let _: Shortcut = shortcut
+        .parse::<Shortcut>()
+        .map_err(|error| error.to_string())?;
+
     let mut settings = config::load(&app);
     let old_shortcut = settings.capture_shortcut.clone();
-    replace_shortcut(&app, &old_shortcut, &shortcut)?;
-    settings.capture_shortcut = shortcut;
-    config::save(&app, &settings)
+    settings.capture_shortcut = shortcut.clone();
+    config::save(&app, &settings)?;
+
+    match replace_shortcut(&app, &old_shortcut, &shortcut) {
+        Ok(()) => Ok(ShortcutUpdateResult {
+            registered: true,
+            message: "截屏快捷键已更新".to_string(),
+        }),
+        Err(error) => Ok(ShortcutUpdateResult {
+            registered: false,
+            message: format!("已保存，但该快捷键当前被其他应用占用，关闭冲突软件后生效（{error}）"),
+        }),
+    }
 }
 
-/// Replace the history-search shortcut and persist the change.
+/// Persist the chosen history shortcut, then try to register it.
 #[tauri::command]
-fn update_history_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+fn update_history_shortcut(
+    app: AppHandle,
+    shortcut: String,
+) -> Result<ShortcutUpdateResult, String> {
+    let _: Shortcut = shortcut
+        .parse::<Shortcut>()
+        .map_err(|error| error.to_string())?;
+
     let mut settings = config::load(&app);
     let old_shortcut = settings.history_shortcut.clone();
-    replace_shortcut(&app, &old_shortcut, &shortcut)?;
-    settings.history_shortcut = shortcut;
-    config::save(&app, &settings)
+    settings.history_shortcut = shortcut.clone();
+    config::save(&app, &settings)?;
+
+    match replace_shortcut(&app, &old_shortcut, &shortcut) {
+        Ok(()) => Ok(ShortcutUpdateResult {
+            registered: true,
+            message: "历史记录快捷键已更新".to_string(),
+        }),
+        Err(error) => Ok(ShortcutUpdateResult {
+            registered: false,
+            message: format!("已保存，但该快捷键当前被其他应用占用，关闭冲突软件后生效（{error}）"),
+        }),
+    }
 }
 
-/// Replace the plain-text paste shortcut and persist the change. The system
-/// accelerator is only touched while the feature is enabled.
+/// Persist the chosen plain-text paste shortcut, then register it when enabled.
 #[tauri::command]
-fn update_plain_text_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+fn update_plain_text_shortcut(
+    app: AppHandle,
+    shortcut: String,
+) -> Result<ShortcutUpdateResult, String> {
+    let _: Shortcut = shortcut
+        .parse::<Shortcut>()
+        .map_err(|error| error.to_string())?;
+
     let mut settings = config::load(&app);
-    if settings.plain_text_enabled {
-        let old_shortcut = settings.plain_text_shortcut.clone();
-        replace_shortcut(&app, &old_shortcut, &shortcut)?;
+    let was_enabled = settings.plain_text_enabled;
+    let old_shortcut = settings.plain_text_shortcut.clone();
+    settings.plain_text_shortcut = shortcut.clone();
+    config::save(&app, &settings)?;
+
+    if !was_enabled {
+        return Ok(ShortcutUpdateResult {
+            registered: false,
+            message: "纯文本粘贴快捷键已保存".to_string(),
+        });
     }
-    settings.plain_text_shortcut = shortcut;
-    config::save(&app, &settings)
+
+    match replace_shortcut(&app, &old_shortcut, &shortcut) {
+        Ok(()) => Ok(ShortcutUpdateResult {
+            registered: true,
+            message: "纯文本粘贴快捷键已更新".to_string(),
+        }),
+        Err(error) => Ok(ShortcutUpdateResult {
+            registered: false,
+            message: format!("已保存，但该快捷键当前被其他应用占用，关闭冲突软件后生效（{error}）"),
+        }),
+    }
 }
 
 /// Enable or disable plain-text paste, registering or unregistering the
@@ -1447,8 +1734,13 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
         window.with_webview(|webview| {
             use objc2_app_kit::{NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior};
             unsafe {
-                let ns_window = webview.ns_window() as *mut NSWindow;
-                let ns_window = &*ns_window;
+                let ns_window_ptr = webview.ns_window() as *mut NSWindow;
+                // Allow this borderless overlay to become key so the WebView gets
+                // keyboard events, before raising its level.
+                allow_overlay_to_become_key(ns_window_ptr);
+                // Install the opaque native still-frame layer beneath the webview.
+                install_native_frame_layer(ns_window_ptr);
+                let ns_window = &*ns_window_ptr;
                 // Above the menu bar and Dock so the overlay covers everything.
                 ns_window.setLevel(NSScreenSaverWindowLevel);
                 ns_window.setCollectionBehavior(
@@ -1567,6 +1859,12 @@ pub(crate) fn start_capture(app: &AppHandle) {
     if let Ok(mut active) = state.active.lock() {
         *active = true;
     }
+
+    // Activate the app before ordering the overlays in, otherwise AppKit keeps
+    // the borderless windows from becoming key and the WebView gets no keys.
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(activate_app);
+
     let generation = state
         .generation
         .lock()
@@ -1631,10 +1929,34 @@ pub(crate) fn start_capture(app: &AppHandle) {
                     }
                 }
 
+                // Gather the native still frames (cheap retain) before moving the
+                // screens into app state, then push them to the opaque frame views.
+                let native_frames: Vec<(
+                    usize,
+                    screencapturekit::screenshot_manager::CGImage,
+                    objc2_foundation::NSSize,
+                )> = screens
+                    .iter()
+                    .filter_map(|screen| {
+                        screen.cg_image.as_ref().map(|image| {
+                            (
+                                screen.meta.index,
+                                image.clone(),
+                                objc2_foundation::NSSize::new(
+                                    screen.meta.logical_width as f64,
+                                    screen.meta.logical_height as f64,
+                                ),
+                            )
+                        })
+                    })
+                    .collect();
+
                 let current = handle.state::<capture::CaptureState>();
                 if let Ok(mut stored) = current.screens.lock() {
                     *stored = screens;
                 }
+
+                apply_native_frames(&handle, native_frames);
 
                 // WKWebView resets NSCursor while the windows become key: push the
                 // crosshair now and again after the transition settles.
@@ -1711,6 +2033,11 @@ fn show_capture_overlays(app: &AppHandle) -> Vec<u32> {
                         if let Ok(mut guard) = number_in_closure.lock() {
                             *guard = ns_window.windowNumber();
                         }
+                        // This closure runs on the main thread. Make sure the app
+                        // is active and order this overlay in as the key window so
+                        // its WebView receives Enter/Esc and annotation keys.
+                        activate_app();
+                        ns_window.makeKeyAndOrderFront(None);
                         // A hidden, transparent WKWebView does not re-commit its
                         // layer when the window is ordered back in, which would
                         // leave the loading mask invisible. Force a layout pass
