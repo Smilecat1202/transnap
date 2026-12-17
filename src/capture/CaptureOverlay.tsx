@@ -54,6 +54,11 @@ import {
 } from "./icons";
 import "./capture.css";
 
+// macOS uses the native accessibility hit-test per cursor move; other platforms
+// keep the pre-enumerated rectangle list with local geometry.
+const IS_MAC =
+  typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+
 interface ScreenMeta {
   index: number;
   x: number;
@@ -248,6 +253,11 @@ export default function CaptureOverlay() {
   const [windowRects, setWindowRects] = useState<GlobalRect[]>([]);
   const [detectedRect, setDetectedRect] = useState<LogicalRect | null>(null);
   const detectedRef = useRef<LogicalRect | null>(null);
+  // Window highlighted just before a press; a plain click selects it because
+  // pointerdown itself clears the live detected rectangle.
+  const pendingDetectedRef = useRef<LogicalRect | null>(null);
+  // Sequence number so only the latest async hit-test result is applied.
+  const hitSeqRef = useRef(0);
   const [autoDetect, setAutoDetect] = useState(true);
   // rAF coalescing for hover detection: a flood of mouse-move events schedules
   // at most one window-detect and state update per display frame.
@@ -302,6 +312,7 @@ export default function CaptureOverlay() {
         setMeasureLine(null);
         measuringRef.current = false;
         setDetectedRect(null);
+        pendingDetectedRef.current = null;
         // Window geometry drives automatic detection; a failure is non-fatal.
         try {
           setWindowRects(await invoke<GlobalRect[]>("get_window_rects"));
@@ -673,6 +684,9 @@ export default function CaptureOverlay() {
     // Press outside (or no selection yet): draw a new rectangle.
     adjustRef.current = null;
     previousRectRef.current = rectRef.current;
+    // Capture the highlighted window before the press clears it; a plain click
+    // uses it to select the window, a drag ignores it.
+    pendingDetectedRef.current = detectedRef.current;
     dragging.current = true;
     startPoint.current = pointer;
     setDetectedRect(null);
@@ -732,17 +746,45 @@ export default function CaptureOverlay() {
             const point = hoverPointRef.current;
             const screen = meta;
             if (!point || !screen) return;
-            const found = detectWindow(
-              windowRects,
-              point.x + screen.x,
-              point.y + screen.y,
-              screen.x,
-              screen.y,
-            );
-            // Bail out of the render when the highlighted window is unchanged.
-            setDetectedRect((prev) =>
-              prev && found && rectsEqual(prev, found) ? prev : found,
-            );
+            const globalX = point.x + screen.x;
+            const globalY = point.y + screen.y;
+
+            const resolveLocal = async (): Promise<LogicalRect | null> => {
+              if (IS_MAC) {
+                // System hit-test: the one frontmost window at this point in the
+                // current Space, occlusion and other Spaces handled natively.
+                const global = await invoke<GlobalRect | null>(
+                  "hit_test_window",
+                  { x: globalX, y: globalY },
+                );
+                if (!global) return null;
+                return {
+                  x: global.x - screen.x,
+                  y: global.y - screen.y,
+                  width: global.width,
+                  height: global.height,
+                };
+              }
+              return detectWindow(
+                windowRects,
+                globalX,
+                globalY,
+                screen.x,
+                screen.y,
+              );
+            };
+
+            const seq = ++hitSeqRef.current;
+            resolveLocal()
+              .then((found) => {
+                // Drop stale results from earlier cursor positions.
+                if (seq !== hitSeqRef.current) return;
+                // Bail out of the render when the highlight is unchanged.
+                setDetectedRect((prev) =>
+                  prev && found && rectsEqual(prev, found) ? prev : found,
+                );
+              })
+              .catch(() => undefined);
           });
         }
         return;
@@ -805,8 +847,9 @@ export default function CaptureOverlay() {
     const region = normalize(point.x, point.y);
 
     if (region.width < MIN_SIZE || region.height < MIN_SIZE) {
-      // A plain click (no drag): accept the detected window if one is active.
-      const detected = detectedRef.current;
+      // A plain click (no drag): accept the window highlighted before the press.
+      const detected = pendingDetectedRef.current;
+      pendingDetectedRef.current = null;
       if (detected && autoDetect) {
         setRect(detected);
         commitToHistory(detected);

@@ -37,6 +37,16 @@ fn activate_app() {
     }
 }
 
+/// Pid of the application currently in front (before Transnap activates).
+#[cfg(target_os = "macos")]
+fn frontmost_pid() -> u32 {
+    use objc2_app_kit::NSWorkspace;
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| app.processIdentifier())
+        .unwrap_or(0) as u32
+}
+
 /// Force the crosshair cursor as soon as the overlays appear. The page also
 /// sets `cursor: crosshair`, but WKWebView does not always push a fresh
 /// NSCursor when its window is ordered in programmatically.
@@ -1404,6 +1414,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             capture::get_capture_meta,
             capture::get_window_rects,
+            capture::hit_test_window,
             save_capture_png,
             quick_save_capture,
             copy_capture_png,
@@ -1861,6 +1872,13 @@ pub(crate) fn start_capture(app: &AppHandle) {
     }
     if let Ok(mut active) = state.active.lock() {
         *active = true;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(mut origin) = state.origin_pid.lock() {
+            *origin = frontmost_pid();
+        }
     }
 
     let generation = state

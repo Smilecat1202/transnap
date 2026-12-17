@@ -85,6 +85,10 @@ pub struct CaptureState {
     /// Monotonic session id; incremented on every start so a stale watchdog can
     /// tell a finished/replaced session apart from the one it is guarding.
     pub generation: Mutex<u64>,
+    /// Pid of the application that was frontmost when the capture session began,
+    /// captured before Transnap activates itself. Window detection prefers this
+    /// app so full-screen windows in other Spaces never steal the hit.
+    pub origin_pid: Mutex<u32>,
 }
 
 /// Custom scheme used to stream raw frames to the webview without JSON.
@@ -470,6 +474,106 @@ fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, heigh
 /// first). We keep that order instead of re-sorting by window layer, so among
 /// same-layer windows the first rectangle containing the cursor is always the
 /// window actually in front. No rectangle occlusion math is needed.
+/// Return the single frontmost window under a global point, or null when the
+/// point is not over a recognisable application window.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn hit_test_window(
+    state: tauri::State<'_, CaptureState>,
+    x: f64,
+    y: f64,
+) -> Result<Option<WindowRect>, String> {
+    let monitors = Monitor::all().map_err(|e| e.to_string())?;
+    let primary_height = monitors
+        .iter()
+        .find(|monitor| monitor.is_primary().unwrap_or(false))
+        .and_then(|monitor| monitor.height().ok())
+        .ok_or_else(|| "primary display not found".to_string())? as i32;
+
+    let origin_pid = state.origin_pid.lock().map(|pid| *pid).unwrap_or(0);
+    let current_pid = std::process::id();
+
+    struct Candidate {
+        pid: u32,
+        rect: WindowRect,
+    }
+
+    // Eligible windows in front-to-back order, converted to the overlay's
+    // top-left (y-down) coordinate space.
+    let mut candidates = Vec::new();
+    for window in xcap::Window::all().map_err(|e| e.to_string())? {
+        let width = window.width().map_err(|e| e.to_string())?;
+        let height = window.height().map_err(|e| e.to_string())?;
+        if !is_eligible_window(&window, current_pid, width, height) {
+            continue;
+        }
+        let cg_x = window.x().map_err(|e| e.to_string())?;
+        let cg_y = window.y().map_err(|e| e.to_string())?;
+        let cg_top = cg_y + height as i32;
+        candidates.push(Candidate {
+            pid: window.pid().unwrap_or(0),
+            rect: WindowRect {
+                x: cg_x,
+                y: primary_height - cg_top,
+                width,
+                height,
+                layer: 0,
+            },
+        });
+    }
+
+    let contains = |r: &WindowRect| -> bool {
+        x >= r.x as f64
+            && x < (r.x + r.width as i32) as f64
+            && y >= r.y as f64
+            && y < (r.y + r.height as i32) as f64
+    };
+
+    // Displays in the same y-down space as the candidates.
+    let screens_front: Vec<(i32, i32, u32, u32)> = monitors
+        .iter()
+        .filter_map(|m| {
+            let (mx, my, mw, mh) = (m.x().ok()?, m.y().ok()?, m.width().ok()?, m.height().ok()?);
+            Some((mx, primary_height - (my + mh as i32), mw, mh))
+        })
+        .collect();
+
+    // A near-full-screen window owned by another app lives in a different
+    // Space and is not visible here. The origin app's own windows are kept.
+    let is_foreign_fullscreen = |c: &Candidate| -> bool {
+        if c.pid == origin_pid {
+            return false;
+        }
+        let r = &c.rect;
+        screens_front.iter().any(|(sx, sy, sw, sh)| {
+            r.width as f64 >= *sw as f64 * 0.95
+                && r.height as f64 >= *sh as f64 * 0.95
+                && (r.x - sx).abs() <= (*sw as f64 * 0.05) as i32
+                && (r.y - sy).abs() <= (*sh as f64 * 0.05) as i32
+        })
+    };
+
+    // Pass 1: the app the user was working in when the session started.
+    if let Some(c) = candidates
+        .iter()
+        .find(|c| c.pid == origin_pid && contains(&c.rect))
+    {
+        return Ok(Some(c.rect.clone()));
+    }
+    // Pass 2: any window in the current Space (foreign full-screen excluded).
+    if let Some(c) = candidates
+        .iter()
+        .find(|c| !is_foreign_fullscreen(c) && contains(&c.rect))
+    {
+        return Ok(Some(c.rect.clone()));
+    }
+    // Pass 3: fallback, first containing window regardless of Space heuristics.
+    Ok(candidates
+        .iter()
+        .find(|c| contains(&c.rect))
+        .map(|c| c.rect.clone()))
+}
+
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
