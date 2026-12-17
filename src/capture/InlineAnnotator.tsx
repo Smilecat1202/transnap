@@ -135,6 +135,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     active: boolean;
   } | null>(null);
   const scaleRef = useRef(1);
+  // Monotonic counter giving each text draft a unique id/key.
+  const draftIdRef = useRef(0);
   // Minimum travel (physical px) before a press becomes a drag rather than a
   // click-to-edit.
   const DRAG_THRESHOLD = 6;
@@ -173,14 +175,23 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   const [shapeCount, setShapeCount] = useState(0);
   const [canRedo, setCanRedo] = useState(false);
   const [textDraft, setTextDraft] = useState<{
+    /** Unique id used as the React key so each draft mounts a fresh input. */
+    id: number;
     x: number;
     y: number;
     value: string;
     /** Index of the label being edited; undefined for a brand-new label. */
     editIndex?: number;
   } | null>(null);
-  // Width of the uncontrolled draft input; updated on every keystroke.
-  const [inputSize, setInputSize] = useState(1);
+  // Width of the uncontrolled draft input in CSS pixels. Measured from the
+  // real glyph metrics (not the HTML `size` attribute, which assumes average
+  // half-width characters and clips full-width Chinese glyphs).
+  const [inputWidth, setInputWidth] = useState(TEXT_SIZES.medium);
+  // True while the pointer hovers a committed label, so the cursor can switch
+  // from the caret to the move (grab) cursor.
+  const [hoverText, setHoverText] = useState(false);
+  // Offscreen context used only for measureText; created lazily.
+  const measureRef = useRef<CanvasRenderingContext2D | null>(null);
   const [toolbarStyle, setToolbarStyle] = useState<{
     left: number;
     top: number;
@@ -194,7 +205,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   // timing; the window focus listener re-asserts after the app is reactivated.
   useEffect(() => {
     if (!textDraft) return;
-    setInputSize(Math.max(1, textDraft.value.length + 1));
+    setInputWidth(measureInputWidth(textDraft.value));
     const win = getCurrentWindow();
     const timers: number[] = [];
 
@@ -271,6 +282,29 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     Math.max(2, MOSAIC_BLOCK_SIZES[strokeWeight] * scaleRef.current);
   const currentBlurRadius = () =>
     Math.max(1, BLUR_RADII[strokeWeight] * scaleRef.current);
+
+  // Measure the on-screen width of a draft value in logical (CSS) pixels. The
+  // draft input lives in CSS space, so use the unscaled font size and the same
+  // font stack as the input and the painted label.
+  const measureInputWidth = (value: string) => {
+    const fontSize = TEXT_SIZES[textSize];
+    if (!measureRef.current) {
+      measureRef.current = document.createElement("canvas").getContext("2d");
+    }
+    const ctx = measureRef.current;
+    if (ctx) {
+      ctx.font = `${italic ? "italic " : ""}${bold ? "700 " : "400 "}${fontSize}px -apple-system, "Segoe UI", sans-serif`;
+      // A little headroom so the last glyph and caret never touch the edge.
+      return Math.max(fontSize, ctx.measureText(value).width) + 2;
+    }
+    return Math.max(fontSize, value.length * fontSize) + 2;
+  };
+
+  // Recompute the draft width from the live DOM value.
+  const syncInputWidth = () => {
+    const el = inputRef.current;
+    if (el) setInputWidth(measureInputWidth(el.value));
+  };
 
   const repaint = useCallback(() => {
     const canvas = canvasRef.current;
@@ -392,8 +426,17 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
         };
         return;
       }
-      // A press on empty frame starts a fresh label.
-      setTextDraft({ x: point.x, y: point.y, value: "" });
+      // A press on empty frame: first commit whatever is being typed so the
+      // existing label stays in place, then open a brand-new empty draft.
+      // (Overwriting the draft directly would silently drop the current text.)
+      if (textDraft) confirmText();
+      setHoverText(false);
+      setTextDraft({
+        id: ++draftIdRef.current,
+        x: point.x,
+        y: point.y,
+        value: "",
+      });
       return;
     }
 
@@ -432,8 +475,21 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
       return;
     }
 
-    // Idle text tool: no canvas work; the cursor stays a text caret.
-    if (!drawing.current && tool === "text") return;
+    // Idle text tool: no canvas work. Detect whether the pointer is over a
+    // committed label so the cursor can show the move (grab) affordance.
+    if (!drawing.current && tool === "text") {
+      if (textDraft) return;
+      let over = false;
+      for (let i = shapesRef.current.length - 1; i >= 0; i--) {
+        const shape = shapesRef.current[i];
+        if (shape.type === "text" && hitTestShape(shape, point.x, point.y)) {
+          over = true;
+          break;
+        }
+      }
+      setHoverText((prev) => (prev === over ? prev : over));
+      return;
+    }
 
     if (!drawing.current) return;
     const lineWidth = currentLineWidth();
@@ -504,6 +560,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
         const shape = shapesRef.current[drag.index];
         if (shape && shape.type === "text") {
           setTextDraft({
+            id: ++draftIdRef.current,
             x: shape.x,
             y: shape.y,
             value: shape.text,
@@ -654,14 +711,22 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
+  // Clear the hover affordance when leaving the text tool.
+  useEffect(() => {
+    if (tool !== "text") setHoverText(false);
+  }, [tool]);
+
   const canvasCursor =
     tool === "eraser"
       ? ERASER_CURSOR
       : tool === "text"
-        ? // Caret by default; only show the grabbing glyph while a drag is armed.
+        ? // Grabbing while dragging; grab (move) when hovering a label;
+          // otherwise the text caret for starting a new label.
           textDragRef.current?.active
           ? "grabbing"
-          : "text"
+          : hoverText
+            ? "grab"
+            : "text"
         : "crosshair";
 
   return (
@@ -677,19 +742,21 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerLeave={() => setHoverText(false)}
         />
         {textDraft && (
           <input
+            key={textDraft.id}
             ref={inputRef}
             className="annotation-text-input"
             autoFocus
             // Uncontrolled: React never rewrites the DOM value, so the IME can
             // keep and update its marked text without being interrupted.
             defaultValue={textDraft.value}
-            size={inputSize}
             style={{
               left: textDraft.x / scaleRef.current,
               top: textDraft.y / scaleRef.current,
+              width: inputWidth,
               color,
               fontSize: TEXT_SIZES[textSize],
               fontWeight: bold ? 700 : 400,
@@ -699,12 +766,13 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
             onCompositionStart={() => {
               composingRef.current = true;
             }}
-            onCompositionEnd={(event) => {
+            onCompositionEnd={() => {
               composingRef.current = false;
-              setInputSize(Math.max(1, event.currentTarget.value.length + 1));
+              // Measure the final committed (possibly full-width) text.
+              syncInputWidth();
             }}
-            onChange={(event) => {
-              setInputSize(Math.max(1, event.target.value.length + 1));
+            onChange={() => {
+              syncInputWidth();
             }}
             onKeyDown={(event) => {
               event.stopPropagation();
