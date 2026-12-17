@@ -1,3 +1,4 @@
+mod ax_space;
 mod batch;
 mod capture;
 mod clipboard_watch;
@@ -35,16 +36,6 @@ fn activate_app() {
         let _ = app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
         app.activate();
     }
-}
-
-/// Pid of the application currently in front (before Transnap activates).
-#[cfg(target_os = "macos")]
-fn frontmost_pid() -> u32 {
-    use objc2_app_kit::NSWorkspace;
-    NSWorkspace::sharedWorkspace()
-        .frontmostApplication()
-        .map(|app| app.processIdentifier())
-        .unwrap_or(0) as u32
 }
 
 /// Force the crosshair cursor as soon as the overlays appear. The page also
@@ -1876,8 +1867,15 @@ pub(crate) fn start_capture(app: &AppHandle) {
 
     #[cfg(target_os = "macos")]
     {
-        if let Ok(mut origin) = state.origin_pid.lock() {
-            *origin = frontmost_pid();
+        // Probe windows before any overlay is shown, so the Accessibility
+        // hit-test sees the real desktop and the list is limited to this Space.
+        match capture::build_current_space_windows() {
+            Ok(windows) => {
+                if let Ok(mut slot) = state.current_space_windows.lock() {
+                    *slot = windows;
+                }
+            }
+            Err(error) => eprintln!("[transnap] build current-space windows failed: {error}"),
         }
     }
 

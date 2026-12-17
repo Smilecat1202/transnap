@@ -5,6 +5,8 @@ fn main() {
     {
         // CGEvent keyboard synthesis for plain-text paste lives in CoreGraphics.
         println!("cargo:rustc-link-lib=framework=CoreGraphics");
+        // Accessibility hit-testing (AXUIElement…) lives in ApplicationServices.
+        println!("cargo:rustc-link-lib=framework=ApplicationServices");
         link_swift_compatibility();
     }
 }

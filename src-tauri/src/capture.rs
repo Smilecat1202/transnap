@@ -85,10 +85,10 @@ pub struct CaptureState {
     /// Monotonic session id; incremented on every start so a stale watchdog can
     /// tell a finished/replaced session apart from the one it is guarding.
     pub generation: Mutex<u64>,
-    /// Pid of the application that was frontmost when the capture session began,
-    /// captured before Transnap activates itself. Window detection prefers this
-    /// app so full-screen windows in other Spaces never steal the hit.
-    pub origin_pid: Mutex<u32>,
+    /// Windows that belong to the current Space, in real front-to-back order.
+    /// Built once before the overlay is shown (via Accessibility probing) so
+    /// runtime hit-testing is pure geometry and other-Space windows are gone.
+    pub current_space_windows: Mutex<Vec<WindowRect>>,
 }
 
 /// Custom scheme used to stream raw frames to the webview without JSON.
@@ -466,16 +466,10 @@ fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, heigh
     true
 }
 
-/// Enumerate on-screen application windows so the frontend can highlight the
-/// window under the cursor without a round-trip per mouse move.
-///
-/// On macOS the list comes from xcap, which reads `CGWindowListCopyWindowInfo`.
-/// That call returns windows in the **real front-to-back z-order** (topmost
-/// first). We keep that order instead of re-sorting by window layer, so among
-/// same-layer windows the first rectangle containing the cursor is always the
-/// window actually in front. No rectangle occlusion math is needed.
-/// Return the single frontmost window under a global point, or null when the
-/// point is not over a recognisable application window.
+/// Return the single frontmost window under a global (y-down) point, or null
+/// when the point is not over a recognisable application window. The candidate
+/// set was already filtered to the current Space before the overlay appeared,
+/// so this is a pure front-to-back geometry lookup.
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn hit_test_window(
@@ -483,24 +477,38 @@ pub fn hit_test_window(
     x: f64,
     y: f64,
 ) -> Result<Option<WindowRect>, String> {
-    let monitors = Monitor::all().map_err(|e| e.to_string())?;
-    let primary_height = monitors
+    let windows = state
+        .current_space_windows
+        .lock()
+        .map(|windows| windows.clone())
+        .unwrap_or_default();
+    Ok(windows.into_iter().find(|r| point_in_rect(r, x, y)))
+}
+
+/// Whether a y-down global point lies inside a window rectangle.
+fn point_in_rect(r: &WindowRect, x: f64, y: f64) -> bool {
+    x >= r.x as f64
+        && x < (r.x + r.width as i32) as f64
+        && y >= r.y as f64
+        && y < (r.y + r.height as i32) as f64
+}
+
+/// Enumerate every eligible window and probe it through the Accessibility
+/// hit-test API. A window is kept only when the frontmost element at one of its
+/// sample points resolves to its own pid, which means it really lives in the
+/// current Space. Front-to-back order is preserved. Must run before the overlay
+/// is shown, while no Transnap window can intercept the hit.
+#[cfg(target_os = "macos")]
+pub fn build_current_space_windows() -> Result<Vec<WindowRect>, String> {
+    let primary_height = Monitor::all()
+        .map_err(|e| e.to_string())?
         .iter()
         .find(|monitor| monitor.is_primary().unwrap_or(false))
         .and_then(|monitor| monitor.height().ok())
         .ok_or_else(|| "primary display not found".to_string())? as i32;
-
-    let origin_pid = state.origin_pid.lock().map(|pid| *pid).unwrap_or(0);
     let current_pid = std::process::id();
 
-    struct Candidate {
-        pid: u32,
-        rect: WindowRect,
-    }
-
-    // Eligible windows in front-to-back order, converted to the overlay's
-    // top-left (y-down) coordinate space.
-    let mut candidates = Vec::new();
+    let mut kept = Vec::new();
     for window in xcap::Window::all().map_err(|e| e.to_string())? {
         let width = window.width().map_err(|e| e.to_string())?;
         let height = window.height().map_err(|e| e.to_string())?;
@@ -509,69 +517,39 @@ pub fn hit_test_window(
         }
         let cg_x = window.x().map_err(|e| e.to_string())?;
         let cg_y = window.y().map_err(|e| e.to_string())?;
+        let pid = window.pid().unwrap_or(0);
+
+        // Sample points in CoreGraphics (y-up) space: centre plus four inset
+        // points, so a window partly covered at its centre can still be kept.
+        let inset_x = (width as f64 * 0.18) as i32;
+        let inset_y = (height as f64 * 0.18) as i32;
+        let samples = [
+            (cg_x + width as i32 / 2, cg_y + height as i32 / 2),
+            (cg_x + inset_x, cg_y + inset_y),
+            (cg_x + width as i32 - inset_x, cg_y + inset_y),
+            (cg_x + inset_x, cg_y + height as i32 - inset_y),
+            (
+                cg_x + width as i32 - inset_x,
+                cg_y + height as i32 - inset_y,
+            ),
+        ];
+        let in_current_space = samples.iter().any(|(sx, sy)| {
+            crate::ax_space::pid_at_cg_point(*sx as f32, *sy as f32) == Some(pid as i32)
+        });
+        if !in_current_space {
+            continue;
+        }
+        // Overlay uses y-down; flip the top edge around the primary display.
         let cg_top = cg_y + height as i32;
-        candidates.push(Candidate {
-            pid: window.pid().unwrap_or(0),
-            rect: WindowRect {
-                x: cg_x,
-                y: primary_height - cg_top,
-                width,
-                height,
-                layer: 0,
-            },
+        kept.push(WindowRect {
+            x: cg_x,
+            y: primary_height - cg_top,
+            width,
+            height,
+            layer: 0,
         });
     }
-
-    let contains = |r: &WindowRect| -> bool {
-        x >= r.x as f64
-            && x < (r.x + r.width as i32) as f64
-            && y >= r.y as f64
-            && y < (r.y + r.height as i32) as f64
-    };
-
-    // Displays in the same y-down space as the candidates.
-    let screens_front: Vec<(i32, i32, u32, u32)> = monitors
-        .iter()
-        .filter_map(|m| {
-            let (mx, my, mw, mh) = (m.x().ok()?, m.y().ok()?, m.width().ok()?, m.height().ok()?);
-            Some((mx, primary_height - (my + mh as i32), mw, mh))
-        })
-        .collect();
-
-    // A near-full-screen window owned by another app lives in a different
-    // Space and is not visible here. The origin app's own windows are kept.
-    let is_foreign_fullscreen = |c: &Candidate| -> bool {
-        if c.pid == origin_pid {
-            return false;
-        }
-        let r = &c.rect;
-        screens_front.iter().any(|(sx, sy, sw, sh)| {
-            r.width as f64 >= *sw as f64 * 0.95
-                && r.height as f64 >= *sh as f64 * 0.95
-                && (r.x - sx).abs() <= (*sw as f64 * 0.05) as i32
-                && (r.y - sy).abs() <= (*sh as f64 * 0.05) as i32
-        })
-    };
-
-    // Pass 1: the app the user was working in when the session started.
-    if let Some(c) = candidates
-        .iter()
-        .find(|c| c.pid == origin_pid && contains(&c.rect))
-    {
-        return Ok(Some(c.rect.clone()));
-    }
-    // Pass 2: any window in the current Space (foreign full-screen excluded).
-    if let Some(c) = candidates
-        .iter()
-        .find(|c| !is_foreign_fullscreen(c) && contains(&c.rect))
-    {
-        return Ok(Some(c.rect.clone()));
-    }
-    // Pass 3: fallback, first containing window regardless of Space heuristics.
-    Ok(candidates
-        .iter()
-        .find(|c| contains(&c.rect))
-        .map(|c| c.rect.clone()))
+    Ok(kept)
 }
 
 #[cfg(target_os = "macos")]
