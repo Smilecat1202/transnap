@@ -434,9 +434,19 @@ fn is_helper_owner(owner: &str) -> bool {
     name == "helper" || name.ends_with(" helper")
 }
 
+/// Tauri's wry runtime assigns this default title to every window that does not
+/// call `.title(...)` (see `WindowBuilder::new` in tauri-runtime-wry). Our
+/// borderless auxiliary windows — the shelf panel, edge handle, pin images and
+/// the full-screen capture overlays — keep it, while the real app windows set
+/// an explicit product/tool title. The value is identical on macOS and Windows
+/// because both platforms build their windows through wry.
+const AUX_WINDOW_DEFAULT_TITLE: &str = "Tauri App";
+
 /// Decide whether a window is eligible for automatic detection. The rules, in
 /// order:
-/// 1. our own overlay windows are excluded;
+/// 1. our own borderless auxiliary windows are excluded by their framework
+///    default title, while our real app windows (the main/settings window, the
+///    toolbox and history search) stay pickable;
 /// 2. minimised windows are excluded;
 /// 3. system chrome (menu bar / Dock / desktop widgets) is excluded by owner;
 /// 4. helper-process placeholder windows are excluded by owner;
@@ -448,7 +458,13 @@ fn is_helper_owner(owner: &str) -> bool {
 /// other platforms use it in their own enumeration.
 fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, height: u32) -> bool {
     if window.pid().unwrap_or(0) == current_pid {
-        return false;
+        // The full-screen capture overlays are hidden while this list is built
+        // and never reach here; the remaining default-title windows are the
+        // shelf/edge/pin chrome, which must not be picked.
+        let title = window.title().unwrap_or_default();
+        if title.is_empty() || title == AUX_WINDOW_DEFAULT_TITLE {
+            return false;
+        }
     }
     if window.is_minimized().unwrap_or(false) {
         return false;
@@ -494,61 +510,93 @@ fn point_in_rect(r: &WindowRect, x: f64, y: f64) -> bool {
         && y < (r.y + r.height as i32) as f64
 }
 
-/// Enumerate every eligible window and probe it through the Accessibility
-/// hit-test API. A window is kept only when the frontmost element at one of its
-/// sample points resolves to its own pid, which means it really lives in the
-/// current Space. Front-to-back order is preserved. Must run before the overlay
-/// is shown, while no Transnap window can intercept the hit.
+/// Build y-down sample points spread across a window: centre, 18% inset points,
+/// near-edge points and edge midpoints, so a window largely covered by a higher
+/// window can still be probed on whatever strip it exposes.
+fn window_sample_points(cg_x: i32, cg_y: i32, width: u32, height: u32) -> Vec<(i32, i32)> {
+    let cx = cg_x + width as i32 / 2;
+    let cy = cg_y + height as i32 / 2;
+    let inset_x = (width as f64 * 0.18) as i32;
+    let inset_y = (height as f64 * 0.18) as i32;
+    let edge_x = (width as f64 * 0.05).max(8.0) as i32;
+    let edge_y = (height as f64 * 0.05).max(8.0) as i32;
+    let right = cg_x + width as i32;
+    let bottom = cg_y + height as i32;
+    vec![
+        (cx, cy),
+        (cg_x + inset_x, cg_y + inset_y),
+        (right - inset_x, cg_y + inset_y),
+        (cg_x + inset_x, bottom - inset_y),
+        (right - inset_x, bottom - inset_y),
+        (cg_x + edge_x, cg_y + edge_y),
+        (right - edge_x, cg_y + edge_y),
+        (cg_x + edge_x, bottom - edge_y),
+        (right - edge_x, bottom - edge_y),
+        (cx, cg_y + edge_y),
+        (cx, bottom - edge_y),
+        (cg_x + edge_x, cy),
+        (right - edge_x, cy),
+    ]
+}
+
+/// Enumerate every eligible window and decide whether it belongs to the current
+/// Space. Our own windows are kept directly (they are the windows the user just
+/// opened and necessarily live in the active Space). Every other window is probed
+/// through the Accessibility hit-test, but only at points not covered by one of
+/// our own higher windows: an in-process AX query that would resolve to our own
+/// window returns kAXErrorNotImplemented, and a window can only be picked where
+/// it is actually visible anyway. Front-to-back order is preserved. Must run
+/// before the overlay is shown.
 #[cfg(target_os = "macos")]
 pub fn build_current_space_windows() -> Result<Vec<WindowRect>, String> {
-    let primary_height = Monitor::all()
-        .map_err(|e| e.to_string())?
-        .iter()
-        .find(|monitor| monitor.is_primary().unwrap_or(false))
-        .and_then(|monitor| monitor.height().ok())
-        .ok_or_else(|| "primary display not found".to_string())? as i32;
     let current_pid = std::process::id();
 
-    let mut kept = Vec::new();
+    // First pass: collect eligible windows, separating our own from others.
+    let mut self_rects: Vec<WindowRect> = Vec::new();
+    let mut others: Vec<(i32, WindowRect)> = Vec::new();
     for window in xcap::Window::all().map_err(|e| e.to_string())? {
         let width = window.width().map_err(|e| e.to_string())?;
         let height = window.height().map_err(|e| e.to_string())?;
+        let pid = window.pid().unwrap_or(0);
         if !is_eligible_window(&window, current_pid, width, height) {
             continue;
         }
         let cg_x = window.x().map_err(|e| e.to_string())?;
         let cg_y = window.y().map_err(|e| e.to_string())?;
-        let pid = window.pid().unwrap_or(0);
-
-        // Sample points in CoreGraphics (y-up) space: centre plus four inset
-        // points, so a window partly covered at its centre can still be kept.
-        let inset_x = (width as f64 * 0.18) as i32;
-        let inset_y = (height as f64 * 0.18) as i32;
-        let samples = [
-            (cg_x + width as i32 / 2, cg_y + height as i32 / 2),
-            (cg_x + inset_x, cg_y + inset_y),
-            (cg_x + width as i32 - inset_x, cg_y + inset_y),
-            (cg_x + inset_x, cg_y + height as i32 - inset_y),
-            (
-                cg_x + width as i32 - inset_x,
-                cg_y + height as i32 - inset_y,
-            ),
-        ];
-        let in_current_space = samples.iter().any(|(sx, sy)| {
-            crate::ax_space::pid_at_cg_point(*sx as f32, *sy as f32) == Some(pid as i32)
-        });
-        if !in_current_space {
-            continue;
-        }
-        // Overlay uses y-down; flip the top edge around the primary display.
-        let cg_top = cg_y + height as i32;
-        kept.push(WindowRect {
+        let rect = WindowRect {
             x: cg_x,
-            y: primary_height - cg_top,
+            y: cg_y,
             width,
             height,
             layer: 0,
-        });
+        };
+        if pid == current_pid {
+            self_rects.push(rect);
+        } else {
+            others.push((pid as i32, rect));
+        }
+    }
+
+    let mut kept: Vec<WindowRect> = self_rects.clone();
+
+    // Second pass: probe each other window only at its exposed points.
+    for (pid, rect) in others {
+        let mut keep = false;
+        for (sx, sy) in window_sample_points(rect.x, rect.y, rect.width, rect.height) {
+            if self_rects
+                .iter()
+                .any(|sr| point_in_rect(sr, sx as f64, sy as f64))
+            {
+                continue; // covered by our own window; AX self-hit is unavailable
+            }
+            if crate::ax_space::pid_at_cg_point(sx as f32, sy as f32) == Some(pid) {
+                keep = true;
+                break;
+            }
+        }
+        if keep {
+            kept.push(rect);
+        }
     }
     Ok(kept)
 }
@@ -556,19 +604,10 @@ pub fn build_current_space_windows() -> Result<Vec<WindowRect>, String> {
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
-    // SCWindow/xcap frames use the CoreGraphics global space (primary
-    // bottom-left, y up); the overlay uses the top-left space (y down), so flip
-    // each window's top edge around the primary display's top edge.
-    let primary_height = Monitor::all()
-        .map_err(|e| e.to_string())?
-        .iter()
-        .find(|monitor| monitor.is_primary().unwrap_or(false))
-        .and_then(|monitor| monitor.height().ok())
-        .ok_or_else(|| "primary display not found".to_string())? as i32;
-
     let current_pid = std::process::id();
-    // xcap already restricts this to on-screen windows (ExcludeDesktopElements)
-    // and orders them front-to-back.
+    // xcap restricts this to on-screen windows (ExcludeDesktopElements), orders
+    // them front-to-back, and reports frames in the same y-down (top-left
+    // origin) global space the overlay uses, so no coordinate flip is needed.
     let windows = xcap::Window::all().map_err(|e| e.to_string())?;
 
     let mut rects = Vec::new();
@@ -580,10 +619,9 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
         }
         let cg_x = window.x().map_err(|e| e.to_string())?;
         let cg_y = window.y().map_err(|e| e.to_string())?;
-        let cg_top = cg_y + height as i32;
         rects.push(WindowRect {
             x: cg_x,
-            y: primary_height - cg_top,
+            y: cg_y,
             width,
             height,
             // Order, not layer, now carries the z-order; kept for the struct.

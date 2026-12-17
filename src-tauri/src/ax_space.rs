@@ -94,8 +94,13 @@ fn resolve_window(leaf: AXUIElementRef) -> Option<AX> {
     None
 }
 
-/// Return the pid of the frontmost window at a CoreGraphics (y-up) point, or
-/// `None` when the point does not resolve to an application window.
+/// Return the pid of the frontmost window at a global y-down (top-left origin)
+/// point, or `None` when the point does not resolve to an application window.
+/// `AXUIElementCopyElementAtPosition` uses the same y-down space on macOS.
+///
+/// This must not be called on a point inside one of our own windows: an
+/// in-process self hit-test returns kAXErrorNotImplemented (-25208). The caller
+/// therefore probes only points exposed outside our own windows.
 pub(crate) fn pid_at_cg_point(x: f32, y: f32) -> Option<i32> {
     let system = AX(unsafe { AXUIElementCreateSystemWide() });
     let mut leaf_ref: AXUIElementRef = ptr::null();
