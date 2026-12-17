@@ -238,8 +238,13 @@ export default function SettingsPage() {
         return;
       }
       invoke("update_shortcut", { shortcut: captureShortcut })
-        .then(() => patch({ captureShortcut }))
-        .catch((error) => toast.error(`设置失败：${String(error)}`));
+        .then(() => {
+          patch({ captureShortcut });
+          toast.success("截屏快捷键已更新");
+        })
+        .catch((error) =>
+          toast.error(`快捷键设置失败，可能被系统或其他应用占用，请更换：${String(error)}`),
+        );
     },
     [patch, settings],
   );
@@ -255,8 +260,13 @@ export default function SettingsPage() {
         return;
       }
       invoke("update_history_shortcut", { shortcut: historyShortcut })
-        .then(() => patch({ historyShortcut }))
-        .catch((error) => toast.error(`设置失败：${String(error)}`));
+        .then(() => {
+          patch({ historyShortcut });
+          toast.success("历史记录快捷键已更新");
+        })
+        .catch((error) =>
+          toast.error(`快捷键设置失败，可能被系统或其他应用占用，请更换：${String(error)}`),
+        );
     },
     [patch, settings],
   );
@@ -272,8 +282,13 @@ export default function SettingsPage() {
         return;
       }
       invoke("update_plain_text_shortcut", { shortcut: plainTextShortcut })
-        .then(() => patch({ plainTextShortcut }))
-        .catch((error) => toast.error(`设置失败：${String(error)}`));
+        .then(() => {
+          patch({ plainTextShortcut });
+          toast.success("纯文本粘贴快捷键已更新");
+        })
+        .catch((error) =>
+          toast.error(`快捷键设置失败，可能被系统或其他应用占用，请更换：${String(error)}`),
+        );
     },
     [patch, settings],
   );
@@ -420,6 +435,9 @@ export default function SettingsPage() {
                     current={settings.captureShortcut}
                     onChange={changeCaptureShortcut}
                   />
+                  <p className="card-desc">
+                    若按下无反应，通常是与其他应用的快捷键冲突，更换组合键即可
+                  </p>
                 </section>
 
                 <section className="form-card">
