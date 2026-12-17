@@ -347,118 +347,350 @@ fn cancel_capture(app: AppHandle) {
     dismiss_capture(&app);
 }
 
-/// Toggle the edge shelf: show it when hidden, hide it when visible.
-#[tauri::command]
-fn toggle_shelf(app: AppHandle) {
-    if let Some(window) = app.get_webview_window("shelf") {
-        let visible = !window.is_visible().unwrap_or(false);
-        let _ = set_window_visible_native(app.clone(), "shelf".to_string(), visible);
-        return;
-    }
-    open_shelf_window(&app);
+/// Tracks whether the shelf panel is expanded, so commands can toggle it
+/// without relying on native visibility getters. `last_inside_ms` records the
+/// last time the global cursor was within the panel, driving auto-close.
+struct ShelfState {
+    open: std::sync::atomic::AtomicBool,
+    last_inside_ms: std::sync::atomic::AtomicU64,
 }
 
-/// Show or hide a window by driving the native window directly.
-///
-/// On macOS wry's `hide()` only calls `setHidden` on the WKWebView and never
-/// orders the NSWindow out, so a borderless transparent window (the shelf)
-/// stays on screen even though the hide command ran. Order the NSWindow
-/// out/front directly to make it actually disappear and reappear.
-#[tauri::command]
-fn set_window_visible_native(
-    app: AppHandle,
-    label: String,
-    visible: bool,
-) -> std::result::Result<(), String> {
-    let Some(window) = app.get_webview_window(&label) else {
-        return Err(format!("window {label} not found"));
-    };
+impl ShelfState {
+    fn new() -> Self {
+        Self {
+            open: std::sync::atomic::AtomicBool::new(false),
+            last_inside_ms: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
 
+    fn is_open(&self) -> bool {
+        self.open.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn set(&self, open: bool) {
+        self.open.store(open, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn last_inside_ms(&self) -> u64 {
+        self.last_inside_ms
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn set_last_inside(&self, ms: u64) {
+        self.last_inside_ms
+            .store(ms, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Width of the slide-out panel and the narrow edge trigger, in logical points.
+const SHELF_WIDTH: f64 = 240.0;
+const EDGE_WIDTH: f64 = 8.0;
+
+/// Global cursor polling cadence and the dwell time before an open panel
+/// collapses once the cursor leaves it. The poll runs on the main thread but
+/// only does light hit-testing, so a short interval keeps the edge responsive.
+const SHELF_POLL_MS: u64 = 90;
+const SHELF_AUTO_CLOSE_MS: u64 = 340;
+
+/// Toggle the shelf panel from the tray or a shortcut.
+#[tauri::command]
+fn toggle_shelf(app: AppHandle) {
+    if app.state::<ShelfState>().is_open() {
+        close_shelf_internal(&app);
+    } else {
+        open_shelf_internal(&app);
+    }
+}
+
+/// Expand the panel from the edge handle.
+#[tauri::command]
+fn shelf_open(app: AppHandle) {
+    open_shelf_internal(&app);
+}
+
+/// Stop click-through on the panel after its slide-out animation finishes, so
+/// the panel stays interactive for the whole duration of the movement.
+#[tauri::command]
+fn shelf_set_ignore(app: AppHandle, ignore: bool) -> Result<(), String> {
+    let panel = app
+        .get_webview_window("shelf")
+        .ok_or_else(|| "shelf window not found".to_string())?;
+    panel
+        .set_ignore_cursor_events(ignore)
+        .map_err(|error| error.to_string())
+}
+
+fn open_shelf_internal(app: &AppHandle) {
+    if let Some(panel) = app.get_webview_window("shelf") {
+        let _ = panel.set_ignore_cursor_events(false);
+        let _ = app.emit_to("shelf", "shelf://open", ());
+    }
+    // The handle is redundant while the panel is open; bring it back on close.
+    if let Some(edge) = app.get_webview_window("edge") {
+        order_window(&edge, false);
+    }
+    app.state::<ShelfState>().set(true);
+}
+
+/// Collapse the panel and restore the edge handle.
+#[tauri::command]
+fn shelf_close(app: AppHandle) {
+    close_shelf_internal(&app);
+}
+
+fn close_shelf_internal(app: &AppHandle) {
+    let _ = app.emit_to("shelf", "shelf://close", ());
+    if let Some(edge) = app.get_webview_window("edge") {
+        order_window(&edge, true);
+    }
+    app.state::<ShelfState>().set(false);
+}
+
+/// Order a borderless window in or out on macOS, and show/hide it elsewhere.
+fn order_window(window: &tauri::WebviewWindow, visible: bool) {
     #[cfg(target_os = "macos")]
     {
-        window
-            .with_webview(move |webview| {
-                use objc2_app_kit::NSWindow;
-                unsafe {
-                    let ns_window = webview.ns_window() as *mut NSWindow;
-                    if let Some(ns_window) = ns_window.as_ref() {
-                        if visible {
-                            ns_window.orderFront(None);
-                        } else {
-                            ns_window.orderOut(None);
-                        }
+        let _ = window.with_webview(move |webview| {
+            use objc2_app_kit::NSWindow;
+            unsafe {
+                let ns_window = webview.ns_window() as *mut NSWindow;
+                if let Some(ns_window) = ns_window.as_ref() {
+                    if visible {
+                        ns_window.orderFront(None);
+                    } else {
+                        ns_window.orderOut(None);
                     }
                 }
-            })
-            .map_err(|error| error.to_string())?;
+            }
+        });
     }
 
     #[cfg(not(target_os = "macos"))]
     if visible {
         let _ = window.show();
-        let _ = window.set_focus();
     } else {
         let _ = window.hide();
     }
-
-    Ok(())
 }
 
-/// Create the shelf window docked to the right edge of the primary monitor.
-pub(crate) fn open_shelf_window(app: &AppHandle) {
-    if let Some(existing) = app.get_webview_window("shelf") {
-        // It may have been ordered out via the native command, so a plain
-        // webview show is not enough; bring the NSWindow back to the front.
-        #[cfg(target_os = "macos")]
-        let _ = existing.with_webview(|webview| {
-            use objc2_app_kit::NSWindow;
-            unsafe {
-                let ns_window = webview.ns_window() as *mut NSWindow;
-                if let Some(ns_window) = ns_window.as_ref() {
-                    ns_window.orderFront(None);
-                }
-            }
-        });
-        #[cfg(not(target_os = "macos"))]
+/// Logical `(width, height, x, y)` metrics for a monitor.
+fn monitor_metrics(monitor: &tauri::Monitor) -> (f64, f64, f64, f64) {
+    let scale = monitor.scale_factor();
+    let logical_width = monitor.size().width as f64 / scale;
+    let logical_height = monitor.size().height as f64 / scale;
+    let monitor_x = monitor.position().x as f64 / scale;
+    let monitor_y = monitor.position().y as f64 / scale;
+    (logical_width, logical_height, monitor_x, monitor_y)
+}
+
+/// Global cursor position in the same coordinate space as `window_frame`.
+///
+/// JavaScript `mouseleave` is not delivered reliably to a non-activating,
+/// transparent, always-on-top window on macOS, so the shelf reads the real
+/// cursor location instead of relying on WebView tracking events.
+#[cfg(target_os = "macos")]
+fn cursor_position() -> Option<(f64, f64)> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSEvent, NSScreen};
+    let point = NSEvent::mouseLocation();
+    let mtm = MainThreadMarker::new()?;
+    let primary_height = NSScreen::screens(mtm)
+        .firstObject()
+        .map(|screen| screen.frame().size.height)
+        .unwrap_or_default();
+    // AppKit uses a lower-left origin; window coordinates use upper-left.
+    Some((point.x, primary_height - point.y))
+}
+
+#[cfg(target_os = "windows")]
+fn cursor_position() -> Option<(f64, f64)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    unsafe {
+        let mut point = POINT::default();
+        GetCursorPos(&mut point).ok()?;
+        Some((point.x as f64, point.y as f64))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn cursor_position() -> Option<(f64, f64)> {
+    None
+}
+
+/// `(x, y, width, height)` of a borderless window. On macOS this is in logical
+/// points to match the flipped `NSEvent.mouseLocation`; on Windows the process
+/// is DPI-aware, so both this and `GetCursorPos` use physical pixels.
+fn window_frame(window: &tauri::WebviewWindow) -> Option<(f64, f64, f64, f64)> {
+    let position = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    #[cfg(target_os = "macos")]
+    {
+        let scale = window.scale_factor().ok()?;
+        Some((
+            position.x as f64 / scale,
+            position.y as f64 / scale,
+            size.width as f64 / scale,
+            size.height as f64 / scale,
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some((
+            position.x as f64,
+            position.y as f64,
+            size.width as f64,
+            size.height as f64,
+        ))
+    }
+}
+
+fn point_in_frame(x: f64, y: f64, frame: (f64, f64, f64, f64)) -> bool {
+    let (fx, fy, fw, fh) = frame;
+    x >= fx && x <= fx + fw && y >= fy && y <= fy + fh
+}
+
+fn unix_time_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+/// One global-cursor hit-test pass. Expands the panel when the cursor enters the
+/// edge handle, and collapses it shortly after the cursor leaves the panel.
+fn shelf_poll_step(app: &AppHandle) {
+    let Some((mx, my)) = cursor_position() else {
+        return;
+    };
+    let state = app.state::<ShelfState>();
+    let now = unix_time_ms();
+
+    if !state.is_open() {
+        let edge_frame = app
+            .get_webview_window("edge")
+            .and_then(|edge| window_frame(&edge));
+        if let Some(frame) = edge_frame
+            && point_in_frame(mx, my, frame)
         {
-            let _ = existing.show();
-            let _ = existing.set_focus();
+            state.set_last_inside(now);
+            open_shelf_internal(app);
         }
+    } else {
+        let inside = app
+            .get_webview_window("shelf")
+            .and_then(|panel| window_frame(&panel))
+            .map(|frame| point_in_frame(mx, my, frame))
+            .unwrap_or(false);
+
+        if inside {
+            state.set_last_inside(now);
+        } else if now.saturating_sub(state.last_inside_ms()) >= SHELF_AUTO_CLOSE_MS {
+            close_shelf_internal(app);
+        }
+    }
+}
+
+/// Background ticker that schedules hit-testing on the main thread, where the
+/// windows and their native frames can be read and mutated safely.
+fn spawn_shelf_watcher(app: AppHandle) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(SHELF_POLL_MS));
+            // A dedicated clone moves into the main-thread closure; `app` itself
+            // is only borrowed to schedule it, so it stays usable each loop.
+            let for_closure = app.clone();
+            let result = app.run_on_main_thread(move || shelf_poll_step(&for_closure));
+            if result.is_err() {
+                break;
+            }
+        }
+    });
+}
+
+/// Create the resident shelf windows at launch: the visible edge handle plus
+/// the hidden, click-through panel. Idempotent.
+pub(crate) fn init_shelf(app: &AppHandle) {
+    create_edge_window(app);
+    create_shelf_window(app);
+}
+
+/// Tray / toolbox entry: ensure the resident windows exist, then expand.
+pub(crate) fn open_shelf_window(app: &AppHandle) {
+    if app.get_webview_window("shelf").is_none() {
+        create_edge_window(app);
+        create_shelf_window(app);
+    }
+    open_shelf_internal(app);
+}
+
+/// The narrow, always-present handle docked to the right edge. It stays
+/// interactive (never click-through) but is only `EDGE_WIDTH` points wide.
+fn create_edge_window(app: &AppHandle) {
+    if app.get_webview_window("edge").is_some() {
         return;
     }
+    let Some(monitor) = app.primary_monitor().unwrap_or(None) else {
+        eprintln!("[transnap] no primary monitor available for edge handle");
+        return;
+    };
 
+    let (logical_width, logical_height, monitor_x, monitor_y) = monitor_metrics(&monitor);
+    let edge_height = (logical_height * 0.6).min(620.0);
+    let x = monitor_x + logical_width - EDGE_WIDTH;
+    let y = monitor_y + (logical_height - edge_height) / 2.0;
+
+    let result = WebviewWindowBuilder::new(app, "edge", WebviewUrl::App("index.html#/edge".into()))
+        .position(x, y)
+        .inner_size(EDGE_WIDTH, edge_height)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .focused(false)
+        .build();
+
+    if let Err(error) = result {
+        eprintln!("[transnap] failed to open edge window: {error}");
+    }
+}
+
+/// The slide-out panel. It starts fully hidden by a CSS transform and
+/// click-through; the edge handle drives activation.
+fn create_shelf_window(app: &AppHandle) {
+    if app.get_webview_window("shelf").is_some() {
+        return;
+    }
     let Some(monitor) = app.primary_monitor().unwrap_or(None) else {
         eprintln!("[transnap] no primary monitor available for shelf");
         return;
     };
 
-    let scale = monitor.scale_factor();
-    let monitor_position = monitor.position();
-    let physical_size = monitor.size();
-    let logical_width = physical_size.width as f64 / scale;
-    let logical_height = physical_size.height as f64 / scale;
-    let monitor_x = monitor_position.x as f64 / scale;
-    let monitor_y = monitor_position.y as f64 / scale;
-
-    let shelf_width = 200.0;
+    let (logical_width, logical_height, monitor_x, monitor_y) = monitor_metrics(&monitor);
     let shelf_height = (logical_height * 0.82).min(900.0);
-    let x = monitor_x + logical_width - shelf_width - 12.0;
+    let x = monitor_x + logical_width - SHELF_WIDTH;
     let y = monitor_y + (logical_height - shelf_height) / 2.0;
 
-    let builder =
+    let result =
         WebviewWindowBuilder::new(app, "shelf", WebviewUrl::App("index.html#/shelf".into()))
             .position(x, y)
-            .inner_size(shelf_width, shelf_height)
+            .inner_size(SHELF_WIDTH, shelf_height)
             .decorations(false)
             .transparent(true)
             .always_on_top(true)
             .skip_taskbar(true)
             .resizable(false)
             .shadow(false)
-            .focused(false);
+            .focused(false)
+            .build();
 
-    if let Err(error) = builder.build() {
-        eprintln!("[transnap] failed to open shelf window: {error}");
+    match result {
+        Ok(window) => {
+            let _ = window.set_ignore_cursor_events(true);
+        }
+        Err(error) => eprintln!("[transnap] failed to open shelf window: {error}"),
     }
 }
 
@@ -721,6 +953,7 @@ pub fn run() {
         .manage(capture::CaptureState::default())
         .manage(clipboard_watch::ClipboardWatcher::default())
         .manage(explain::ExplainState::default())
+        .manage(ShelfState::new())
         .setup(move |app| {
             let settings = config::load(app.handle());
             if let Some(main) = app.get_webview_window("main") {
@@ -771,6 +1004,13 @@ pub fn run() {
             // for the whole app lifetime and are shown/hidden on each session.
             precreate_capture_windows(app.handle())?;
 
+            // Resident edge shelf: a quiet right-edge handle plus a hidden,
+            // click-through panel that slides in on hover. A global-cursor
+            // watcher drives open/close because transparent non-activating
+            // windows do not receive reliable mouseleave events.
+            init_shelf(app.handle());
+            spawn_shelf_watcher(app.handle().clone());
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -810,7 +1050,9 @@ pub fn run() {
             update_shortcut,
             cancel_capture,
             toggle_shelf,
-            set_window_visible_native,
+            shelf_open,
+            shelf_close,
+            shelf_set_ignore,
             pin::pin_capture,
             pin::get_pin_image,
             pin::close_pin,

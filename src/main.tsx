@@ -4,6 +4,7 @@ import SettingsPage from "./settings/SettingsPage";
 import CaptureOverlay from "./capture/CaptureOverlay";
 import PinWindow from "./pin/PinWindow";
 import ShelfWindow from "./shelf/ShelfWindow";
+import EdgeWindow from "./edge/EdgeWindow";
 import HistoryWindow from "./history/HistoryWindow";
 import ToolsWindow from "./tools/ToolsWindow";
 import { initTheme } from "./theme";
@@ -16,6 +17,7 @@ const hash = window.location.hash;
 const isCaptureWindow = hash.startsWith("#/capture");
 const isPinWindow = hash.startsWith("#/pin");
 const isShelfWindow = hash.startsWith("#/shelf");
+const isEdgeWindow = hash.startsWith("#/edge");
 const isHistoryWindow = hash.startsWith("#/history");
 const isToolsWindow = hash.startsWith("#/tools");
 
@@ -25,6 +27,8 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <ToolsWindow />
     ) : isHistoryWindow ? (
       <HistoryWindow />
+    ) : isEdgeWindow ? (
+      <EdgeWindow />
     ) : isShelfWindow ? (
       <ShelfWindow />
     ) : isPinWindow ? (

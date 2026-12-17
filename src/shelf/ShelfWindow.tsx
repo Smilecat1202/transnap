@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import "./shelf.css";
 
 interface HistoryItem {
@@ -35,6 +36,10 @@ function relativeTime(timestamp: number): string {
   return `${Math.floor(hours / 24)} 天前`;
 }
 
+function fullTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString();
+}
+
 function ShelfImage({ file }: { file: string }) {
   const [url, setUrl] = useState<string>("");
 
@@ -51,11 +56,11 @@ function ShelfImage({ file }: { file: string }) {
   }, [file]);
 
   if (!url) {
-    return <div className="s-thumb-img s-thumb-loading">加载中…</div>;
+    return <div className="s-preview-media s-preview-loading">加载中…</div>;
   }
   return (
     <img
-      className="s-thumb-img"
+      className="s-preview-media"
       src={url}
       alt="截图"
       loading="lazy"
@@ -70,10 +75,14 @@ const FILTERS: { key: KindFilter; label: string }[] = [
   { key: "text", label: "文本" },
 ];
 
+// Slide-out duration in shelf.css; the click-through re-arm sits just past it.
+const REARM_DELAY = 300;
+
 export default function ShelfWindow() {
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [copiedId, setCopiedId] = useState<string>("");
   const [filter, setFilter] = useState<KindFilter>("all");
+  const [open, setOpen] = useState(false);
 
   const refresh = useCallback(() => {
     // Shelf shows every pinned item plus only recent items; the history window
@@ -81,6 +90,25 @@ export default function ShelfWindow() {
     invoke<HistoryItem[]>("list_shelf_items")
       .then(setItems)
       .catch(() => {});
+  }, []);
+
+  // The panel's visibility is driven by native events from the Rust orchestrator.
+  useEffect(() => {
+    const openPromise = listen("shelf://open", () => {
+      setOpen(true);
+    });
+    const closePromise = listen("shelf://close", () => {
+      setOpen(false);
+      // Re-arm click-through only once the panel has slid fully off-screen.
+      window.setTimeout(
+        () => invoke("shelf_set_ignore", { ignore: true }),
+        REARM_DELAY,
+      );
+    });
+    return () => {
+      void openPromise.then((unlisten) => unlisten());
+      void closePromise.then((unlisten) => unlisten());
+    };
   }, []);
 
   useEffect(() => {
@@ -137,69 +165,81 @@ export default function ShelfWindow() {
     }
   };
 
-  const hideShelf = () => {
-    invoke("set_window_visible_native", { label: "shelf", visible: false });
-  };
-
   return (
-    <div className="shelf-root">
-      <header className="shelf-header" data-tauri-drag-region>
-        <span className="shelf-title">置物架</span>
-        <button
-          className="shelf-hide"
-          onClick={hideShelf}
-          title="隐藏"
-          aria-label="隐藏置物架"
-        >
-          ×
-        </button>
-      </header>
+    <div className={`shelf-root ${open ? "is-open" : ""}`}>
+      <div className="shelf-panel">
+        <header className="shelf-header" data-tauri-drag-region>
+          <span className="shelf-title">置物架</span>
+        </header>
 
-      <div className="shelf-filters" role="tablist" aria-label="内容类型">
-        {FILTERS.map((entry) => (
-          <button
-            key={entry.key}
-            role="tab"
-            aria-selected={filter === entry.key}
-            className={filter === entry.key ? "active" : ""}
-            onClick={() => setFilter(entry.key)}
-          >
-            {entry.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="shelf-list">
-        {visibleItems.length === 0 && (
-          <div className="shelf-empty">
-            <div className="shelf-empty-glyph">✦</div>
-            <p className="shelf-empty-title">
-              {items.length === 0 ? "还没有内容" : "这里没有匹配项"}
-            </p>
-            <p className="shelf-empty-desc">
-              截图或复制内容后会自动挂到这里，单击即可复制
-            </p>
-          </div>
-        )}
-
-        {visibleItems.map((item) => {
-          const color = colorValueOf(item.text);
-          const isImage = item.kind === "image" && !!item.imageFile;
-          return (
-            <div
-              key={item.id}
-              className={`s-card ${isImage ? "s-image-card" : "s-text-card"} ${
-                item.pinned ? "is-pinned" : ""
-              }`}
-              onClick={() => copyItem(item)}
-              onDoubleClick={() => removeItem(item.id)}
-              title="单击复制 · 双击移除"
+        <div className="shelf-filters" role="tablist" aria-label="内容类型">
+          {FILTERS.map((entry) => (
+            <button
+              key={entry.key}
+              role="tab"
+              aria-selected={filter === entry.key}
+              className={filter === entry.key ? "active" : ""}
+              onClick={() => setFilter(entry.key)}
             >
-              {isImage ? (
-                <div className="s-thumb">
-                  <ShelfImage file={item.imageFile as string} />
+              {entry.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="shelf-list">
+          {visibleItems.length === 0 && (
+            <div className="shelf-empty">
+              <div className="shelf-empty-glyph">✦</div>
+              <p className="shelf-empty-title">
+                {items.length === 0 ? "还没有内容" : "这里没有匹配项"}
+              </p>
+              <p className="shelf-empty-desc">
+                截图或复制内容后会自动挂到这里，单击即可复制
+              </p>
+            </div>
+          )}
+
+          {visibleItems.map((item) => {
+            const color = colorValueOf(item.text);
+            const isImage = item.kind === "image" && !!item.imageFile;
+            return (
+              <div
+                key={item.id}
+                className={`s-card ${isImage ? "is-image" : "is-text"} ${
+                  item.pinned ? "is-pinned" : ""
+                }`}
+                onClick={() => copyItem(item)}
+                onDoubleClick={() => removeItem(item.id)}
+                title="单击复制 · 双击移除"
+              >
+                <div className="s-card-meta">
+                  <span className="s-meta-source">
+                    {item.sourceApp || "未知来源"}
+                  </span>
+                  <span
+                    className="s-meta-time"
+                    title={fullTime(item.createdAt)}
+                  >
+                    {relativeTime(item.createdAt)}
+                  </span>
+                </div>
+
+                <div className="s-preview">
+                  {isImage ? (
+                    <ShelfImage file={item.imageFile as string} />
+                  ) : color ? (
+                    <div className="s-preview-color">
+                      <i style={{ background: color }} />
+                      <span className="s-mono">{color}</span>
+                    </div>
+                  ) : (
+                    <div className="s-preview-text">
+                      {item.text ?? item.ocrText ?? ""}
+                    </div>
+                  )}
+
                   <button
-                    className="s-fav s-fav-float"
+                    className="s-fav"
                     onClick={(event) => togglePin(event, item)}
                     title={item.pinned ? "取消收藏" : "收藏（不过期）"}
                     aria-label="收藏"
@@ -207,47 +247,14 @@ export default function ShelfWindow() {
                     {item.pinned ? "★" : "☆"}
                   </button>
                 </div>
-              ) : (
-                <>
-                  <div className="s-text-top">
-                    {color ? (
-                      <span className="s-color-chip">
-                        <i style={{ background: color }} />
-                        <span className="s-mono">{color}</span>
-                      </span>
-                    ) : (
-                      <span className="s-kind-badge">文本</span>
-                    )}
-                    <button
-                      className="s-fav"
-                      onClick={(event) => togglePin(event, item)}
-                      title={item.pinned ? "取消收藏" : "收藏（不过期）"}
-                      aria-label="收藏"
-                    >
-                      {item.pinned ? "★" : "☆"}
-                    </button>
-                  </div>
-                  {!color && (
-                    <div className="s-text-body">
-                      {item.text ?? item.ocrText ?? ""}
-                    </div>
-                  )}
-                </>
-              )}
 
-              <div className="s-card-foot">
-                <span className="s-foot-time">
-                  {relativeTime(item.createdAt)}
-                  {item.sourceApp ? ` · ${item.sourceApp}` : ""}
-                </span>
+                {copiedId === item.id && (
+                  <span className="s-copied-pill">✓ 已复制</span>
+                )}
               </div>
-
-              {copiedId === item.id && (
-                <span className="s-copied-pill">✓ 已复制</span>
-              )}
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     </div>
   );

@@ -1,0 +1,48 @@
+/* The edge trigger is a quiet, low-contrast pill docked to the right edge.
+   It hints at hidden content without competing with the work underneath. */
+
+.edge-root {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  cursor: default;
+}
+
+.edge-handle {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.4;
+  transition: opacity 0.18s ease;
+}
+
+.edge-root:hover .edge-handle {
+  opacity: 0.75;
+}
+
+/* Vertical pill */
+.edge-handle::before {
+  content: "";
+  width: 3px;
+  height: 52px;
+  border-radius: 2px;
+  background: var(--tn-muted);
+}
+
+/* Left-pointing chevron signalling the slide-out direction */
+.edge-chevron {
+  width: 6px;
+  height: 6px;
+  border-left: 1.5px solid var(--tn-muted);
+  border-bottom: 1.5px solid var(--tn-muted);
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edge-handle {
+    transition: none;
+  }
+}
