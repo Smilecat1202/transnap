@@ -1,56 +1,77 @@
 /* ============================================================
-   Shelf — hidden edge panel. The window stays transparent; the opaque
-   `.shelf-panel` slides in from the right edge. Click-through is toggled in
-   Rust so transparent areas never block the apps underneath. Cards are compact
-   by default and magnify Dock-style around the pointer (see fisheye.ts).
+   Shelf — hidden edge panel (G35 visual redesign).
+
+   The transparent 460pt window holds one opaque, rounded panel anchored to
+   the right edge. Cards are solid and stable. The card under the pointer
+   grows in place (its compact content fades while an expand layer takes over
+   the same footprint and extends left) and reveals the full content — there
+   is no separate floating detail panel. Neighbouring cards shrink, dim and
+   blur to create a single point of focus.
    ============================================================ */
 
 .shelf-root {
-  /* Opaque surfaces (light). Dark overrides below. */
-  --shelf-bg: #ffffff;
-  --shelf-surface: #f4f5f7;
-  --shelf-detail: #f7f8fa;
+  /* Light theme surfaces. Dark overrides below. */
+  --shelf-panel: #f4f5f8;
+  --shelf-bg: #ffffff;          /* expand layer */
+  --shelf-surface: #ffffff;     /* compact card */
   --shelf-border: rgba(15, 23, 42, 0.09);
-  --shelf-shadow: -14px 0 42px rgba(15, 23, 42, 0.18), -2px 0 10px rgba(15, 23, 42, 0.08);
+  --shelf-hairline: rgba(15, 23, 42, 0.07);
+  --shelf-panel-edge: rgba(15, 23, 42, 0.1);
+  --shelf-panel-shadow:
+    -18px 0 50px -12px rgba(15, 23, 42, 0.22),
+    -4px 0 14px -6px rgba(15, 23, 42, 0.12);
+  --shelf-expand-shadow:
+    0 22px 48px rgba(15, 23, 42, 0.2),
+    0 3px 12px rgba(15, 23, 42, 0.1);
+  --shelf-card-shadow:
+    0 2px 10px rgba(15, 23, 42, 0.06),
+    0 1px 2px rgba(15, 23, 42, 0.05);
+  --shelf-focus-ring: rgba(59, 108, 246, 0.35);
 
   width: 100vw;
   height: 100vh;
-  /* No clipping: cards magnify straight outward and only the window's physical
-     edge bounds them. The left space stays transparent. */
   overflow: visible;
   background: transparent;
-  /* Anchor the narrow card column to the right. */
   display: flex;
   justify-content: flex-end;
   position: relative;
 }
 
 :root[data-theme="dark"] .shelf-root {
-  --shelf-bg: #1c1e24;
-  --shelf-surface: #262932;
-  --shelf-detail: #2a2d37;
-  --shelf-border: rgba(255, 255, 255, 0.09);
-  --shelf-shadow: -16px 0 46px rgba(0, 0, 0, 0.58), -2px 0 10px rgba(0, 0, 0, 0.42);
+  --shelf-panel: #15171c;
+  --shelf-bg: #262b34;          /* expand layer, lighter so it floats */
+  --shelf-surface: #1d2129;     /* compact card */
+  --shelf-border: rgba(255, 255, 255, 0.08);
+  --shelf-hairline: rgba(255, 255, 255, 0.06);
+  --shelf-panel-edge: rgba(255, 255, 255, 0.09);
+  --shelf-panel-shadow:
+    -20px 0 56px -10px rgba(0, 0, 0, 0.66),
+    -4px 0 16px -6px rgba(0, 0, 0, 0.46);
+  --shelf-expand-shadow:
+    0 24px 52px rgba(0, 0, 0, 0.58),
+    0 3px 12px rgba(0, 0, 0, 0.4);
+  --shelf-card-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.32),
+    0 1px 2px rgba(0, 0, 0, 0.28);
+  --shelf-focus-ring: rgba(107, 141, 255, 0.4);
 }
 
-/* Dark cards need deeper shadows to read as floating on a dark desktop. */
-:root[data-theme="dark"] .s-card {
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.45);
-}
-
-/* ---------- Sliding panel ---------- */
+/* ---------- Opaque sliding panel ---------- */
 
 .shelf-panel {
   display: flex;
   flex-direction: column;
   flex: none;
-  width: 240px;
+  width: 380px;
   height: 100%;
-  /* Fully transparent: there is no backing panel, only the opaque cards. */
-  background: transparent;
-  border: none;
-  box-shadow: none;
+  margin-left: auto;
+  background: var(--shelf-panel);
+  border: 1px solid var(--shelf-panel-edge);
+  border-right: none;
+  border-radius: 22px 0 0 22px;
+  box-shadow: var(--shelf-panel-shadow);
   color: var(--tn-text);
+  overflow: hidden;
   transform: translateX(100%);
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
@@ -60,25 +81,19 @@
   transform: translateX(0);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .shelf-panel {
-    transition: none;
-  }
-}
-
 /* ---------- Header ---------- */
 
 .shelf-header {
   display: flex;
   align-items: center;
-  padding: 14px 14px 6px;
+  padding: 18px 20px 10px;
   flex-shrink: 0;
 }
 
 .shelf-title {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
 }
 
 /* ---------- View filter (segmented) ---------- */
@@ -86,22 +101,22 @@
 .shelf-filters {
   display: flex;
   gap: 4px;
-  margin: 2px 14px 12px;
+  margin: 4px 20px 16px;
   padding: 3px;
-  border-radius: 10px;
-  background: var(--shelf-surface);
-  border: 1px solid var(--shelf-border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--tn-text) 7%, transparent);
+  border: 1px solid var(--shelf-hairline);
   flex-shrink: 0;
 }
 
 .shelf-filters button {
   flex: 1;
-  height: 26px;
+  height: 28px;
   border: none;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--tn-muted);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
@@ -110,7 +125,7 @@
 .shelf-filters button.active {
   background: var(--shelf-bg);
   color: var(--tn-text);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 1px 5px rgba(15, 23, 42, 0.16);
 }
 
 .shelf-filters button:focus-visible {
@@ -122,40 +137,82 @@
 
 .shelf-list {
   flex: 1;
-  /* No scroll container and no clipping: cards run straight down. Vertical
-     browsing is a transform translate driven by the pointer. */
-  overflow: visible;
-  padding: 0 14px 20px;
+  min-height: 0;
+  /* Native vertical scrolling; offsetTop is a stable layout offset used for
+     pointer hit-testing. The panel clips to its rounded corners. */
+  position: relative;
+  overflow-y: auto;
+  padding: 0 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+  gap: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--shelf-border) transparent;
 }
 
-/* ---------- Compact card ---------- */
+.shelf-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.shelf-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.shelf-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--shelf-border);
+}
+
+/* ---------- Card ---------- */
 
 .s-card {
   position: relative;
   flex-shrink: 0;
-  padding: 8px 10px 9px;
-  border-radius: 12px;
-  /* Opaque card with its own lift shadow — no panel behind it. */
+  width: 220px;
+  align-self: flex-end;
+  padding: 10px 12px 11px;
+  border-radius: 15px;
   background: var(--shelf-surface);
   border: 1px solid var(--shelf-border);
-  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.1);
+  box-shadow: var(--shelf-card-shadow);
   cursor: pointer;
-  /* Grow toward the left while keeping the right edge anchored. */
   transform-origin: right center;
-  /* Used only for the settle-back after the pointer leaves; live tracking sets
-     transition to none so magnification stays in sync with the cursor. */
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease,
+    filter 0.2s ease,
+    border-color 0.18s ease;
 }
 
-.s-card.is-pinned {
-  border-color: var(--tn-accent);
+.s-card.is-focus {
+  z-index: 20;
+  width: 220px;
+  border-color: var(--shelf-focus-ring);
 }
+
+.s-card.is-pinned:not(.is-focus) {
+  border-color: color-mix(in srgb, var(--tn-accent) 55%, transparent);
+}
+
+/* The compact content fades out while the expand layer takes over, so the
+   transition reads as one card growing rather than two stacked cards. */
+.s-card-compact {
+  transition: opacity 0.15s ease;
+}
+
+.s-card.is-focus .s-card-compact {
+  opacity: 0;
+}
+
+/* While one card is expanded, neighbours recede: shrink, dim and soften.
+   Kept legible so neighbouring cards stay previewable while browsing. */
+.shelf-root.is-open:has(.s-card.is-focus) .s-card:not(.is-focus) {
+  opacity: 0.62;
+  transform: scale(0.96);
+  filter: blur(0.6px);
+}
+
+/* ---------- Compact content ---------- */
 
 .s-card-head {
   display: flex;
@@ -165,8 +222,13 @@
 
 .s-card-icon {
   flex: none;
+  width: 27px;
+  height: 27px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: var(--tn-accent-soft);
   color: var(--tn-accent);
 }
 
@@ -175,6 +237,7 @@
   min-width: 0;
   font-size: 12.5px;
   font-weight: 700;
+  letter-spacing: -0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -187,67 +250,122 @@
 }
 
 .s-card-summary {
-  margin-top: 4px;
+  margin-top: 6px;
+  padding-left: 35px;
   font-size: 11.5px;
+  line-height: 1.45;
   color: var(--tn-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* ---------- Floating focus panel (grows left from the column) ---------- */
+/* ---------- In-place expand layer ---------- */
 
-.s-detail-panel {
+.s-card-expand {
   position: absolute;
-  /* Its right edge meets the panel column's left edge; it extends left. */
-  right: 240px;
-  width: 212px;
-  height: 236px;
+  right: 0;
   display: flex;
   flex-direction: column;
-  pointer-events: auto;
   background: var(--shelf-bg);
-  border: 1px solid var(--shelf-border);
-  border-radius: 14px;
-  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.28);
+  border: 1px solid var(--shelf-focus-ring);
+  border-radius: 18px;
+  box-shadow: var(--shelf-expand-shadow);
   overflow: hidden;
-  transition: opacity 0.16s ease;
+  transform-origin: right center;
+  animation: s-expand-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.s-detail-meta {
+@keyframes s-expand-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.s-expand-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
-  font-size: 11px;
-  color: var(--tn-muted);
+  padding: 12px 14px 11px;
+  border-bottom: 1px solid var(--shelf-hairline);
   flex: none;
 }
 
-.s-detail-source {
+.s-expand-source {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
   font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--tn-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.s-detail-body {
-  flex: 1;
-  min-height: 0;
-  margin: 0 10px 10px;
+.s-expand-time {
+  flex: none;
+  font-size: 11px;
+  color: var(--tn-muted);
 }
 
-.s-detail-media {
+.s-expand-body {
+  flex: 1;
+  min-height: 0;
+  padding: 13px;
+}
+
+/* Favorite control lives inside the expand layer. */
+.s-fav {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--shelf-border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--tn-text) 5%, transparent);
+  color: var(--tn-muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease,
+    border-color 0.15s ease, transform 0.15s ease;
+}
+
+.s-fav:hover {
+  transform: scale(1.08);
+  color: var(--tn-accent);
+}
+
+.s-fav:focus-visible {
+  outline: 2px solid var(--tn-accent);
+  outline-offset: 1px;
+}
+
+/* A pinned favorite reads in the accent color. */
+.s-card-expand .s-fav {
+  color: var(--tn-accent);
+  border-color: color-mix(in srgb, var(--tn-accent) 38%, transparent);
+}
+
+/* ---------- Expand content: image / color / text ---------- */
+
+.s-expand-media {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  border-radius: 9px;
+  object-fit: contain;
+  border-radius: 11px;
 }
 
-.s-detail-loading {
+.s-media-loading {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -256,131 +374,116 @@
   color: var(--tn-muted);
 }
 
-.s-detail-text {
-  height: 100%;
-  margin: 0;
-  padding: 2px 2px 4px;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--tn-text);
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow: hidden;
-}
-
-.s-detail-color {
+.s-expand-color {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  gap: 18px;
   height: 100%;
-  padding: 0 6px;
 }
 
-.s-detail-color i {
+.s-expand-color i {
   flex: none;
-  width: 46px;
-  height: 46px;
-  border-radius: 11px;
+  width: 62px;
+  height: 62px;
+  border-radius: 15px;
   border: 1px solid var(--shelf-border);
+  box-shadow: var(--shelf-card-shadow);
 }
 
 .s-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    monospace;
+  font-size: 16px;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--tn-text);
 }
 
-/* Favorite button floats over the detail body so it reads on any content. */
-.s-fav {
-  position: absolute;
-  top: 40px;
-  right: 18px;
-  width: 26px;
-  height: 26px;
-  border: none;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.5);
-  color: #fff;
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-  transition: background 0.15s ease, transform 0.15s ease;
-  z-index: 4;
+.s-expand-text {
+  height: 100%;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  letter-spacing: -0.005em;
+  color: var(--tn-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: auto;
+  padding-right: 4px;
 }
 
-.s-fav:hover {
-  background: rgba(15, 23, 42, 0.72);
-  transform: scale(1.08);
+.s-expand-text::-webkit-scrollbar {
+  width: 6px;
 }
 
-.s-detail-panel .s-fav {
-  color: #fff;
-}
-
-.s-detail-panel:has(.s-fav) .s-fav:hover {
-  transform: scale(1.08);
-}
-
-.s-fav:focus-visible {
-  outline: 2px solid var(--tn-accent);
-  outline-offset: 1px;
+.s-expand-text::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--shelf-border);
 }
 
 /* ---------- Copy feedback ---------- */
 
 .s-copied-pill {
   position: absolute;
-  top: 10px;
+  top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 5px 12px;
+  padding: 6px 14px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.85);
-  color: #fff;
+  background: color-mix(in srgb, var(--tn-text) 88%, transparent);
+  color: var(--shelf-panel);
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
   pointer-events: none;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.3);
-  z-index: 5;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.28);
+  z-index: 30;
 }
 
 /* ---------- Empty state ---------- */
 
 .shelf-empty {
-  margin-top: 56px;
-  padding: 0 18px;
+  margin-top: 60px;
+  padding: 0 20px;
   text-align: center;
 }
 
 .shelf-empty-glyph {
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   font-size: 30px;
   color: var(--tn-accent);
   opacity: 0.85;
 }
 
 .shelf-empty-title {
-  margin: 0 0 8px;
-  font-size: 14px;
+  margin: 0 0 9px;
+  font-size: 14.5px;
   font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--tn-text);
 }
 
 .shelf-empty-desc {
   margin: 0;
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.75;
   color: var(--tn-muted);
 }
 
-/* Reduced motion: drop the fisheye settle animation and rely on opacity. */
+/* ---------- Reduced motion ---------- */
+
 @media (prefers-reduced-motion: reduce) {
+  .shelf-panel,
+  .shelf-list,
   .s-card,
-  .shelf-list {
+  .s-card-expand,
+  .s-card-compact {
     transition: none;
+    animation: none;
+  }
+
+  .shelf-root.is-open:has(.s-card.is-focus) .s-card:not(.is-focus) {
+    filter: none;
+    transform: none;
   }
 }

@@ -644,13 +644,19 @@ fn shelf_set_ignore(app: AppHandle, ignore: bool) -> Result<(), String> {
 fn open_shelf_internal(app: &AppHandle) {
     if let Some(panel) = app.get_webview_window("shelf") {
         let _ = panel.set_ignore_cursor_events(false);
-        let _ = app.emit_to("shelf", "shelf://open", ());
     }
     // The handle is redundant while the panel is open; bring it back on close.
     if let Some(edge) = app.get_webview_window("edge") {
         order_window(&edge, false);
     }
     app.state::<ShelfState>().set(true);
+    // Emit on a later run loop: native orderOut/set-ignore in this same pass
+    // otherwise drop the queued IPC before the webview flushes it.
+    let delayed = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        let _ = delayed.emit("shelf://open", ());
+    });
 }
 
 /// Collapse the panel and restore the edge handle.
@@ -660,11 +666,16 @@ fn shelf_close(app: AppHandle) {
 }
 
 fn close_shelf_internal(app: &AppHandle) {
-    let _ = app.emit_to("shelf", "shelf://close", ());
     if let Some(edge) = app.get_webview_window("edge") {
         order_window(&edge, true);
     }
     app.state::<ShelfState>().set(false);
+    // Same run-loop caveat as open: emit after the native orderFront settles.
+    let delayed = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        let _ = delayed.emit_to("shelf", "shelf://close", ());
+    });
 }
 
 /// Order a borderless window in or out on macOS, and show/hide it elsewhere.
