@@ -382,14 +382,19 @@ impl ShelfState {
     }
 }
 
-/// Width of the slide-out panel and the narrow edge trigger, in logical points.
-const SHELF_WIDTH: f64 = 240.0;
+/// The shelf window is wider than the visible panel so magnified cards can grow
+/// left into the transparent area without being clipped. The panel itself stays
+/// a narrow column anchored to the right edge.
+const SHELF_WINDOW_WIDTH: f64 = 460.0;
 const EDGE_WIDTH: f64 = 8.0;
 
 /// Global cursor polling cadence and the dwell time before an open panel
 /// collapses once the cursor leaves it. The poll runs on the main thread but
 /// only does light hit-testing, so a short interval keeps the edge responsive.
 const SHELF_POLL_MS: u64 = 90;
+/// Polling cadence while the panel is open, matching the display refresh so the
+/// fisheye magnification tracks the cursor smoothly instead of stepping.
+const SHELF_ACTIVE_POLL_MS: u64 = 16;
 const SHELF_AUTO_CLOSE_MS: u64 = 340;
 
 /// Toggle the shelf panel from the tray or a shortcut.
@@ -577,16 +582,28 @@ fn shelf_poll_step(app: &AppHandle) {
             open_shelf_internal(app);
         }
     } else {
-        let inside = app
+        let panel_frame = app
             .get_webview_window("shelf")
-            .and_then(|panel| window_frame(&panel))
+            .and_then(|panel| window_frame(&panel));
+        let inside = panel_frame
             .map(|frame| point_in_frame(mx, my, frame))
             .unwrap_or(false);
 
         if inside {
             state.set_last_inside(now);
-        } else if now.saturating_sub(state.last_inside_ms()) >= SHELF_AUTO_CLOSE_MS {
-            close_shelf_internal(app);
+            // Emit viewport-relative cursor Y so the webview runs the fisheye
+            // without depending on its own (unreliable) mouse events. The
+            // borderless window's outer top equals its viewport top.
+            if let Some((_, fy, _, _)) = panel_frame {
+                let _ = app.emit_to("shelf", "shelf://pointer", Some(my - fy));
+            }
+        } else {
+            // Cursor left the panel: reset magnification, then auto-close after
+            // the dwell window elapses.
+            let _ = app.emit_to("shelf", "shelf://pointer", Option::<f64>::None);
+            if now.saturating_sub(state.last_inside_ms()) >= SHELF_AUTO_CLOSE_MS {
+                close_shelf_internal(app);
+            }
         }
     }
 }
@@ -596,7 +613,13 @@ fn shelf_poll_step(app: &AppHandle) {
 fn spawn_shelf_watcher(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
-            std::thread::sleep(Duration::from_millis(SHELF_POLL_MS));
+            // Open panel: display-rate polling for smooth fisheye; idle: light.
+            let interval = if app.state::<ShelfState>().is_open() {
+                SHELF_ACTIVE_POLL_MS
+            } else {
+                SHELF_POLL_MS
+            };
+            std::thread::sleep(Duration::from_millis(interval));
             // A dedicated clone moves into the main-thread closure; `app` itself
             // is only borrowed to schedule it, so it stays usable each loop.
             let for_closure = app.clone();
@@ -670,13 +693,13 @@ fn create_shelf_window(app: &AppHandle) {
 
     let (logical_width, logical_height, monitor_x, monitor_y) = monitor_metrics(&monitor);
     let shelf_height = (logical_height * 0.82).min(900.0);
-    let x = monitor_x + logical_width - SHELF_WIDTH;
+    let x = monitor_x + logical_width - SHELF_WINDOW_WIDTH;
     let y = monitor_y + (logical_height - shelf_height) / 2.0;
 
     let result =
         WebviewWindowBuilder::new(app, "shelf", WebviewUrl::App("index.html#/shelf".into()))
             .position(x, y)
-            .inner_size(SHELF_WIDTH, shelf_height)
+            .inner_size(SHELF_WINDOW_WIDTH, shelf_height)
             .decorations(false)
             .transparent(true)
             .always_on_top(true)

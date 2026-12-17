@@ -1,6 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import {
+  detailOpacity,
+  fisheyeScale,
+  isFocused,
+  stackOrder,
+} from "./fisheye";
 import "./shelf.css";
 
 interface HistoryItem {
@@ -42,7 +48,71 @@ function fullTime(timestamp: number): string {
   return new Date(timestamp).toLocaleString();
 }
 
-function ShelfImage({ file }: { file: string }) {
+// First non-empty line, trimmed, used as the compact card title.
+function deriveTitle(item: HistoryItem): string {
+  if (item.kind === "text") {
+    const first = (item.text ?? "")
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean);
+    if (first) return first.slice(0, 18);
+    return "文本片段";
+  }
+  const color = colorValueOf(item.text);
+  if (color) return color;
+  return item.sourceApp ? `${item.sourceApp}截图` : "截图";
+}
+
+// One short line beyond the title, shown on the compact card.
+function deriveSummary(item: HistoryItem): string {
+  if (item.kind === "text") {
+    const lines = (item.text ?? "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const rest = lines.length > 1 ? lines.slice(1).join(" ") : lines[0] ?? "";
+    return rest.slice(0, 28);
+  }
+  if (item.ocrText) {
+    return item.ocrText
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join(" ")
+      .slice(0, 28);
+  }
+  return item.kind === "image" ? "图片内容" : "";
+}
+
+function TypeGlyph({ item }: { item: HistoryItem }) {
+  const common = {
+    width: 16,
+    height: 16,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
+  if (item.kind === "image" && !colorValueOf(item.text)) {
+    return (
+      <svg {...common}>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <circle cx="9" cy="10" r="1.6" />
+        <path d="m4 18 5-5 4 4 3-3 4 4" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M7 3h7l4 4v14H7z" />
+      <path d="M14 3v4h4M10 12h5M10 16h5" />
+    </svg>
+  );
+}
+
+function ShelfImage({ file, className }: { file: string; className?: string }) {
   const [url, setUrl] = useState<string>("");
 
   useEffect(() => {
@@ -58,16 +128,10 @@ function ShelfImage({ file }: { file: string }) {
   }, [file]);
 
   if (!url) {
-    return <div className="s-preview-media s-preview-loading">加载中…</div>;
+    return <div className="s-detail-loading">加载中…</div>;
   }
   return (
-    <img
-      className="s-preview-media"
-      src={url}
-      alt="截图"
-      loading="lazy"
-      draggable={false}
-    />
+    <img className={className} src={url} alt="截图" loading="lazy" draggable={false} />
   );
 }
 
@@ -79,11 +143,35 @@ const FILTERS: { key: ShelfFilter; label: string }[] = [
 // Slide-out duration in shelf.css; the click-through re-arm sits just past it.
 const REARM_DELAY = 300;
 
+// Geometry of the floating focus panel, kept in sync with shelf.css.
+const DETAIL_PANEL_HEIGHT = 236;
+
+interface FocusMeta {
+  id: string;
+  scale: number;
+  top: number;
+}
+
 export default function ShelfWindow() {
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [copiedId, setCopiedId] = useState<string>("");
   const [filter, setFilter] = useState<ShelfFilter>("recent");
   const [open, setOpen] = useState(false);
+  const [focus, setFocus] = useState<FocusMeta | null>(null);
+
+  const cardRefs = useRef(new Map<string, HTMLDivElement>());
+  const rafRef = useRef(0);
+
+  const registerCard = useCallback(
+    (id: string, element: HTMLDivElement | null) => {
+      if (element) {
+        cardRefs.current.set(id, element);
+      } else {
+        cardRefs.current.delete(id);
+      }
+    },
+    [],
+  );
 
   const refresh = useCallback(() => {
     // Shelf shows every pinned item plus only recent items; the history window
@@ -100,6 +188,7 @@ export default function ShelfWindow() {
     });
     const closePromise = listen("shelf://close", () => {
       setOpen(false);
+      setFocus(null);
       // Re-arm click-through only once the panel has slid fully off-screen.
       window.setTimeout(
         () => invoke("shelf_set_ignore", { ignore: true }),
@@ -118,12 +207,72 @@ export default function ShelfWindow() {
     return () => window.clearInterval(timer);
   }, [refresh]);
 
+  // Dock-style fisheye. A non-activating transparent window doesn't receive
+  // reliable WebView mouse events, so Rust polls the real cursor and emits the
+  // viewport-relative Y (null once the pointer leaves). Each frame scales the
+  // compact cards and reports the single focus card for the floating panel.
+  useEffect(() => {
+    const apply = (clientY: number) => {
+      let best: FocusMeta | null = null;
+      cardRefs.current.forEach((card, id) => {
+        const rect = card.getBoundingClientRect();
+        const center = rect.top + rect.height / 2;
+        const scale = fisheyeScale(Math.abs(center - clientY));
+        // Live tracking: no transition so scale stays glued to the pointer.
+        card.style.transition = "none";
+        card.style.transform = `scale(${scale})`;
+        card.style.zIndex = String(stackOrder(scale));
+        if (isFocused(scale) && (!best || scale > best.scale)) {
+          best = {
+            id,
+            scale,
+            top: rect.top,
+          };
+        }
+      });
+      setFocus(best);
+    };
+
+    const reset = () => {
+      cardRefs.current.forEach((card) => {
+        // Restore the CSS transition so cards settle back gently.
+        card.style.transition = "";
+        card.style.transform = "scale(1)";
+        card.style.zIndex = "0";
+      });
+      setFocus(null);
+    };
+
+    const pointerPromise = listen<number | null>(
+      "shelf://pointer",
+      (event) => {
+        cancelAnimationFrame(rafRef.current);
+        if (event.payload === null) {
+          rafRef.current = requestAnimationFrame(reset);
+        } else {
+          const y = event.payload;
+          rafRef.current = requestAnimationFrame(() => apply(y));
+        }
+      },
+    );
+
+    return () => {
+      void pointerPromise.then((unlisten) => unlisten());
+      cancelAnimationFrame(rafRef.current);
+    };
+  }, [open]);
+
   const visibleItems = useMemo(
     () =>
       filter === "pinned"
         ? items.filter((item) => item.pinned)
         : items,
     [items, filter],
+  );
+
+  const focusItem = useMemo(
+    () => (focus ? items.find((item) => item.id === focus.id) ?? null : null),
+    [focus, items],
   );
 
   const copyItem = async (item: HistoryItem) => {
@@ -156,7 +305,10 @@ export default function ShelfWindow() {
     }
   };
 
-  const togglePin = async (event: React.MouseEvent, item: HistoryItem) => {
+  const togglePin = async (
+    event: React.MouseEvent,
+    item: HistoryItem,
+  ) => {
     event.stopPropagation();
     try {
       await invoke("set_item_pinned", { id: item.id, pinned: !item.pinned });
@@ -166,8 +318,61 @@ export default function ShelfWindow() {
     }
   };
 
+  // Clamp the floating panel so it never runs past the viewport top/bottom.
+  const detailTop = focus
+    ? Math.min(
+        Math.max(focus.top, 8),
+        window.innerHeight - DETAIL_PANEL_HEIGHT - 8,
+      )
+    : 0;
+  const detailOpacityValue = focus ? detailOpacity(focus.scale) : 0;
+
   return (
     <div className={`shelf-root ${open ? "is-open" : ""}`}>
+      {/* Floating focus panel: anchored to the panel's left edge, grows left.
+          Rendered outside .shelf-panel so it isn't clipped by the column. */}
+      {focusItem && (
+        <div
+          className="s-detail-panel"
+          style={{ top: detailTop, opacity: detailOpacityValue }}
+          aria-hidden={detailOpacityValue < 0.5}
+        >
+          <div className="s-detail-meta">
+            <span className="s-detail-source">
+              {focusItem.sourceApp || "未知来源"}
+            </span>
+            <span>{fullTime(focusItem.createdAt)}</span>
+          </div>
+
+          <div className="s-detail-body">
+            {focusItem.kind === "image" && focusItem.imageFile ? (
+              <ShelfImage
+                file={focusItem.imageFile}
+                className="s-detail-media"
+              />
+            ) : colorValueOf(focusItem.text) ? (
+              <div className="s-detail-color">
+                <i style={{ background: colorValueOf(focusItem.text) ?? "" }} />
+                <span className="s-mono">{focusItem.text}</span>
+              </div>
+            ) : (
+              <p className="s-detail-text">
+                {focusItem.text ?? focusItem.ocrText ?? ""}
+              </p>
+            )}
+          </div>
+
+          <button
+            className="s-fav"
+            onClick={(event) => togglePin(event, focusItem)}
+            title={focusItem.pinned ? "取消收藏" : "收藏（不过期）"}
+            aria-label="收藏"
+          >
+            {focusItem.pinned ? "★" : "☆"}
+          </button>
+        </div>
+      )}
+
       <div className="shelf-panel">
         <header className="shelf-header" data-tauri-drag-region>
           <span className="shelf-title">置物架</span>
@@ -200,18 +405,18 @@ export default function ShelfWindow() {
               </p>
               <p className="shelf-empty-desc">
                 {filter === "pinned"
-                  ? "点卡片上的星标，把常用内容固定在这里"
+                  ? "点详情面板上的星标，把常用内容固定在这里"
                   : "截图或复制内容后会自动挂到这里，单击即可复制"}
               </p>
             </div>
           )}
 
           {visibleItems.map((item) => {
-            const color = colorValueOf(item.text);
             const isImage = item.kind === "image" && !!item.imageFile;
             return (
               <div
                 key={item.id}
+                ref={(element) => registerCard(item.id, element)}
                 className={`s-card ${isImage ? "is-image" : "is-text"} ${
                   item.pinned ? "is-pinned" : ""
                 }`}
@@ -219,41 +424,24 @@ export default function ShelfWindow() {
                 onDoubleClick={() => removeItem(item.id)}
                 title="单击复制 · 双击移除"
               >
-                <div className="s-card-meta">
-                  <span className="s-meta-source">
-                    {item.sourceApp || "未知来源"}
+                <div className="s-card-head">
+                  <span className="s-card-icon">
+                    <TypeGlyph item={item} />
                   </span>
+                  <span className="s-card-title">{deriveTitle(item)}</span>
                   <span
-                    className="s-meta-time"
+                    className="s-card-time"
                     title={fullTime(item.createdAt)}
                   >
                     {relativeTime(item.createdAt)}
                   </span>
                 </div>
 
-                <div className="s-preview">
-                  {isImage ? (
-                    <ShelfImage file={item.imageFile as string} />
-                  ) : color ? (
-                    <div className="s-preview-color">
-                      <i style={{ background: color }} />
-                      <span className="s-mono">{color}</span>
-                    </div>
-                  ) : (
-                    <div className="s-preview-text">
-                      {item.text ?? item.ocrText ?? ""}
-                    </div>
-                  )}
-
-                  <button
-                    className="s-fav"
-                    onClick={(event) => togglePin(event, item)}
-                    title={item.pinned ? "取消收藏" : "收藏（不过期）"}
-                    aria-label="收藏"
-                  >
-                    {item.pinned ? "★" : "☆"}
-                  </button>
-                </div>
+                {deriveSummary(item) && (
+                  <div className="s-card-summary">
+                    {deriveSummary(item)}
+                  </div>
+                )}
 
                 {copiedId === item.id && (
                   <span className="s-copied-pill">✓ 已复制</span>

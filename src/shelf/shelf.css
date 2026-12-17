@@ -1,14 +1,15 @@
 /* ============================================================
    Shelf — hidden edge panel. The window stays transparent; the opaque
    `.shelf-panel` slides in from the right edge. Click-through is toggled in
-   Rust so transparent areas never block the apps underneath.
+   Rust so transparent areas never block the apps underneath. Cards are compact
+   by default and magnify Dock-style around the pointer (see fisheye.ts).
    ============================================================ */
 
 .shelf-root {
   /* Opaque surfaces (light). Dark overrides below. */
   --shelf-bg: #ffffff;
   --shelf-surface: #f4f5f7;
-  --shelf-surface-hover: #ebeef2;
+  --shelf-detail: #f7f8fa;
   --shelf-border: rgba(15, 23, 42, 0.09);
   --shelf-shadow: -14px 0 42px rgba(15, 23, 42, 0.18), -2px 0 10px rgba(15, 23, 42, 0.08);
 
@@ -16,12 +17,17 @@
   height: 100vh;
   overflow: hidden;
   background: transparent;
+  /* Anchor the narrow panel to the right; the left space stays transparent and
+     holds the magnified card as it grows toward the screen centre. */
+  display: flex;
+  justify-content: flex-end;
+  position: relative;
 }
 
 :root[data-theme="dark"] .shelf-root {
   --shelf-bg: #1c1e24;
   --shelf-surface: #262932;
-  --shelf-surface-hover: #30343f;
+  --shelf-detail: #2a2d37;
   --shelf-border: rgba(255, 255, 255, 0.09);
   --shelf-shadow: -16px 0 46px rgba(0, 0, 0, 0.58), -2px 0 10px rgba(0, 0, 0, 0.42);
 }
@@ -31,7 +37,8 @@
 .shelf-panel {
   display: flex;
   flex-direction: column;
-  width: 100%;
+  flex: none;
+  width: 240px;
   height: 100%;
   background: var(--shelf-bg);
   border-left: 1px solid var(--shelf-border);
@@ -68,7 +75,7 @@
   letter-spacing: -0.01em;
 }
 
-/* ---------- Type filter (segmented) ---------- */
+/* ---------- View filter (segmented) ---------- */
 
 .shelf-filters {
   display: flex;
@@ -110,10 +117,10 @@
 .shelf-list {
   flex: 1;
   overflow-y: auto;
-  padding: 0 14px 16px;
+  padding: 0 14px 20px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 9px;
 }
 
 .shelf-list::-webkit-scrollbar {
@@ -129,139 +136,193 @@
   border-radius: 4px;
 }
 
-/* ---------- Card ---------- */
+/* ---------- Compact card ---------- */
 
 .s-card {
   position: relative;
   flex-shrink: 0;
+  padding: 8px 10px 9px;
   border-radius: 12px;
-  overflow: hidden;
-  cursor: pointer;
   background: var(--shelf-surface);
   border: 1px solid var(--shelf-border);
-  transition: transform 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
-}
-
-.s-card:hover {
-  transform: translateY(-2px);
-  background: var(--shelf-surface-hover);
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+  cursor: pointer;
+  /* Grow toward the left while keeping the right edge anchored. */
+  transform-origin: right center;
+  /* Used only for the settle-back after the pointer leaves; live tracking sets
+     transition to none so magnification stays in sync with the cursor. */
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 .s-card.is-pinned {
   border-color: var(--tn-accent);
-  box-shadow: 0 0 0 1px var(--tn-accent-soft);
 }
 
-/* Meta row: source and time sit on top, as requested. */
-.s-card-meta {
+.s-card-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  padding: 9px 10px;
 }
 
-.s-meta-source {
+.s-card-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--tn-accent);
+}
+
+.s-card-title {
+  flex: 1;
   min-width: 0;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.s-meta-time {
+.s-card-time {
   flex: none;
   font-size: 11px;
   color: var(--tn-muted);
 }
 
-/* Fixed-height preview region shared by images and text. */
-.s-preview {
-  position: relative;
-  height: 120px;
+.s-card-summary {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--tn-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.s-preview-media {
+/* ---------- Floating focus panel (grows left from the column) ---------- */
+
+.s-detail-panel {
+  position: absolute;
+  /* Its right edge meets the panel column's left edge; it extends left. */
+  right: 240px;
+  width: 212px;
+  height: 236px;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  background: var(--shelf-bg);
+  border: 1px solid var(--shelf-border);
+  border-radius: 14px;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+  transition: opacity 0.16s ease;
+}
+
+.s-detail-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  font-size: 11px;
+  color: var(--tn-muted);
+  flex: none;
+}
+
+.s-detail-source {
+  font-weight: 700;
+  color: var(--tn-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.s-detail-body {
+  flex: 1;
+  min-height: 0;
+  margin: 0 10px 10px;
+}
+
+.s-detail-media {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  border-radius: 9px;
 }
 
-.s-preview-loading {
+.s-detail-loading {
   display: flex;
   align-items: center;
   justify-content: center;
+  height: 100%;
   font-size: 12px;
   color: var(--tn-muted);
 }
 
-.s-preview-text {
+.s-detail-text {
   height: 100%;
-  padding: 2px 10px 10px;
+  margin: 0;
+  padding: 2px 2px 4px;
   font-size: 12.5px;
   line-height: 1.55;
   color: var(--tn-text);
   white-space: pre-wrap;
   word-break: break-word;
   overflow: hidden;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 5;
 }
 
-.s-preview-color {
+.s-detail-color {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   height: 100%;
-  padding: 0 10px;
+  padding: 0 6px;
 }
 
-.s-preview-color i {
+.s-detail-color i {
   flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
+  width: 46px;
+  height: 46px;
+  border-radius: 11px;
   border: 1px solid var(--shelf-border);
 }
 
 .s-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Favorite button floats over the preview so it reads on any content. */
+/* Favorite button floats over the detail body so it reads on any content. */
 .s-fav {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 40px;
+  right: 18px;
   width: 26px;
   height: 26px;
   border: none;
   border-radius: 8px;
-  background: rgba(15, 23, 42, 0.58);
-  backdrop-filter: blur(8px);
+  background: rgba(15, 23, 42, 0.5);
   color: #fff;
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
   transition: background 0.15s ease, transform 0.15s ease;
+  z-index: 4;
 }
 
 .s-fav:hover {
-  background: rgba(15, 23, 42, 0.78);
+  background: rgba(15, 23, 42, 0.72);
   transform: scale(1.08);
 }
 
-.s-card.is-pinned .s-fav {
-  color: #f5b731;
+.s-detail-panel .s-fav {
+  color: #fff;
+}
+
+.s-detail-panel:has(.s-fav) .s-fav:hover {
+  transform: scale(1.08);
 }
 
 .s-fav:focus-visible {
@@ -273,31 +334,19 @@
 
 .s-copied-pill {
   position: absolute;
-  top: 12px;
+  top: 10px;
   left: 50%;
   transform: translateX(-50%);
   padding: 5px 12px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.85);
-  backdrop-filter: blur(8px);
   color: #fff;
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
   pointer-events: none;
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.3);
-  animation: s-pill-in 0.2s ease both;
-}
-
-@keyframes s-pill-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -4px);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
+  z-index: 5;
 }
 
 /* ---------- Empty state ---------- */
@@ -327,4 +376,11 @@
   font-size: 12px;
   line-height: 1.7;
   color: var(--tn-muted);
+}
+
+/* Reduced motion: drop the fisheye settle animation and rely on opacity. */
+@media (prefers-reduced-motion: reduce) {
+  .s-card {
+    transition: none;
+  }
 }
