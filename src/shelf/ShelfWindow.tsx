@@ -50,7 +50,9 @@ export default function ShelfWindow() {
   const [copiedId, setCopiedId] = useState<string>("");
 
   const refresh = useCallback(() => {
-    invoke<HistoryItem[]>("list_items")
+    // Shelf shows every pinned item plus only recent items; the history window
+    // owns the full searchable list.
+    invoke<HistoryItem[]>("list_shelf_items")
       .then(setItems)
       .catch(() => {});
   }, []);

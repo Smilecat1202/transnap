@@ -820,6 +820,7 @@ pub fn run() {
             store::add_image_item,
             store::add_text_item,
             store::list_items,
+            store::list_shelf_items,
             store::delete_item,
             store::set_item_pinned,
             store::image_path,

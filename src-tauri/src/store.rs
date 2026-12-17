@@ -253,6 +253,36 @@ pub fn list_items(app: AppHandle) -> Vec<HistoryItem> {
     items
 }
 
+/// Recent non-pinned items shown on the shelf alongside every pinned item.
+const SHELF_RECENT_LIMIT: usize = 30;
+
+/// Select shelf items from an already-sorted (pinned first, newest first) list:
+/// keep every pinned item and only the first [`SHELF_RECENT_LIMIT`] non-pinned.
+fn select_shelf_items(items: Vec<HistoryItem>) -> Vec<HistoryItem> {
+    let mut shelf: Vec<HistoryItem> = Vec::new();
+    let mut recent = 0usize;
+    for item in items {
+        if item.pinned {
+            shelf.push(item);
+        } else if recent < SHELF_RECENT_LIMIT {
+            shelf.push(item);
+            recent += 1;
+        }
+    }
+    shelf
+}
+
+/// Read path for the always-on shelf: every pinned item plus only the most
+/// recent non-pinned items, so the edge bar stays light instead of rendering
+/// the whole history. The history window owns the full, searchable list.
+#[tauri::command]
+pub fn list_shelf_items(app: AppHandle) -> Vec<HistoryItem> {
+    let mut items = load_items(&app);
+    // sort_items already orders pinned first, then newest first.
+    sort_items(&mut items);
+    select_shelf_items(items)
+}
+
 /// Delete an item and its image file.
 #[tauri::command]
 pub fn delete_item(app: AppHandle, id: String) -> Result<(), String> {
@@ -323,5 +353,37 @@ mod tests {
         let decoded: HistoryItem = serde_json::from_str(json).unwrap();
         assert!(!decoded.pinned);
         assert!(decoded.text.is_none());
+    }
+
+    #[test]
+    fn shelf_keeps_all_pins_and_limits_recent() {
+        use super::{SHELF_RECENT_LIMIT, select_shelf_items};
+        // Already-sorted input: 5 pinned first, then 40 non-pinned newest first.
+        let mut input: Vec<HistoryItem> = vec![];
+        for n in 0..5 {
+            input.push(item(&format!("pin{n}"), true, 1000 - n));
+        }
+        for n in 0..40 {
+            input.push(item(&format!("recent{n}"), false, 900 - n));
+        }
+        let shelf = select_shelf_items(input);
+        assert_eq!(shelf.len(), 5 + SHELF_RECENT_LIMIT);
+        assert!(shelf.iter().take(5).all(|i| i.pinned));
+        // The 30 kept non-pinned items are the first (newest) 30.
+        assert_eq!(shelf[5].id, "recent0");
+        assert_eq!(shelf[34].id, "recent29");
+        assert!(!shelf.iter().any(|i| i.id == "recent30"));
+    }
+
+    #[test]
+    fn shelf_keeps_everything_when_under_limit() {
+        use super::select_shelf_items;
+        let input: Vec<HistoryItem> = vec![
+            item("p1", true, 300),
+            item("r1", false, 200),
+            item("r2", false, 100),
+        ];
+        let shelf = select_shelf_items(input);
+        assert_eq!(shelf.len(), 3);
     }
 }
