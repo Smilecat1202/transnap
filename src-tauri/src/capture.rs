@@ -438,7 +438,10 @@ fn is_helper_owner(owner: &str) -> bool {
 /// 4. helper-process placeholder windows are excluded by owner;
 /// 5. tiny windows and wide, short strips (input candidate bars) are excluded;
 /// 6. windows outside every screen, or fully covered, are excluded separately.
-#[cfg(not(target_os = "macos"))]
+///
+/// Shared by every platform: the macOS path uses it to filter `xcap::Window`
+/// (whose order is the real front-to-back z-order from `CGWindowList`), and the
+/// other platforms use it in their own enumeration.
 fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, height: u32) -> bool {
     if window.pid().unwrap_or(0) == current_pid {
         return false;
@@ -460,21 +463,19 @@ fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, heigh
 }
 
 /// Enumerate on-screen application windows so the frontend can highlight the
-/// window under the cursor without a round-trip per mouse move. On macOS the
-/// list comes from ScreenCaptureKit, which reports each window's real frame and
-/// window layer; we sort by layer (stable, so same-layer windows keep the
-/// front-to-back order SCK returns) and never do rectangle occlusion math.
+/// window under the cursor without a round-trip per mouse move.
+///
+/// On macOS the list comes from xcap, which reads `CGWindowListCopyWindowInfo`.
+/// That call returns windows in the **real front-to-back z-order** (topmost
+/// first). We keep that order instead of re-sorting by window layer, so among
+/// same-layer windows the first rectangle containing the cursor is always the
+/// window actually in front. No rectangle occlusion math is needed.
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
-    use screencapturekit::shareable_content::SCShareableContent;
-
-    let current_pid = std::process::id() as i32;
-
-    // SCWindow.frame uses the CoreGraphics global space: origin at the primary
-    // display's bottom-left corner, y growing upward. The overlay works in the
-    // xcap/top-left space (primary top-left is the origin, y growing downward),
-    // so flip each window's y around the primary display's top edge.
+    // SCWindow/xcap frames use the CoreGraphics global space (primary
+    // bottom-left, y up); the overlay uses the top-left space (y down), so flip
+    // each window's top edge around the primary display's top edge.
     let primary_height = Monitor::all()
         .map_err(|e| e.to_string())?
         .iter()
@@ -482,51 +483,32 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
         .and_then(|monitor| monitor.height().ok())
         .ok_or_else(|| "primary display not found".to_string())? as i32;
 
-    // Query fresh shareable content (this runs once per session) so the window
-    // list and layer ordering are always current.
-    let windows = SCShareableContent::get()
-        .map_err(|error| error.to_string())?
-        .windows();
+    let current_pid = std::process::id();
+    // xcap already restricts this to on-screen windows (ExcludeDesktopElements)
+    // and orders them front-to-back.
+    let windows = xcap::Window::all().map_err(|e| e.to_string())?;
 
     let mut rects = Vec::new();
     for window in windows {
-        if !window.is_on_screen() {
+        let width = window.width().map_err(|e| e.to_string())?;
+        let height = window.height().map_err(|e| e.to_string())?;
+        if !is_eligible_window(&window, current_pid, width, height) {
             continue;
         }
-        let Some(app) = window.owning_application() else {
-            continue;
-        };
-        if app.process_id() == current_pid {
-            continue;
-        }
-        let owner = app.application_name();
-        if is_system_owner(&owner) || is_helper_owner(&owner) {
-            continue;
-        }
-        let frame = window.frame();
-        let width = frame.size.width as u32;
-        let height = frame.size.height as u32;
-        if width < MIN_WINDOW_EDGE || height < MIN_WINDOW_EDGE {
-            continue;
-        }
-        if height < STRIP_MAX_HEIGHT && width > STRIP_MIN_WIDTH {
-            continue;
-        }
-        // Window top edge in CoreGraphics (bottom-left) space, then flipped into
-        // the top-left space against the primary display's top edge.
-        let cg_top = frame.origin.y as i32 + height as i32;
+        let cg_x = window.x().map_err(|e| e.to_string())?;
+        let cg_y = window.y().map_err(|e| e.to_string())?;
+        let cg_top = cg_y + height as i32;
         rects.push(WindowRect {
-            x: frame.origin.x as i32,
+            x: cg_x,
             y: primary_height - cg_top,
             width,
             height,
-            layer: window.window_layer(),
+            // Order, not layer, now carries the z-order; kept for the struct.
+            layer: 0,
         });
     }
 
-    // Higher window layer is closer to the user. The sort is stable so windows
-    // sharing a layer keep SCK's front-to-back ordering.
-    rects.sort_by_key(|window| std::cmp::Reverse(window.layer));
+    // No re-sort: the z-order returned by xcap is the source of truth.
     Ok(rects)
 }
 

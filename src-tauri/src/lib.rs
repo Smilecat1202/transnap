@@ -212,6 +212,29 @@ fn update_native_frame_layer(
     }
 }
 
+/// Remove the native frame view's image so a hidden overlay never keeps the
+/// previous session's pixels. Without this, a reused window can briefly show a
+/// stale frame (e.g. an old stopwatch page) before the next session's frame is
+/// loaded. Runs on the main thread.
+#[cfg(target_os = "macos")]
+fn clear_native_frame_layer(ns_window: &objc2_app_kit::NSWindow) {
+    use objc2_app_kit::NSUserInterfaceItemIdentification;
+
+    let Some(content) = ns_window.contentView() else {
+        return;
+    };
+    let Some(frame_view) = content.subviews().iter().find(|view| {
+        view.identifier()
+            .map(|id| id.to_string() == FRAME_VIEW_ID)
+            .unwrap_or(false)
+    }) else {
+        return;
+    };
+    if let Some(image_view) = frame_view.downcast_ref::<objc2_app_kit::NSImageView>() {
+        image_view.setImage(None);
+    }
+}
+
 /// Keyboard event forwarded from the native overlay monitor, mirroring the
 /// fields of the DOM `KeyboardEvent` the capture page listens for.
 #[cfg(target_os = "macos")]
@@ -1738,6 +1761,16 @@ pub(crate) fn dismiss_capture(app: &AppHandle) {
 
     for (label, window) in app.webview_windows() {
         if label.starts_with("capture-") {
+            // Clear the still frame before hiding so the reused window never
+            // keeps a stale image that could flash on the next session.
+            #[cfg(target_os = "macos")]
+            let _ = window.with_webview(|webview| {
+                use objc2_app_kit::NSWindow;
+                let ns_window_ptr = webview.ns_window() as *mut NSWindow;
+                if let Some(ns_window) = unsafe { ns_window_ptr.as_ref() } {
+                    clear_native_frame_layer(ns_window);
+                }
+            });
             let _ = window.hide();
         }
     }
