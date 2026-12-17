@@ -482,7 +482,8 @@ pub fn hit_test_window(
         .lock()
         .map(|windows| windows.clone())
         .unwrap_or_default();
-    Ok(windows.into_iter().find(|r| point_in_rect(r, x, y)))
+    let hit = windows.into_iter().find(|r| point_in_rect(r, x, y));
+    Ok(hit)
 }
 
 /// Whether a y-down global point lies inside a window rectangle.
