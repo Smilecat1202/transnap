@@ -111,6 +111,10 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   ) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // True while an input method (e.g. Pinyin) holds an active composition. The
+  // controlled value must not be written during it or the IME candidate gets
+  // interrupted and the pinyin letters are inserted raw, repeatedly.
+  const composingRef = useRef(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const shapesRef = useRef<Shape[]>([]);
@@ -175,6 +179,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     /** Index of the label being edited; undefined for a brand-new label. */
     editIndex?: number;
   } | null>(null);
+  // Width of the uncontrolled draft input; updated on every keystroke.
+  const [inputSize, setInputSize] = useState(1);
   const [toolbarStyle, setToolbarStyle] = useState<{
     left: number;
     top: number;
@@ -188,6 +194,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   // timing; the window focus listener re-asserts after the app is reactivated.
   useEffect(() => {
     if (!textDraft) return;
+    setInputSize(Math.max(1, textDraft.value.length + 1));
     const win = getCurrentWindow();
     const timers: number[] = [];
 
@@ -561,13 +568,16 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   const confirmText = () => {
     const draft = textDraft;
     if (!draft) return;
+    // The input is uncontrolled so the IME can update marked text freely.
+    // Read the finalized value straight from the DOM instead of React state.
+    const value = inputRef.current?.value ?? "";
 
     if (draft.editIndex !== undefined) {
       // Editing an existing label in place.
       const existing = shapesRef.current[draft.editIndex];
       if (existing && existing.type === "text") {
-        if (draft.value.trim()) {
-          existing.text = draft.value;
+        if (value.trim()) {
+          existing.text = value;
           existing.color = color;
           existing.fontSize = currentFontSize();
           existing.bold = bold;
@@ -581,12 +591,12 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
         setCanRedo(false);
         repaint();
       }
-    } else if (draft.value.trim()) {
+    } else if (value.trim()) {
       commitShape({
         type: "text",
         x: draft.x,
         y: draft.y,
-        text: draft.value,
+        text: value,
         color,
         fontSize: currentFontSize(),
         bold,
@@ -673,8 +683,10 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
             ref={inputRef}
             className="annotation-text-input"
             autoFocus
-            value={textDraft.value}
-            size={Math.max(1, textDraft.value.length + 1)}
+            // Uncontrolled: React never rewrites the DOM value, so the IME can
+            // keep and update its marked text without being interrupted.
+            defaultValue={textDraft.value}
+            size={inputSize}
             style={{
               left: textDraft.x / scaleRef.current,
               top: textDraft.y / scaleRef.current,
@@ -684,11 +696,20 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
               fontStyle: italic ? "italic" : "normal",
             }}
             onPointerDown={(event) => event.stopPropagation()}
-            onChange={(event) =>
-              setTextDraft({ ...textDraft, value: event.target.value })
-            }
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={(event) => {
+              composingRef.current = false;
+              setInputSize(Math.max(1, event.currentTarget.value.length + 1));
+            }}
+            onChange={(event) => {
+              setInputSize(Math.max(1, event.target.value.length + 1));
+            }}
             onKeyDown={(event) => {
               event.stopPropagation();
+              // A key consumed by the IME (marked text) is not a command.
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Enter") confirmText();
               if (event.key === "Escape") setTextDraft(null);
             }}

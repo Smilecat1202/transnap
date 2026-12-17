@@ -9,6 +9,7 @@ import {
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { toast } from "../components/toast";
 import Tooltip from "../components/Tooltip";
 import InlineAnnotator from "./InlineAnnotator";
@@ -1314,6 +1315,11 @@ export default function CaptureOverlay() {
     const onDomKey = (event: KeyboardEvent) => keyHandlerRef.current(event);
     window.addEventListener("keydown", onDomKey);
 
+    // Bind to this webview's own label instead of the default `Any` target.
+    // A default listener is delivered to every webview regardless of the
+    // native side's targeted emit, so typing on one screen would still fire
+    // shortcuts on the other screen's overlay.
+    const ownLabel = getCurrentWebviewWindow().label;
     let unlisten: (() => void) | undefined;
     void listen<{
       key: string;
@@ -1321,17 +1327,21 @@ export default function CaptureOverlay() {
       ctrl_key: boolean;
       shift_key: boolean;
       alt_key: boolean;
-    }>("capture-key", (event) => {
-      const payload = event.payload;
-      keyHandlerRef.current({
-        key: payload.key,
-        metaKey: payload.meta_key,
-        ctrlKey: payload.ctrl_key,
-        shiftKey: payload.shift_key,
-        altKey: payload.alt_key,
-        preventDefault: () => undefined,
-      });
-    }).then((fn) => {
+    }>(
+      "capture-key",
+      (event) => {
+        const payload = event.payload;
+        keyHandlerRef.current({
+          key: payload.key,
+          metaKey: payload.meta_key,
+          ctrlKey: payload.ctrl_key,
+          shiftKey: payload.shift_key,
+          altKey: payload.alt_key,
+          preventDefault: () => undefined,
+        });
+      },
+      { target: ownLabel },
+    ).then((fn) => {
       unlisten = fn;
     });
 

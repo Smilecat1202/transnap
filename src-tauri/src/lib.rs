@@ -295,7 +295,28 @@ fn install_capture_focus_monitor(app: &AppHandle) {
                     shift_key: flags.contains(objc2_app_kit::NSEventModifierFlags::Shift),
                     alt_key: flags.contains(objc2_app_kit::NSEventModifierFlags::Option),
                 };
-                let _ = handle.emit("capture-key", payload);
+                // Forward only to the key capture overlay. A global emit would
+                // reach every screen's overlay, so a letter typed here (such as
+                // an "e") could fire a shortcut on the other screen and flip its
+                // region to an ellipse even though the user is typing text.
+                if let Some(mtm) = objc2::MainThreadMarker::new() {
+                    let ns_app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+                    let key_num = ns_app.keyWindow().map(|w| w.windowNumber()).unwrap_or(-1);
+                    for (label, win) in handle.webview_windows() {
+                        if !label.starts_with("capture-") {
+                            continue;
+                        }
+                        let wnum = win.ns_window().ok().and_then(|ptr| {
+                            let ns_win = ptr as *mut objc2_app_kit::NSWindow;
+                            unsafe { ns_win.as_ref() }.map(|w| w.windowNumber())
+                        });
+                        let is_key = wnum.is_some_and(|n| n == key_num);
+                        if is_key {
+                            let _ = handle.emit_to(label, "capture-key", payload);
+                            break;
+                        }
+                    }
+                }
             }
             // Push the crosshair on every move/drag so it can never depend on
             // the one-shot ordering timing or a CSS cursor update.
