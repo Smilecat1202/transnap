@@ -975,9 +975,10 @@ fn apply_window_material(window: &tauri::WebviewWindow) {
         use window_vibrancy::{NSVisualEffectMaterial, NSVisualEffectState, apply_vibrancy};
         if let Err(error) = apply_vibrancy(
             window,
-            // FullScreenUI keeps the tint light so the desktop stays visible
-            // through the blur in both light and dark appearances.
-            NSVisualEffectMaterial::FullScreenUI,
+            // Standard window background: a solid, stable tint in both
+            // appearances. FullScreenUI was too transparent and washed out
+            // text in dark mode, and its tint shifted with the wallpaper.
+            NSVisualEffectMaterial::WindowBackground,
             Some(NSVisualEffectState::Active),
             Some(14.0),
         ) {
