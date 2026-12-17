@@ -14,7 +14,9 @@ interface HistoryItem {
   pinned: boolean;
 }
 
-type KindFilter = "all" | "image" | "text";
+// The shelf is organized by how the user keeps content, not by media type:
+// "recent" is the time-ordered working list, "pinned" only shows favorites.
+type ShelfFilter = "recent" | "pinned";
 
 // A standalone hex color value gets a real color swatch instead of plain text.
 const HEX_COLOR =
@@ -69,10 +71,9 @@ function ShelfImage({ file }: { file: string }) {
   );
 }
 
-const FILTERS: { key: KindFilter; label: string }[] = [
-  { key: "all", label: "全部" },
-  { key: "image", label: "图片" },
-  { key: "text", label: "文本" },
+const FILTERS: { key: ShelfFilter; label: string }[] = [
+  { key: "recent", label: "最近" },
+  { key: "pinned", label: "收藏" },
 ];
 
 // Slide-out duration in shelf.css; the click-through re-arm sits just past it.
@@ -81,7 +82,7 @@ const REARM_DELAY = 300;
 export default function ShelfWindow() {
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [copiedId, setCopiedId] = useState<string>("");
-  const [filter, setFilter] = useState<KindFilter>("all");
+  const [filter, setFilter] = useState<ShelfFilter>("recent");
   const [open, setOpen] = useState(false);
 
   const refresh = useCallback(() => {
@@ -119,9 +120,9 @@ export default function ShelfWindow() {
 
   const visibleItems = useMemo(
     () =>
-      filter === "all"
-        ? items
-        : items.filter((item) => item.kind === filter),
+      filter === "pinned"
+        ? items.filter((item) => item.pinned)
+        : items,
     [items, filter],
   );
 
@@ -172,7 +173,7 @@ export default function ShelfWindow() {
           <span className="shelf-title">置物架</span>
         </header>
 
-        <div className="shelf-filters" role="tablist" aria-label="内容类型">
+        <div className="shelf-filters" role="tablist" aria-label="内容视图">
           {FILTERS.map((entry) => (
             <button
               key={entry.key}
@@ -191,10 +192,16 @@ export default function ShelfWindow() {
             <div className="shelf-empty">
               <div className="shelf-empty-glyph">✦</div>
               <p className="shelf-empty-title">
-                {items.length === 0 ? "还没有内容" : "这里没有匹配项"}
+                {filter === "pinned"
+                  ? "还没有收藏"
+                  : items.length === 0
+                    ? "还没有内容"
+                    : "这里没有匹配项"}
               </p>
               <p className="shelf-empty-desc">
-                截图或复制内容后会自动挂到这里，单击即可复制
+                {filter === "pinned"
+                  ? "点卡片上的星标，把常用内容固定在这里"
+                  : "截图或复制内容后会自动挂到这里，单击即可复制"}
               </p>
             </div>
           )}

@@ -320,6 +320,62 @@ pub fn image_path(app: AppHandle, file: String) -> Result<String, String> {
     }
 }
 
+/// Distinct source apps that have produced recorded content, newest first. This
+/// backs the ignore-list picker without enumerating every running process.
+/// Distinct, non-empty source apps in the given (already time-sorted) order.
+/// Matching is case-insensitive so the same app can't appear under two casings.
+fn distinct_source_apps(items: &[HistoryItem]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut apps = Vec::new();
+    for item in items {
+        if let Some(name) = &item.source_app {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() && seen.insert(trimmed.to_lowercase()) {
+                apps.push(trimmed.to_string());
+            }
+        }
+    }
+    apps
+}
+
+#[tauri::command]
+pub fn list_source_apps(app: AppHandle) -> Vec<String> {
+    let mut items = load_items(&app);
+    sort_items(&mut items);
+    distinct_source_apps(&items)
+}
+
+/// Drop every non-pinned record in place, returning how many were removed.
+/// Kept favorites keep their relative order so the shelf layout stays stable.
+fn retain_pinned(items: &mut Vec<HistoryItem>) -> usize {
+    let mut removed = 0usize;
+    items.retain(|item| {
+        if item.pinned {
+            true
+        } else {
+            removed += 1;
+            false
+        }
+    });
+    removed
+}
+
+/// Delete every non-pinned item and its image, keeping favorites. Returns the
+/// number of removed records.
+#[tauri::command]
+pub fn clear_unpinned(app: AppHandle) -> Result<usize, String> {
+    let mut items = load_items(&app);
+    let dir = data_dir(&app)?;
+    for item in items.iter().filter(|item| !item.pinned) {
+        if let Some(file) = &item.image_file {
+            let _ = std::fs::remove_file(dir.join(IMAGES_DIR).join(file));
+        }
+    }
+    let removed = retain_pinned(&mut items);
+    persist_items(&app, &items)?;
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::HistoryItem;
@@ -385,5 +441,32 @@ mod tests {
         ];
         let shelf = select_shelf_items(input);
         assert_eq!(shelf.len(), 3);
+    }
+
+    #[test]
+    fn clear_keeps_only_pinned() {
+        use super::retain_pinned;
+        let mut items = vec![
+            item("p1", true, 300),
+            item("r1", false, 200),
+            item("r2", false, 100),
+        ];
+        let removed = retain_pinned(&mut items);
+        assert_eq!(removed, 2);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "p1");
+    }
+
+    #[test]
+    fn source_apps_dedup_case_insensitive() {
+        use super::distinct_source_apps;
+        let mut first = item("a", false, 300);
+        first.source_app = Some("Safari".to_string());
+        let mut second = item("b", false, 200);
+        second.source_app = Some("safari".to_string());
+        let mut blank = item("c", false, 100);
+        blank.source_app = Some("   ".to_string());
+        let apps = distinct_source_apps(&[first, second, blank]);
+        assert_eq!(apps, vec!["Safari".to_string()]);
     }
 }

@@ -26,6 +26,18 @@ const IGNORED_APPS: &[&str] = &[
     "secret",
 ];
 
+/// Temporary privacy switch. Not persisted: recording always resumes after a
+/// restart so the user can't accidentally leave the shelf muted forever.
+static PAUSED: AtomicBool = AtomicBool::new(false);
+
+pub fn is_paused() -> bool {
+    PAUSED.load(Ordering::SeqCst)
+}
+
+pub fn set_paused(paused: bool) {
+    PAUSED.store(paused, Ordering::SeqCst);
+}
+
 fn fingerprint(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
@@ -38,13 +50,24 @@ fn frontmost_name() -> Option<String> {
         .map(|window| window.app_name)
 }
 
-fn is_ignored() -> bool {
-    if let Some(name) = frontmost_name() {
-        let lowered = name.to_lowercase();
-        IGNORED_APPS.iter().any(|needle| lowered.contains(needle))
-    } else {
-        false
+/// Whether a copy from the current frontmost app should be skipped. Pausing
+/// blocks everything; otherwise the built-in list and the user's custom names
+/// are matched case-insensitively as substrings. The system clipboard itself is
+/// never touched, so copy/paste keeps working normally.
+fn should_skip(app: &AppHandle) -> bool {
+    if is_paused() {
+        return true;
     }
+    let Some(name) = frontmost_name() else {
+        return false;
+    };
+    let lowered = name.to_lowercase();
+    let builtin = IGNORED_APPS.iter().any(|needle| lowered.contains(needle));
+    let custom = crate::config::load(app).ignored_apps.iter().any(|entry| {
+        let needle = entry.trim().to_lowercase();
+        !needle.is_empty() && lowered.contains(&needle)
+    });
+    builtin || custom
 }
 
 fn encode_png(image: arboard::ImageData) -> Option<Vec<u8>> {
@@ -129,7 +152,7 @@ fn watch_loop(app: AppHandle, running: Arc<AtomicBool>) {
             let current = fingerprint(text.as_bytes());
             if last_fingerprint != Some(current) {
                 last_fingerprint = Some(current);
-                if !is_ignored() {
+                if !should_skip(&app) {
                     let _ = crate::store::insert_text(&app, text, frontmost_name());
                 }
             }
@@ -140,7 +163,7 @@ fn watch_loop(app: AppHandle, running: Arc<AtomicBool>) {
             let current = fingerprint(&image.bytes);
             if last_fingerprint != Some(current) {
                 last_fingerprint = Some(current);
-                if !is_ignored()
+                if !should_skip(&app)
                     && let Some(png) = encode_png(image)
                 {
                     let _ = crate::store::insert_image(&app, png, frontmost_name());

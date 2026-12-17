@@ -188,6 +188,9 @@ export default function SettingsPage() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [autostart, setAutostart] = useState(false);
   const [watching, setWatching] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [sourceApps, setSourceApps] = useState<string[]>([]);
+  const [newApp, setNewApp] = useState("");
   const [version, setVersion] = useState("");
   const [status, setStatus] = useState<SaveStatus>("idle");
   const firstRun = useRef(true);
@@ -199,6 +202,12 @@ export default function SettingsPage() {
     isEnabled().then(setAutostart).catch(() => {});
     invoke<boolean>("is_clipboard_watching")
       .then(setWatching)
+      .catch(() => {});
+    invoke<boolean>("is_watch_paused")
+      .then(setPaused)
+      .catch(() => {});
+    invoke<string[]>("list_source_apps")
+      .then(setSourceApps)
       .catch(() => {});
     getVersion().then(setVersion).catch(() => {});
   }, []);
@@ -318,6 +327,63 @@ export default function SettingsPage() {
       toast.error(`设置失败：${String(error)}`);
     });
   };
+
+  const refreshSourceApps = useCallback(() => {
+    invoke<string[]>("list_source_apps")
+      .then(setSourceApps)
+      .catch(() => {});
+  }, []);
+
+  const togglePaused = (checked: boolean) => {
+    invoke<boolean>("set_watch_paused", { paused: checked })
+      .then(setPaused)
+      .catch((error) => toast.error(`设置失败：${String(error)}`));
+  };
+
+  const addIgnore = (name: string) => {
+    const entry = name.trim();
+    if (!entry) return;
+    invoke("add_ignored_app", { name: entry })
+      .then(() => {
+        const current = settings?.ignoredApps ?? [];
+        if (
+          !current.some((item) => item.toLowerCase() === entry.toLowerCase())
+        ) {
+          patch({ ignoredApps: [...current, entry] });
+        }
+        setNewApp("");
+        refreshSourceApps();
+      })
+      .catch((error) => toast.error(`添加失败：${String(error)}`));
+  };
+
+  const removeIgnore = (name: string) => {
+    invoke("remove_ignored_app", { name })
+      .then(() => {
+        patch({
+          ignoredApps: (settings?.ignoredApps ?? []).filter(
+            (item) => item.toLowerCase() !== name.toLowerCase(),
+          ),
+        });
+        refreshSourceApps();
+      })
+      .catch((error) => toast.error(`移除失败：${String(error)}`));
+  };
+
+  const clearHistory = () => {
+    invoke<number>("clear_unpinned")
+      .then((count) => {
+        toast.success(`已清空 ${count} 条，收藏已保留`);
+        refreshSourceApps();
+      })
+      .catch((error) => toast.error(`清空失败：${String(error)}`));
+  };
+
+  const ignoredApps = settings?.ignoredApps ?? [];
+  const availableApps = sourceApps.filter(
+    (name) =>
+      !ignoredApps.some((item) => item.toLowerCase() === name.toLowerCase()),
+  );
 
   const changeTheme = useCallback((theme: ThemePreference) => {
     setThemePreference(theme);
@@ -503,6 +569,92 @@ export default function SettingsPage() {
                       }
                     />
                   </label>
+                </section>
+
+                <section className="form-card">
+                  <h2>暂停记录</h2>
+                  <p className="card-desc">
+                    暂停期间不记录任何内容，复制粘贴照常可用；重启后自动恢复
+                  </p>
+                  <label className="toggle-row">
+                    <span>暂停记录到置物架</span>
+                    <input
+                      type="checkbox"
+                      checked={paused}
+                      onChange={(event) => togglePaused(event.target.checked)}
+                    />
+                  </label>
+                </section>
+
+                <section className="form-card">
+                  <h2>忽略的应用</h2>
+                  <p className="card-desc">
+                    这些应用里复制的内容不会进入置物架，系统复制粘贴不受影响
+                  </p>
+
+                  <div className="ignore-list">
+                    {ignoredApps.length === 0 && (
+                      <p className="card-desc">暂无自定义忽略应用</p>
+                    )}
+                    {ignoredApps.map((name) => (
+                      <span className="ignore-chip" key={name}>
+                        {name}
+                        <button
+                          type="button"
+                          onClick={() => removeIgnore(name)}
+                          aria-label={`移除 ${name}`}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+
+                  {availableApps.length > 0 && (
+                    <div className="ignore-candidates">
+                      <p className="card-desc">从产生过内容的应用添加：</p>
+                      <div className="ignore-list">
+                        {availableApps.map((name) => (
+                          <button
+                            type="button"
+                            className="ignore-add"
+                            key={name}
+                            onClick={() => addIgnore(name)}
+                          >
+                            {name} ＋
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="ignore-input">
+                    <input
+                      value={newApp}
+                      onChange={(event) => setNewApp(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") addIgnore(newApp);
+                      }}
+                      placeholder="输入应用名称，如 WeChat"
+                    />
+                    <button type="button" onClick={() => addIgnore(newApp)}>
+                      添加
+                    </button>
+                  </div>
+                </section>
+
+                <section className="form-card">
+                  <h2>清空历史</h2>
+                  <p className="card-desc">
+                    删除所有未收藏的内容，收藏的内容会保留
+                  </p>
+                  <button
+                    type="button"
+                    className="danger-btn"
+                    onClick={clearHistory}
+                  >
+                    清空未收藏内容
+                  </button>
                 </section>
               </div>
             )}

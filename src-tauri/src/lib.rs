@@ -788,6 +788,56 @@ fn is_clipboard_watching(watcher: tauri::State<'_, clipboard_watch::ClipboardWat
     watcher.is_running()
 }
 
+/// Add an app name to the custom ignore list. The system clipboard keeps
+/// working; only shelf recording is suppressed. Duplicates are folded together.
+#[tauri::command]
+fn add_ignored_app(app: AppHandle, name: String) -> Result<(), String> {
+    let entry = name.trim().to_string();
+    if entry.is_empty() {
+        return Err("应用名不能为空".to_string());
+    }
+    let mut settings = config::load(&app);
+    let key = entry.to_lowercase();
+    let already = settings
+        .ignored_apps
+        .iter()
+        .any(|item| item.to_lowercase() == key);
+    if !already {
+        settings.ignored_apps.push(entry);
+        config::save(&app, &settings)?;
+    }
+    Ok(())
+}
+
+/// Remove an app name from the custom ignore list.
+#[tauri::command]
+fn remove_ignored_app(app: AppHandle, name: String) -> Result<(), String> {
+    let mut settings = config::load(&app);
+    let key = name.trim().to_lowercase();
+    let before = settings.ignored_apps.len();
+    settings
+        .ignored_apps
+        .retain(|item| item.to_lowercase() != key);
+    if settings.ignored_apps.len() != before {
+        config::save(&app, &settings)?;
+    }
+    Ok(())
+}
+
+/// Pause or resume shelf recording without disabling the watcher. This is a
+/// temporary privacy switch and is not persisted across restarts.
+#[tauri::command]
+fn set_watch_paused(paused: bool) -> bool {
+    clipboard_watch::set_paused(paused);
+    clipboard_watch::is_paused()
+}
+
+/// Report whether recording is currently paused.
+#[tauri::command]
+fn is_watch_paused() -> bool {
+    clipboard_watch::is_paused()
+}
+
 /// Strip rich-text formatting: read the plain text and write it back so the
 /// clip carries clean, unformatted text.
 #[tauri::command]
@@ -1085,6 +1135,12 @@ pub fn run() {
             start_clipboard_watch,
             stop_clipboard_watch,
             is_clipboard_watching,
+            add_ignored_app,
+            remove_ignored_app,
+            set_watch_paused,
+            is_watch_paused,
+            store::list_source_apps,
+            store::clear_unpinned,
             clipboard_watch::read_clipboard_for_pin,
             copy_as_plain_text,
             copy_text_to_clipboard,

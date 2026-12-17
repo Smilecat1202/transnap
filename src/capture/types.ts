@@ -17,6 +17,7 @@ export interface AppSettings {
   plainTextShortcut: string;
   plainTextEnabled: boolean;
   theme: string;
+  ignoredApps: string[];
 }
 
 export interface OcrBlock {

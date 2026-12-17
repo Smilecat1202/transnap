@@ -47,6 +47,10 @@ pub struct AppSettings {
     pub source_language: String,
     /// Appearance preference: `"system"`, `"light"` or `"dark"`.
     pub theme: String,
+    /// User-defined frontmost-app names whose copies are never recorded. The
+    /// system clipboard still works; these entries are matched case-insensitively
+    /// as substrings, on top of the built-in password-manager list.
+    pub ignored_apps: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -63,6 +67,7 @@ impl Default for AppSettings {
             target_language: "zh-Hans".to_string(),
             source_language: "auto".to_string(),
             theme: "system".to_string(),
+            ignored_apps: Vec::new(),
         }
     }
 }
