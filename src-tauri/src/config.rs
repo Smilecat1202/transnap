@@ -54,6 +54,9 @@ pub struct AppSettings {
     /// Vertical docking position of the right-edge shelf handle: `"top"`,
     /// `"center"` or `"bottom"`. The edge itself stays on the right.
     pub shelf_edge_position: String,
+    /// Height of the edge handle in logical points. The window, visible bar and
+    /// hit-test area all share this height.
+    pub shelf_edge_length: f64,
 }
 
 impl Default for AppSettings {
@@ -72,6 +75,7 @@ impl Default for AppSettings {
             theme: "system".to_string(),
             ignored_apps: Vec::new(),
             shelf_edge_position: "center".to_string(),
+            shelf_edge_length: 80.0,
         }
     }
 }

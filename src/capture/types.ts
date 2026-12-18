@@ -19,6 +19,7 @@ export interface AppSettings {
   theme: string;
   ignoredApps: string[];
   shelfEdgePosition: string;
+  shelfEdgeLength: number;
 }
 
 export interface OcrBlock {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
@@ -415,6 +415,16 @@ export default function SettingsPage() {
     [patch],
   );
 
+  const changeShelfLength = useCallback(
+    (length: number) => {
+      const clamped = Math.min(480, Math.max(60, Math.round(length)));
+      invoke("resize_shelf_edge", { length: clamped })
+        .then(() => patch({ shelfEdgeLength: clamped }))
+        .catch((error) => toast.error(`设置失败：${String(error)}`));
+    },
+    [patch],
+  );
+
   const ignoredApps = settings?.ignoredApps ?? [];
   const availableApps = sourceApps.filter(
     (name) =>
@@ -723,6 +733,32 @@ export default function SettingsPage() {
                         {option.label}
                       </button>
                     ))}
+                  </div>
+                </section>
+
+                <section className="form-card">
+                  <h2>触发条长度</h2>
+                  <p className="card-desc">
+                    热区与条等长，鼠标移到条上才展开
+                  </p>
+                  <div className="range-row">
+                    <input
+                      type="range"
+                      min={60}
+                      max={480}
+                      step={2}
+                      value={settings.shelfEdgeLength || 80}
+                      aria-label="触发条长度"
+                      style={{
+                        "--range-progress": `${(((settings.shelfEdgeLength || 80) - 60) / 420) * 100}%`,
+                      } as CSSProperties}
+                      onChange={(event) =>
+                        changeShelfLength(Number(event.target.value))
+                      }
+                    />
+                    <span className="range-value">
+                      {Math.round(settings.shelfEdgeLength || 80)}
+                    </span>
                   </div>
                 </section>
               </div>

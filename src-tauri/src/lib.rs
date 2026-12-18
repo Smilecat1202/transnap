@@ -838,9 +838,10 @@ impl ShelfState {
 /// a narrow column anchored to the right edge.
 const SHELF_WINDOW_WIDTH: f64 = 460.0;
 const EDGE_WIDTH: f64 = 8.0;
-/// Height of the edge handle window. The visible bar fills the whole window so
-/// the docking position maps 1:1 to the bar's on-screen position.
-const EDGE_HANDLE_HEIGHT: f64 = 80.0;
+/// User-adjustable edge handle length range (logical points). The window,
+/// visible bar and hit-test area all share this one height.
+const EDGE_MIN_LENGTH: f64 = 60.0;
+const EDGE_MAX_LENGTH: f64 = 480.0;
 /// Gap between the top/bottom-docked handle and the monitor edge. The system
 /// clamps borderless windows to a minimum top origin of ~30 logical points.
 const EDGE_MARGIN: f64 = 30.0;
@@ -1137,10 +1138,17 @@ fn create_edge_window(app: &AppHandle) {
     };
 
     let (logical_width, logical_height, monitor_x, monitor_y) = monitor_metrics(&monitor);
-    let edge_height = EDGE_HANDLE_HEIGHT;
+    let settings = config::load(app);
+    let edge_height = settings
+        .shelf_edge_length
+        .clamp(EDGE_MIN_LENGTH, EDGE_MAX_LENGTH);
     let x = monitor_x + logical_width - EDGE_WIDTH;
-    let position = config::load(app).shelf_edge_position;
-    let y = edge_origin_y(monitor_y, logical_height, edge_height, &position);
+    let y = edge_origin_y(
+        monitor_y,
+        logical_height,
+        edge_height,
+        &settings.shelf_edge_position,
+    );
 
     let result = WebviewWindowBuilder::new(app, "edge", WebviewUrl::App("index.html#/edge".into()))
         .position(x, y)
@@ -1177,6 +1185,40 @@ fn reposition_shelf_edge(app: AppHandle, position: String) -> Result<(), String>
     let logical_x = monitor_x + logical_width - EDGE_WIDTH;
     let logical_y = edge_origin_y(monitor_y, logical_height, edge_height, &position);
 
+    edge.set_position(tauri::PhysicalPosition::new(
+        (logical_x * scale).round() as i32,
+        (logical_y * scale).round() as i32,
+    ))
+    .map_err(|error| error.to_string())
+}
+
+/// Resize the edge handle to a new length (logical points) while keeping its
+/// docked position. The window, visible bar and hit-test frame share the new
+/// height, so the interactive area always matches what the user sees. No-op
+/// when the handle has not been created yet; `create_edge_window` reads the
+/// saved setting later.
+#[tauri::command]
+fn resize_shelf_edge(app: AppHandle, length: f64) -> Result<(), String> {
+    let Some(edge) = app.get_webview_window("edge") else {
+        return Ok(());
+    };
+    let Some(monitor) = app.primary_monitor().unwrap_or(None) else {
+        return Err("no primary monitor".to_string());
+    };
+
+    let scale = monitor.scale_factor();
+    let (logical_width, logical_height, monitor_x, monitor_y) = monitor_metrics(&monitor);
+    let edge_height = length.clamp(EDGE_MIN_LENGTH, EDGE_MAX_LENGTH);
+    let position = config::load(&app).shelf_edge_position;
+
+    let logical_x = monitor_x + logical_width - EDGE_WIDTH;
+    let logical_y = edge_origin_y(monitor_y, logical_height, edge_height, &position);
+
+    edge.set_size(tauri::PhysicalSize::new(
+        (EDGE_WIDTH * scale).round() as u32,
+        (edge_height * scale).round() as u32,
+    ))
+    .map_err(|error| error.to_string())?;
     edge.set_position(tauri::PhysicalPosition::new(
         (logical_x * scale).round() as i32,
         (logical_y * scale).round() as i32,
@@ -1761,7 +1803,8 @@ pub fn run() {
             explain::explain_capture,
             set_native_theme,
             open_tool,
-            reposition_shelf_edge
+            reposition_shelf_edge,
+            resize_shelf_edge
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
