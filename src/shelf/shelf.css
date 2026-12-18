@@ -1,8 +1,10 @@
 /* ============================================================
-   Shelf — hidden edge panel. The window stays transparent; the opaque
-   `.shelf-panel` slides in from the right edge. Click-through is toggled in
-   Rust so transparent areas never block the apps underneath. Cards are compact
-   by default and magnify Dock-style around the pointer (see fisheye.ts).
+   Shelf — hidden edge panel. The window stays fully transparent; there is
+   no backing panel, only the opaque cards floating over the desktop.
+   Click-through is toggled in Rust so transparent areas never block the apps
+   underneath. The card under the pointer grows in place (accordion) to reveal
+   its full content; because it stays in normal flow, neighbours are pushed
+   down instead of being covered.
    ============================================================ */
 
 .shelf-root {
@@ -11,12 +13,10 @@
   --shelf-surface: #f4f5f7;
   --shelf-detail: #f7f8fa;
   --shelf-border: rgba(15, 23, 42, 0.09);
-  --shelf-shadow: -14px 0 42px rgba(15, 23, 42, 0.18), -2px 0 10px rgba(15, 23, 42, 0.08);
 
   width: 100vw;
   height: 100vh;
-  /* No clipping: cards magnify straight outward and only the window's physical
-     edge bounds them. The left space stays transparent. */
+  /* No clipping: only the window's physical edge bounds the cards. */
   overflow: visible;
   background: transparent;
   /* Anchor the narrow card column to the right. */
@@ -30,7 +30,6 @@
   --shelf-surface: #262932;
   --shelf-detail: #2a2d37;
   --shelf-border: rgba(255, 255, 255, 0.09);
-  --shelf-shadow: -16px 0 46px rgba(0, 0, 0, 0.58), -2px 0 10px rgba(0, 0, 0, 0.42);
 }
 
 /* Dark cards need deeper shadows to read as floating on a dark desktop. */
@@ -122,8 +121,8 @@
 
 .shelf-list {
   flex: 1;
-  /* No scroll container and no clipping: cards run straight down. Vertical
-     browsing is a transform translate driven by the pointer. */
+  /* No scroll container and no clipping. Vertical browsing is a transform
+     translate driven by the pointer, keeping expanded cards in view. */
   overflow: visible;
   padding: 0 14px 20px;
   display: flex;
@@ -133,7 +132,7 @@
   will-change: transform;
 }
 
-/* ---------- Compact card ---------- */
+/* ---------- Card ---------- */
 
 .s-card {
   position: relative;
@@ -145,12 +144,12 @@
   border: 1px solid var(--shelf-border);
   box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.1);
   cursor: pointer;
-  /* Grow toward the left while keeping the right edge anchored. */
-  transform-origin: right center;
-  /* Used only for the settle-back after the pointer leaves; live tracking sets
-     transition to none so magnification stays in sync with the cursor. */
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+}
+
+.s-card.is-focus {
+  /* The expanded card reads as the active surface. */
+  background: var(--shelf-bg);
+  border-color: color-mix(in srgb, var(--tn-accent) 55%, transparent);
 }
 
 .s-card.is-pinned {
@@ -195,93 +194,75 @@
   white-space: nowrap;
 }
 
-/* ---------- Floating focus panel (grows left from the column) ---------- */
+/* ---------- In-card detail region (accordion) ---------- */
 
-.s-detail-panel {
-  position: absolute;
-  /* Its right edge meets the panel column's left edge; it extends left. */
-  right: 240px;
-  width: 212px;
-  height: 236px;
-  display: flex;
-  flex-direction: column;
-  pointer-events: auto;
-  background: var(--shelf-bg);
-  border: 1px solid var(--shelf-border);
-  border-radius: 14px;
-  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.28);
-  overflow: hidden;
-  transition: opacity 0.16s ease;
+.s-card-detail {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.s-detail-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-  font-size: 11px;
-  color: var(--tn-muted);
-  flex: none;
+.s-card.is-focus .s-card-detail {
+  grid-template-rows: 1fr;
 }
 
-.s-detail-source {
-  font-weight: 700;
-  color: var(--tn-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.s-detail-body {
-  flex: 1;
+.s-card-detail-inner {
+  position: relative;
   min-height: 0;
-  margin: 0 10px 10px;
+  overflow: hidden;
 }
 
-.s-detail-media {
+.s-card-media {
   display: block;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: 184px;
+  margin-top: 8px;
+  object-fit: contain;
   border-radius: 9px;
+  background: rgba(15, 23, 42, 0.05);
 }
 
-.s-detail-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  font-size: 12px;
-  color: var(--tn-muted);
+:root[data-theme="dark"] .s-card-media {
+  background: rgba(0, 0, 0, 0.3);
 }
 
-.s-detail-text {
-  height: 100%;
-  margin: 0;
+.s-card-text {
+  margin: 8px 0 0;
   padding: 2px 2px 4px;
+  max-height: 184px;
+  overflow: auto;
   font-size: 12.5px;
   line-height: 1.55;
   color: var(--tn-text);
   white-space: pre-wrap;
   word-break: break-word;
-  overflow: hidden;
 }
 
-.s-detail-color {
+.s-card-color {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 100%;
-  padding: 0 6px;
+  height: 184px;
+  margin-top: 8px;
+  padding: 0 4px;
 }
 
-.s-detail-color i {
+.s-card-color i {
   flex: none;
   width: 46px;
   height: 46px;
   border-radius: 11px;
   border: 1px solid var(--shelf-border);
+}
+
+.s-card-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 184px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--tn-muted);
 }
 
 .s-mono {
@@ -296,8 +277,8 @@
 /* Favorite button floats over the detail body so it reads on any content. */
 .s-fav {
   position: absolute;
-  top: 40px;
-  right: 18px;
+  top: 14px;
+  right: 6px;
   width: 26px;
   height: 26px;
   border: none;
@@ -313,14 +294,6 @@
 
 .s-fav:hover {
   background: rgba(15, 23, 42, 0.72);
-  transform: scale(1.08);
-}
-
-.s-detail-panel .s-fav {
-  color: #fff;
-}
-
-.s-detail-panel:has(.s-fav) .s-fav:hover {
   transform: scale(1.08);
 }
 
@@ -377,9 +350,9 @@
   color: var(--tn-muted);
 }
 
-/* Reduced motion: drop the fisheye settle animation and rely on opacity. */
+/* Reduced motion: drop the accordion and column animation. */
 @media (prefers-reduced-motion: reduce) {
-  .s-card,
+  .s-card-detail,
   .shelf-list {
     transition: none;
   }

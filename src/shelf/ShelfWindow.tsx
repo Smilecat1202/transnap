@@ -1,12 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import {
-  detailOpacity,
-  fisheyeScale,
-  isFocused,
-  stackOrder,
-} from "./fisheye";
 import "./shelf.css";
 
 interface HistoryItem {
@@ -128,7 +122,7 @@ function ShelfImage({ file, className }: { file: string; className?: string }) {
   }, [file]);
 
   if (!url) {
-    return <div className="s-detail-loading">加载中…</div>;
+    return <div className="s-card-loading">加载中…</div>;
   }
   return (
     <img className={className} src={url} alt="截图" loading="lazy" draggable={false} />
@@ -143,21 +137,14 @@ const FILTERS: { key: ShelfFilter; label: string }[] = [
 // Slide-out duration in shelf.css; the click-through re-arm sits just past it.
 const REARM_DELAY = 300;
 
-// Geometry of the floating focus panel, kept in sync with shelf.css.
-const DETAIL_PANEL_HEIGHT = 236;
-
-interface FocusMeta {
-  id: string;
-  scale: number;
-  top: number;
-}
-
 export default function ShelfWindow() {
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [copiedId, setCopiedId] = useState<string>("");
   const [filter, setFilter] = useState<ShelfFilter>("recent");
   const [open, setOpen] = useState(false);
-  const [focus, setFocus] = useState<FocusMeta | null>(null);
+  // The single expanded card. Only its id is needed; the detail region lives
+  // inside the card itself rather than in a separate floating panel.
+  const [focusId, setFocusId] = useState<string | null>(null);
 
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -190,7 +177,7 @@ export default function ShelfWindow() {
     });
     const closePromise = listen("shelf://close", () => {
       setOpen(false);
-      setFocus(null);
+      setFocusId(null);
       // Re-arm click-through only once the panel has slid fully off-screen.
       window.setTimeout(
         () => invoke("shelf_set_ignore", { ignore: true }),
@@ -209,78 +196,68 @@ export default function ShelfWindow() {
     return () => window.clearInterval(timer);
   }, [refresh]);
 
-  // Dock-style fisheye. A non-activating transparent window doesn't receive
-  // reliable WebView mouse events, so Rust polls the real cursor and emits the
-  // viewport-relative Y (null once the pointer leaves). Each frame scales the
-  // compact cards and reports the single focus card for the floating panel.
-  useEffect(() => {
-    // Keep the focus card inside the visible band by translating the whole
-    // column with transform. Unlike overflow:auto this never clips the cards'
-    // horizontal magnification.
-    const keepInView = (focusId: string | null) => {
-      const listEl = listRef.current;
-      if (!focusId || !listEl) return;
-      const card = cardRefs.current.get(focusId);
-      if (!card) return;
-      const cardRect = card.getBoundingClientRect();
-      const listRect = listEl.getBoundingClientRect();
-      const keepTop = listRect.top + 6;
-      const keepBottom = window.innerHeight - 14;
-      let delta = 0;
-      if (cardRect.top < keepTop) {
-        delta = keepTop - cardRect.top;
-      } else if (cardRect.bottom > keepBottom) {
-        delta = keepBottom - cardRect.bottom;
-      }
-      if (delta === 0) return;
-      const maxUp = -(listEl.scrollHeight - listEl.clientHeight);
-      const next = Math.min(
-        0,
-        Math.max(maxUp, scrollOffsetRef.current + delta),
-      );
-      if (next !== scrollOffsetRef.current) {
-        scrollOffsetRef.current = next;
-        listEl.style.transform = `translateY(${next}px)`;
-      }
-    };
+  // Keep the expanded card inside the visible band by translating the whole
+  // column with transform. Because the card grows in normal flow (not an
+  // overlay), neighbours are pushed down and never covered.
+  const keepInView = useCallback((id: string | null) => {
+    const listEl = listRef.current;
+    if (!listEl || !id) return;
+    const card = cardRefs.current.get(id);
+    if (!card) return;
+    const cardRect = card.getBoundingClientRect();
+    const listRect = listEl.getBoundingClientRect();
+    const keepTop = listRect.top + 6;
+    const keepBottom = window.innerHeight - 14;
+    let delta = 0;
+    if (cardRect.top < keepTop) {
+      delta = keepTop - cardRect.top;
+    } else if (cardRect.bottom > keepBottom) {
+      delta = keepBottom - cardRect.bottom;
+    }
+    if (delta === 0) return;
+    const maxUp = -(listEl.scrollHeight - listEl.clientHeight);
+    const next = Math.min(0, Math.max(maxUp, scrollOffsetRef.current + delta));
+    if (next !== scrollOffsetRef.current) {
+      scrollOffsetRef.current = next;
+      listEl.style.transform = `translateY(${next}px)`;
+    }
+  }, []);
 
-    const apply = (clientY: number) => {
-      let best: FocusMeta | null = null;
+  // A non-activating transparent window doesn't receive reliable WebView mouse
+  // events, so Rust polls the real cursor and emits the viewport-relative Y
+  // (null once the pointer leaves). Hit-test the live card rectangles.
+  useEffect(() => {
+    const hitTest = (clientY: number): string | null => {
+      // Pick the card whose centre is nearest. Using centre distance rather
+      // than a strict in-rect test keeps a stable focus while the pointer
+      // crosses the 9px gaps between cards, so the accordion never flickers.
+      let hit: string | null = null;
+      let bestDistance = Infinity;
       cardRefs.current.forEach((card, id) => {
         const rect = card.getBoundingClientRect();
         const center = rect.top + rect.height / 2;
-        const scale = fisheyeScale(Math.abs(center - clientY));
-        // Live tracking: no transition so scale stays glued to the pointer.
-        card.style.transition = "none";
-        card.style.transform = `scale(${scale})`;
-        card.style.zIndex = String(stackOrder(scale));
-        if (isFocused(scale) && (!best || scale > best.scale)) {
-          best = {
-            id,
-            scale,
-            top: rect.top,
-          };
+        const distance = Math.abs(center - clientY);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          hit = id;
         }
       });
-      setFocus(best);
-      const focusId = (best as FocusMeta | null)?.id ?? null;
-      keepInView(focusId);
+      return hit;
+    };
+
+    const apply = (clientY: number) => {
+      const hit = hitTest(clientY);
+      setFocusId(hit);
+      keepInView(hit);
     };
 
     const reset = () => {
-      cardRefs.current.forEach((card) => {
-        // Restore the CSS transition so cards settle back gently.
-        card.style.transition = "";
-        card.style.transform = "scale(1)";
-        card.style.zIndex = "0";
-      });
+      setFocusId(null);
       // Return the column to the top for the next reveal.
-      const listEl = listRef.current;
-      if (listEl) {
-        listEl.style.transform = "";
+      if (listRef.current) {
+        listRef.current.style.transform = "";
       }
       scrollOffsetRef.current = 0;
-      setFocus(null);
     };
 
     const pointerPromise = listen<number | null>(
@@ -300,7 +277,19 @@ export default function ShelfWindow() {
       void pointerPromise.then((unlisten) => unlisten());
       cancelAnimationFrame(rafRef.current);
     };
-  }, [open]);
+  }, [open, keepInView]);
+
+  // Re-keep the card in view once the expand animation settles, covering the
+  // case where the pointer rests while the card's height changes.
+  useEffect(() => {
+    if (!focusId) return;
+    const raf = requestAnimationFrame(() => keepInView(focusId));
+    const timer = window.setTimeout(() => keepInView(focusId), 280);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [focusId, keepInView]);
 
   // Reset the column offset whenever the view changes.
   useEffect(() => {
@@ -316,11 +305,6 @@ export default function ShelfWindow() {
         ? items.filter((item) => item.pinned)
         : items,
     [items, filter],
-  );
-
-  const focusItem = useMemo(
-    () => (focus ? items.find((item) => item.id === focus.id) ?? null : null),
-    [focus, items],
   );
 
   const copyItem = async (item: HistoryItem) => {
@@ -366,61 +350,8 @@ export default function ShelfWindow() {
     }
   };
 
-  // Clamp the floating panel so it never runs past the viewport top/bottom.
-  const detailTop = focus
-    ? Math.min(
-        Math.max(focus.top, 8),
-        window.innerHeight - DETAIL_PANEL_HEIGHT - 8,
-      )
-    : 0;
-  const detailOpacityValue = focus ? detailOpacity(focus.scale) : 0;
-
   return (
     <div className={`shelf-root ${open ? "is-open" : ""}`}>
-      {/* Floating focus panel: anchored to the panel's left edge, grows left.
-          Rendered outside .shelf-panel so it isn't clipped by the column. */}
-      {focusItem && (
-        <div
-          className="s-detail-panel"
-          style={{ top: detailTop, opacity: detailOpacityValue }}
-          aria-hidden={detailOpacityValue < 0.5}
-        >
-          <div className="s-detail-meta">
-            <span className="s-detail-source">
-              {focusItem.sourceApp || "未知来源"}
-            </span>
-            <span>{fullTime(focusItem.createdAt)}</span>
-          </div>
-
-          <div className="s-detail-body">
-            {focusItem.kind === "image" && focusItem.imageFile ? (
-              <ShelfImage
-                file={focusItem.imageFile}
-                className="s-detail-media"
-              />
-            ) : colorValueOf(focusItem.text) ? (
-              <div className="s-detail-color">
-                <i style={{ background: colorValueOf(focusItem.text) ?? "" }} />
-                <span className="s-mono">{focusItem.text}</span>
-              </div>
-            ) : (
-              <p className="s-detail-text">
-                {focusItem.text ?? focusItem.ocrText ?? ""}
-              </p>
-            )}
-          </div>
-
-          <button
-            className="s-fav"
-            onClick={(event) => togglePin(event, focusItem)}
-            title={focusItem.pinned ? "取消收藏" : "收藏（不过期）"}
-            aria-label="收藏"
-          >
-            {focusItem.pinned ? "★" : "☆"}
-          </button>
-        </div>
-      )}
-
       <div className="shelf-panel">
         <header className="shelf-header" data-tauri-drag-region>
           <span className="shelf-title">置物架</span>
@@ -452,22 +383,21 @@ export default function ShelfWindow() {
                     : "这里没有匹配项"}
               </p>
               <p className="shelf-empty-desc">
-                {filter === "pinned"
-                  ? "点详情面板上的星标，把常用内容固定在这里"
-                  : "截图或复制内容后会自动挂到这里，单击即可复制"}
+                鼠标移到卡片上即可预览，单击复制、双击移除
               </p>
             </div>
           )}
 
           {visibleItems.map((item) => {
             const isImage = item.kind === "image" && !!item.imageFile;
+            const isFocus = focusId === item.id;
             return (
               <div
                 key={item.id}
                 ref={(element) => registerCard(item.id, element)}
                 className={`s-card ${isImage ? "is-image" : "is-text"} ${
                   item.pinned ? "is-pinned" : ""
-                }`}
+                } ${isFocus ? "is-focus" : ""}`}
                 onClick={() => copyItem(item)}
                 onDoubleClick={() => removeItem(item.id)}
                 title="单击复制 · 双击移除"
@@ -486,10 +416,43 @@ export default function ShelfWindow() {
                 </div>
 
                 {deriveSummary(item) && (
-                  <div className="s-card-summary">
-                    {deriveSummary(item)}
-                  </div>
+                  <div className="s-card-summary">{deriveSummary(item)}</div>
                 )}
+
+                {/* In-card detail region. Always mounted so the grid-rows
+                    transition can grow/collapse it smoothly. */}
+                <div className="s-card-detail">
+                  <div className="s-card-detail-inner">
+                    {isImage ? (
+                      <ShelfImage
+                        file={item.imageFile as string}
+                        className="s-card-media"
+                      />
+                    ) : colorValueOf(item.text) ? (
+                      <div className="s-card-color">
+                        <i
+                          style={{
+                            background: colorValueOf(item.text) ?? "",
+                          }}
+                        />
+                        <span className="s-mono">{item.text}</span>
+                      </div>
+                    ) : (
+                      <p className="s-card-text">
+                        {item.text ?? item.ocrText ?? ""}
+                      </p>
+                    )}
+
+                    <button
+                      className="s-fav"
+                      onClick={(event) => togglePin(event, item)}
+                      title={item.pinned ? "取消收藏" : "收藏（不过期）"}
+                      aria-label="收藏"
+                    >
+                      {item.pinned ? "★" : "☆"}
+                    </button>
+                  </div>
+                </div>
 
                 {copiedId === item.id && (
                   <span className="s-copied-pill">✓ 已复制</span>
