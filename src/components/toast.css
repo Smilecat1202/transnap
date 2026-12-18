@@ -1,43 +1,42 @@
-/* Toast notifications — glass surface matching the settings pane. */
+/* Toast notifications — opaque, high-contrast surface. */
 
 .toast-container {
   position: fixed;
   left: 50%;
-  bottom: 26px;
+  bottom: 42px;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column-reverse;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   z-index: 99999;
   pointer-events: none;
-  max-width: min(86vw, 520px);
+  max-width: min(86vw, 560px);
 }
 
 .toast {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 9px 15px 9px 11px;
-  border-radius: 12px;
-  font-size: 13px;
+  gap: 11px;
+  padding: 13px 22px 13px 16px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 600;
   line-height: 1.4;
   color: var(--tn-text, #1d2433);
-  background: rgba(255, 255, 255, 0.72);
-  border: 0.5px solid rgba(255, 255, 255, 0.65);
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
   box-shadow:
-    0 8px 28px rgba(15, 23, 42, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7);
-  backdrop-filter: blur(22px) saturate(170%);
-  -webkit-backdrop-filter: blur(22px) saturate(170%);
+    0 14px 36px rgba(15, 23, 42, 0.22),
+    0 3px 10px rgba(15, 23, 42, 0.12);
   animation: toast-in 0.24s cubic-bezier(0.21, 1.02, 0.42, 1);
 }
 
 .toast-icon {
   flex: 0 0 auto;
   display: inline-flex;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
 }
 
 .toast-icon svg {
@@ -56,7 +55,8 @@
 
 .toast-error {
   color: #b4231f;
-  background: rgba(255, 255, 255, 0.78);
+  background: #fef2f2;
+  border-color: rgba(180, 35, 31, 0.16);
 }
 
 .toast-error .toast-icon {
@@ -95,11 +95,11 @@
 
 :root[data-theme="dark"] .toast {
   color: #e8ebf2;
-  background: rgba(34, 37, 46, 0.78);
-  border-color: rgba(255, 255, 255, 0.12);
+  background: #262932;
+  border-color: rgba(255, 255, 255, 0.1);
   box-shadow:
-    0 10px 30px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    0 14px 36px rgba(0, 0, 0, 0.5),
+    0 3px 10px rgba(0, 0, 0, 0.35);
 }
 
 :root[data-theme="dark"] .toast-success .toast-icon {
@@ -108,7 +108,8 @@
 
 :root[data-theme="dark"] .toast-error {
   color: #f3b7b3;
-  background: rgba(48, 30, 30, 0.82);
+  background: #3a2727;
+  border-color: rgba(217, 72, 72, 0.24);
 }
 
 @media (prefers-reduced-motion: reduce) {
