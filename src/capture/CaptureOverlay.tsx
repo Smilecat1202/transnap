@@ -682,7 +682,13 @@ export default function CaptureOverlay() {
       }
     }
 
-    // Press outside (or no selection yet): draw a new rectangle.
+    // Press outside (or no selection yet): draw a new rectangle. A fresh
+    // region is always rectangular even if the previous one was an ellipse;
+    // this also guards against any stray shape state carrying over.
+    if (shapeRef.current !== "rect") {
+      setShape("rect");
+      shapeRef.current = "rect";
+    }
     adjustRef.current = null;
     previousRectRef.current = rectRef.current;
     // Capture the highlighted window before the press clears it; a plain click
