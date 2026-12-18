@@ -208,6 +208,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   // True while the pointer hovers a committed label, so the cursor can switch
   // from the caret to the move (grab) cursor.
   const [hoverText, setHoverText] = useState(false);
+  // Index of the shape the eraser would delete, or -1 when nothing is targeted.
+  const eraserHoverRef = useRef(-1);
   // Offscreen context used only for measureText; created lazily.
   const measureRef = useRef<CanvasRenderingContext2D | null>(null);
   const [toolbarStyle, setToolbarStyle] = useState<{
@@ -336,6 +338,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
       shapesRef.current,
       canvas.width,
       canvas.height,
+      eraserHoverRef.current >= 0 ? eraserHoverRef.current : undefined,
     );
   }, []);
 
@@ -404,6 +407,9 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
         redoRef.current = [];
         setCanRedo(false);
         setShapeCount(shapesRef.current.length);
+        // The targeted index no longer exists; clear the highlight until the
+        // next move re-tests whatever is now under the cursor.
+        eraserHoverRef.current = -1;
         repaint();
         break;
       }
@@ -470,6 +476,23 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
 
   const handlePointerMove = (event: ReactPointerEvent) => {
     const point = toCanvasPoint(event);
+
+    // Eraser: highlight the topmost shape under the cursor so the user knows
+    // exactly which annotation a press will delete.
+    if (tool === "eraser") {
+      let target = -1;
+      for (let i = shapesRef.current.length - 1; i >= 0; i--) {
+        if (hitTestShape(shapesRef.current[i], point.x, point.y)) {
+          target = i;
+          break;
+        }
+      }
+      if (target !== eraserHoverRef.current) {
+        eraserHoverRef.current = target;
+        repaint();
+      }
+      return;
+    }
 
     // Handle a press on an existing label: arm the drag after the threshold,
     // then move the label with the pointer.
@@ -729,10 +752,14 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
-  // Clear the hover affordance when leaving the text tool.
+  // Clear hover affordances when leaving the relevant tool.
   useEffect(() => {
     if (tool !== "text") setHoverText(false);
-  }, [tool]);
+    if (tool !== "eraser" && eraserHoverRef.current >= 0) {
+      eraserHoverRef.current = -1;
+      repaint();
+    }
+  }, [tool, repaint]);
 
   const canvasCursor =
     tool === "eraser"
@@ -760,7 +787,13 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerLeave={() => setHoverText(false)}
+          onPointerLeave={() => {
+            setHoverText(false);
+            if (eraserHoverRef.current >= 0) {
+              eraserHoverRef.current = -1;
+              repaint();
+            }
+          }}
         />
         {textDraft && (
           <input

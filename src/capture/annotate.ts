@@ -265,6 +265,85 @@ export function hitTestShape(shape: Shape, x: number, y: number): boolean {
   }
 }
 
+export interface ShapeBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Axis-aligned bounding box of a shape, used for the eraser hover highlight. */
+export function getShapeBounds(shape: Shape): ShapeBounds {
+  switch (shape.type) {
+    case "rect":
+    case "ellipse":
+    case "highlight":
+    case "mosaic":
+    case "blur":
+      return { x: shape.x, y: shape.y, w: shape.w, h: shape.h };
+    case "arrow": {
+      const x = Math.min(shape.x1, shape.x2);
+      const y = Math.min(shape.y1, shape.y2);
+      return {
+        x,
+        y,
+        w: Math.abs(shape.x2 - shape.x1),
+        h: Math.abs(shape.y2 - shape.y1),
+      };
+    }
+    case "pencil":
+    case "lineStrip": {
+      const xs = shape.points.map((p) => p.x);
+      const ys = shape.points.map((p) => p.y);
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+    }
+    case "number":
+      return {
+        x: shape.x - shape.radius,
+        y: shape.y - shape.radius,
+        w: shape.radius * 2,
+        h: shape.radius * 2,
+      };
+    case "text":
+      return {
+        x: shape.x,
+        y: shape.y,
+        w: shape.text.length * shape.fontSize,
+        h: shape.fontSize * 1.2,
+      };
+  }
+}
+
+// Colour of the eraser hover affordance. Red signals the pending deletion.
+const ERASER_HIGHLIGHT = "#ef4444";
+
+function drawEraserHighlight(
+  ctx: CanvasRenderingContext2D,
+  shape: Shape,
+): void {
+  const b = getShapeBounds(shape);
+  const pad = 7;
+  const rx = b.x - pad;
+  const ry = b.y - pad;
+  const rw = b.w + pad * 2;
+  const rh = b.h + pad * 2;
+  ctx.save();
+  ctx.strokeStyle = ERASER_HIGHLIGHT;
+  ctx.lineWidth = 2;
+  ctx.shadowColor = ERASER_HIGHLIGHT;
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(rx, ry, rw, rh, 7);
+  } else {
+    ctx.rect(rx, ry, rw, rh);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawArrow(ctx: CanvasRenderingContext2D, s: ArrowShape) {
   const angle = Math.atan2(s.y2 - s.y1, s.x2 - s.x1);
   const head = 10 + s.lineWidth * 2;
@@ -445,8 +524,9 @@ export function renderShapes(
   ctx: CanvasRenderingContext2D,
   shapes: Shape[],
   base?: HTMLCanvasElement,
+  highlightIndex?: number,
 ) {
-  for (const shape of shapes) {
+  shapes.forEach((shape, i) => {
     ctx.save();
     switch (shape.type) {
       case "rect":
@@ -529,7 +609,8 @@ export function renderShapes(
         break;
     }
     ctx.restore();
-  }
+    if (i === highlightIndex) drawEraserHighlight(ctx, shape);
+  });
 }
 
 /** Paint the base image then every committed shape onto the annotation canvas. */
@@ -539,8 +620,9 @@ export function render(
   shapes: Shape[],
   canvasWidth: number,
   canvasHeight: number,
+  highlightIndex?: number,
 ) {
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
   ctx.drawImage(base, 0, 0);
-  renderShapes(ctx, shapes, base);
+  renderShapes(ctx, shapes, base, highlightIndex);
 }
