@@ -184,6 +184,7 @@
 | G17 | 贴图分组 | P3 | 大量贴图的组织 |
 | G18 | GIF 贴图（含调速/逐帧） | P3 | 动态参考 |
 | G45 | ~~根治冻结/挖空奇偶交替 + 橡皮擦沿元素边缘高亮~~ **已完成（2026-12）** | P0 | **① 冻结/挖空交替根因**：真机成套时序日志确认，当 overlay 是 key window 且 WKWebView 为 first responder 时，同一个物理键会被处理两次——一次经 native focus monitor 转发为 `capture-key`，一次由 WKWebView 自己投递 DOM keydown（两路间隔实测 1–17ms，真实独立按键均 ≥61ms）。selected 阶段按 Esc 即两次 `finish()`→两次 `cancel_capture`→两次 `dismiss_capture`，重复的 `capture-dismiss` 干扰窗口复用的合成状态，导致下一次会话两层 dim 叠加（更黑/像冻结两次）、选区洞丢失（dimBlocks 退化为单个全屏块），并因状态翻转呈奇偶交替。**修复**：在统一键盘入口加 50ms 去重（key+四修饰键指纹），同一物理键的第二路副本直接丢弃，native 与 DOM 两路都保留以兼容 key window 丢失场景；修复后 dismiss 严格 1 次、前端重置 2 次（每 webview 一次）。**② 橡皮擦沿边高亮**：废弃 G44 的矩形包围盒（删除 ShapeBounds/getShapeBounds/drawEraserHighlight），新增 `highlightShapeOutline`，按形状自身几何路径描红 #ef4444 + shadowBlur=12 发光——rect 描矩形、ellipse 走椭圆路径、pencil/lineStrip 沿点连线、arrow 复用 drawArrow、number 沿圆、highlight/mosaic/blur 描区域边界、text 无路径则红色发光重绘字形，线宽不低于 3。真机连续多轮（含历史故障偶数轮）框选挖空与 dim 全程正常、无卡顿；49 测试通过，tsc/fmt/clippy 干净，所有临时诊断日志与 frontend_log 命令已移除。橡皮擦悬停发光的实际视觉因合成事件无法触发 WKWebView pointermove，需用户真机移动鼠标确认 |
+| G46 | ~~置物架去面板背景 + 克制鱼眼放大~~ **已完成（2026-12）** | P1 | 否定 G35 的实色面板 + 原地大展开层（330×268 遮挡邻卡、面板背景回归），恢复 #228 透明形态：`.shelf-panel`/`.shelf-root`/`.shelf-list` 全透明、无边框、无阴影、`overflow:visible` 不裁剪，不透明卡片靠自身抬升阴影直接浮在桌面，垂直浏览改 transform translateY（keepInView）而非原生滚动；恢复 `fisheye.ts` 与独立浮动详情面板（212×236，right:240 向左扩展）承载完整内容。**鱼眼调克制**：MAX_SCALE 1.32→1.18、FOCUS_SCALE 1.2→1.1、RADIUS 240→200，焦点卡放大不侵入 9px 间隙、不遮挡相邻卡片。真机验证文本/图片卡片详情、无背景浮动、放大克制无遮挡；49 测试通过，tsc/fmt/clippy 干净 |
 
 ---
 
