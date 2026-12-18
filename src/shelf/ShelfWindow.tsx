@@ -61,24 +61,19 @@ function deriveTitle(item: HistoryItem): string {
 
 // The body preview beyond the title. No hard slice: the CSS two-line clamp
 // decides how much fits, so long URLs and sentences keep their key content
-// instead of being cut at a fixed character count.
+// instead of being cut at a fixed character count. Image cards carry no text
+// summary — they preview as the picture itself on hover, while the stored OCR
+// text still powers full-text search.
 function deriveSummary(item: HistoryItem): string {
-  if (item.kind === "text") {
-    const lines = (item.text ?? "")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
-    // A single-line text (e.g. a hex color) has nothing more to preview.
-    return lines.length > 1 ? lines.slice(1).join(" ") : "";
+  if (item.kind !== "text") {
+    return "";
   }
-  if (item.ocrText) {
-    return item.ocrText
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .join(" ");
-  }
-  return item.kind === "image" ? "图片内容" : "";
+  const lines = (item.text ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  // A single-line text (e.g. a hex color) has nothing more to preview.
+  return lines.length > 1 ? lines.slice(1).join(" ") : "";
 }
 
 function TypeGlyph({ item }: { item: HistoryItem }) {

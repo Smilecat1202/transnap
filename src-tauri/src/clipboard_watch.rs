@@ -1,9 +1,10 @@
+use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arboard::Clipboard;
 use serde::Serialize;
@@ -42,6 +43,50 @@ fn fingerprint(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()
+}
+
+/// Fingerprints of images the app itself just wrote to the clipboard, paired
+/// with the marking instant. The watch loop skips these so a capture is not
+/// recorded twice: once by the capture path, once by the clipboard poll.
+static SELF_IMAGE_FPS: Mutex<VecDeque<(u64, Instant)>> = Mutex::new(VecDeque::new());
+
+/// The watcher polls once a second; a few seconds comfortably covers the next
+/// poll after the app writes the image, while keeping the queue short.
+const SELF_SUPPRESS_WINDOW: Duration = Duration::from_secs(5);
+
+/// Remember that the app itself just put these raw image pixels on the
+/// clipboard. The bytes must be the same RGBA buffer handed to the clipboard
+/// (and therefore the same bytes `get_image` returns) so the fingerprints match.
+pub fn mark_self_image(bytes: &[u8]) {
+    let fp = fingerprint(bytes);
+    let now = Instant::now();
+    if let Ok(mut queue) = SELF_IMAGE_FPS.lock() {
+        while let Some((_, marked_at)) = queue.front()
+            && now.duration_since(*marked_at) > SELF_SUPPRESS_WINDOW
+        {
+            queue.pop_front();
+        }
+        queue.push_back((fp, now));
+    }
+}
+
+/// Return true when this fingerprint was written by the app itself rather than
+/// copied externally. One match is consumed so a later genuine copy of the same
+/// image is not suppressed forever.
+fn take_self_image(fp: u64) -> bool {
+    let now = Instant::now();
+    if let Ok(mut queue) = SELF_IMAGE_FPS.lock() {
+        while let Some((_, marked_at)) = queue.front()
+            && now.duration_since(*marked_at) > SELF_SUPPRESS_WINDOW
+        {
+            queue.pop_front();
+        }
+        if let Some(position) = queue.iter().position(|(candidate, _)| *candidate == fp) {
+            queue.remove(position);
+            return true;
+        }
+    }
+    false
 }
 
 fn frontmost_name() -> Option<String> {
@@ -163,7 +208,10 @@ fn watch_loop(app: AppHandle, running: Arc<AtomicBool>) {
             let current = fingerprint(&image.bytes);
             if last_fingerprint != Some(current) {
                 last_fingerprint = Some(current);
-                if !should_skip(&app)
+                // Skip images the app itself just placed on the clipboard so a
+                // capture is not recorded a second time.
+                if !take_self_image(current)
+                    && !should_skip(&app)
                     && let Some(png) = encode_png(image)
                 {
                     let _ = crate::store::insert_image(&app, png, frontmost_name());

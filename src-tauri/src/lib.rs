@@ -686,6 +686,10 @@ fn write_png_to_clipboard(png: &[u8]) -> Result<(), String> {
     let height = rgba.height() as usize;
     let pixels = rgba.into_raw();
 
+    // These are the same RGBA bytes the watcher will read back via get_image,
+    // so mark them: the clipboard poll must not record our own capture again.
+    clipboard_watch::mark_self_image(&pixels);
+
     let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
     clipboard
         .set_image(arboard::ImageData {
