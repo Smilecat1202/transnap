@@ -693,9 +693,10 @@ export default function CaptureOverlay() {
           Math.round(event.clientX * meta.scaleFactor),
           Math.round(event.clientY * meta.scaleFactor),
         );
-        invoke("copy_text_to_clipboard", {
-          text: rgbToHex(px.r, px.g, px.b),
-        }).catch(() => undefined);
+        const hex = rgbToHex(px.r, px.g, px.b);
+        invoke("copy_text_to_clipboard", { text: hex })
+          .then(() => toast.success(`已复制 ${hex}`))
+          .catch(() => toast.error("复制失败"));
         hideMagnifier();
         setPixelInfo(null);
         setPhase("selected");
