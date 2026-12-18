@@ -314,26 +314,128 @@ function drawMosaic(
   }
 }
 
+/** One horizontal box-blur pass with a sliding window and edge clamping. */
+function boxBlurHorizontal(
+  src: Uint8ClampedArray,
+  dst: Uint8ClampedArray,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const div = r * 2 + 1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w * 4;
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+    let sumA = 0;
+    for (let k = -r; k <= r; k++) {
+      const idx = row + Math.min(w - 1, Math.max(0, k)) * 4;
+      sumR += src[idx];
+      sumG += src[idx + 1];
+      sumB += src[idx + 2];
+      sumA += src[idx + 3];
+    }
+    for (let x = 0; x < w; x++) {
+      const cur = row + x * 4;
+      dst[cur] = sumR / div;
+      dst[cur + 1] = sumG / div;
+      dst[cur + 2] = sumB / div;
+      dst[cur + 3] = sumA / div;
+      const xOut = Math.min(w - 1, Math.max(0, x - r));
+      const xIn = Math.min(w - 1, Math.max(0, x + r + 1));
+      const iOut = row + xOut * 4;
+      const iIn = row + xIn * 4;
+      sumR += src[iIn] - src[iOut];
+      sumG += src[iIn + 1] - src[iOut + 1];
+      sumB += src[iIn + 2] - src[iOut + 2];
+      sumA += src[iIn + 3] - src[iOut + 3];
+    }
+  }
+}
+
+/** One vertical box-blur pass with a sliding window and edge clamping. */
+function boxBlurVertical(
+  src: Uint8ClampedArray,
+  dst: Uint8ClampedArray,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const div = r * 2 + 1;
+  for (let x = 0; x < w; x++) {
+    const col = x * 4;
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+    let sumA = 0;
+    for (let k = -r; k <= r; k++) {
+      const idx = col + Math.min(h - 1, Math.max(0, k)) * w * 4;
+      sumR += src[idx];
+      sumG += src[idx + 1];
+      sumB += src[idx + 2];
+      sumA += src[idx + 3];
+    }
+    for (let y = 0; y < h; y++) {
+      const cur = col + y * w * 4;
+      dst[cur] = sumR / div;
+      dst[cur + 1] = sumG / div;
+      dst[cur + 2] = sumB / div;
+      dst[cur + 3] = sumA / div;
+      const yOut = Math.min(h - 1, Math.max(0, y - r));
+      const yIn = Math.min(h - 1, Math.max(0, y + r + 1));
+      const iOut = col + yOut * w * 4;
+      const iIn = col + yIn * w * 4;
+      sumR += src[iIn] - src[iOut];
+      sumG += src[iIn + 1] - src[iOut + 1];
+      sumB += src[iIn + 2] - src[iOut + 2];
+      sumA += src[iIn + 3] - src[iOut + 3];
+    }
+  }
+}
+
 function drawBlur(
   ctx: CanvasRenderingContext2D,
   base: HTMLCanvasElement,
   s: BlurShape,
 ) {
+  const source = base.getContext("2d");
+  if (!source) return;
   const x = Math.max(0, Math.round(s.x));
   const y = Math.max(0, Math.round(s.y));
   const w = Math.min(base.width - x, Math.round(s.w));
   const h = Math.min(base.height - y, Math.round(s.h));
   if (w <= 0 || h <= 0) return;
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.clip();
-  // Drawing the whole base inside the clip lets the blur sample pixels just
-  // outside the region, so the region edges soften instead of going hard.
-  ctx.filter = `blur(${Math.max(1, Math.round(s.radius))}px)`;
-  ctx.drawImage(base, 0, 0);
-  ctx.restore();
+  const radius = Math.max(1, Math.round(s.radius));
+  // Sample a margin around the target so the blur can pull in pixels just
+  // outside the region; this keeps the region edges soft instead of hard.
+  const sx0 = Math.max(0, x - radius);
+  const sy0 = Math.max(0, y - radius);
+  const sx1 = Math.min(base.width, x + w + radius);
+  const sy1 = Math.min(base.height, y + h + radius);
+  const sw = sx1 - sx0;
+  const sh = sy1 - sy0;
+
+  const frame = source.getImageData(sx0, sy0, sw, sh);
+  const src = frame.data;
+  const buf = new Uint8ClampedArray(src.length);
+  // Three stacked box passes approximate a Gaussian while staying a separable,
+  // linear-time filter; ctx.filter is unavailable in WKWebView.
+  for (let pass = 0; pass < 3; pass++) {
+    boxBlurHorizontal(src, buf, sw, sh, radius);
+    boxBlurVertical(buf, src, sw, sh, radius);
+  }
+
+  // Copy only the requested rectangle back onto the destination.
+  const ox = x - sx0;
+  const oy = y - sy0;
+  const out = ctx.createImageData(w, h);
+  for (let row = 0; row < h; row++) {
+    const from = ((oy + row) * sw + ox) * 4;
+    out.data.set(src.subarray(from, from + w * 4), row * w * 4);
+  }
+  ctx.putImageData(out, x, y);
 }
 
 /** Paint every committed shape onto the canvas, assuming the base is already

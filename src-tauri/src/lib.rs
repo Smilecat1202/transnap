@@ -190,7 +190,6 @@ fn update_native_frame_layer(
     cg_image: &screencapturekit::screenshot_manager::CGImage,
     logical_size: objc2_foundation::NSSize,
 ) {
-    use objc2::AnyThread;
     use objc2_app_kit::{NSImage, NSUserInterfaceItemIdentification};
 
     let Some(content) = ns_window.contentView() else {
@@ -204,10 +203,39 @@ fn update_native_frame_layer(
         return;
     };
 
-    // The ScreenCaptureKit image is the same CGImageRef as the AppKit type;
-    // borrow it through a pointer without changing ownership.
+    // The ScreenCaptureKit image is the same CGImageRef as the AppKit type.
     let native_cg = unsafe { &*(cg_image.as_ptr() as *const objc2_core_graphics::CGImage) };
-    let ns_image = NSImage::initWithCGImage_size(NSImage::alloc(), native_cg, logical_size);
+
+    // ScreenCaptureKit vends frames without an attached color space. Give the
+    // frame an sRGB color space so its colors are interpreted consistently.
+    // Retain the result as an owned image so it can move into the drawing block.
+    let srgb_name = unsafe { objc2_core_graphics::kCGColorSpaceSRGB };
+    let owned_cg = objc2_core_graphics::CGColorSpace::with_name(Some(srgb_name))
+        .and_then(|cs| {
+            objc2_core_graphics::CGImage::new_copy_with_color_space(Some(native_cg), Some(&cs))
+        })
+        .or_else(|| objc2_core_graphics::CGImage::new_copy(Some(native_cg)));
+    let Some(owned_cg) = owned_cg else {
+        return;
+    };
+
+    // Rasterize the CGImage into a native AppKit bitmap via a block-based
+    // image. A plain initWithCGImage produces an NSCGImageSnapshotRep that
+    // does not composite inside this overlay window; the rasterized image does.
+    let width = logical_size.width;
+    let height = logical_size.height;
+    let block = block2::RcBlock::new(move |_dirty: objc2_core_foundation::CGRect| {
+        if let Some(graphics) = objc2_app_kit::NSGraphicsContext::currentContext() {
+            let cg = graphics.CGContext();
+            let rect = objc2_core_foundation::CGRect::new(
+                objc2_core_foundation::CGPoint::new(0.0, 0.0),
+                objc2_core_foundation::CGSize::new(width, height),
+            );
+            objc2_core_graphics::CGContext::draw_image(Some(&cg), rect, Some(&owned_cg));
+        }
+        objc2::runtime::Bool::new(true)
+    });
+    let ns_image = NSImage::imageWithSize_flipped_drawingHandler(logical_size, false, &block);
     if let Some(image_view) = frame_view.downcast_ref::<objc2_app_kit::NSImageView>() {
         image_view.setImage(Some(&ns_image));
     }
@@ -1890,7 +1918,8 @@ fn encode_frame_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Str
 
 pub(crate) fn start_capture(app: &AppHandle) {
     let state = app.state::<capture::CaptureState>();
-    if state.active.lock().map(|active| *active).unwrap_or(false) {
+    let already = state.active.lock().map(|active| *active).unwrap_or(false);
+    if already {
         return;
     }
     if let Ok(mut active) = state.active.lock() {
@@ -2081,7 +2110,7 @@ fn present_capture_overlays(
                     monitor_y as f64,
                 ));
             }
-            let result = window.with_webview(move |webview| {
+            let result = window.with_webview(|webview| {
                 let ns_window_ptr = webview.ns_window() as *mut NSWindow;
                 if let Some(ns_window) = unsafe { ns_window_ptr.as_ref() } {
                     ns_window.setAnimationBehavior(NSWindowAnimationBehavior::None);
