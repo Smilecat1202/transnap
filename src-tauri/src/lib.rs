@@ -2104,7 +2104,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
                             })
                         })
                         .collect();
-                    present_capture_overlays(&handle, native_frames);
+                    present_capture_overlays(&handle, generation, native_frames);
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
@@ -2128,6 +2128,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
 #[cfg(target_os = "macos")]
 fn present_capture_overlays(
     app: &AppHandle,
+    session_generation: u64,
     frames: Vec<(
         usize,
         screencapturekit::screenshot_manager::CGImage,
@@ -2138,6 +2139,18 @@ fn present_capture_overlays(
 
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        // Guard against a session that was already dismissed while the grab
+        // worker was waiting for the main thread. Ordering the windows in now
+        // would orphan full-screen overlays (visible but inactive), making the
+        // next grab look double-frozen/dark with no cut-out.
+        let state = handle.state::<capture::CaptureState>();
+        let still_active = state.active.lock().map(|a| *a).unwrap_or(false);
+        let same_generation =
+            state.generation.lock().map(|g| *g).unwrap_or(0) == session_generation;
+        if !still_active || !same_generation {
+            return;
+        }
+
         let windows = handle.webview_windows();
 
         // 1) Load each frame into its hidden window's native frame view.

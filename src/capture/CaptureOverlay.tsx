@@ -502,6 +502,52 @@ export default function CaptureOverlay() {
     [meta],
   );
 
+  // Composite the annotated region back onto the full-screen frozen frame at
+  // its original position, returning a full-resolution (physical) full-screen
+  // PNG. The native frame view is full-screen, so feeding it the region-sized
+  // PNG would stretch it to fill the display; this keeps the correct size and
+  // position and stays at full resolution (no upscaling, no softening).
+  const composeFullFrame = useCallback(
+    async (
+      regionPng: Uint8Array<ArrayBuffer>,
+    ): Promise<Uint8Array<ArrayBuffer> | null> => {
+      const current = meta;
+      const data = frameData.current;
+      const region = rectRef.current;
+      if (!current || !data || !region) return null;
+
+      const full = document.createElement("canvas");
+      full.width = data.width;
+      full.height = data.height;
+      const fctx = full.getContext("2d");
+      if (!fctx) return null;
+      fctx.putImageData(data, 0, 0);
+
+      const regionUrl = URL.createObjectURL(
+        new Blob([regionPng], { type: "image/png" }),
+      );
+      try {
+        const img = new Image();
+        img.src = regionUrl;
+        await img.decode();
+        const dx = Math.round(region.x * current.scaleFactor);
+        const dy = Math.round(region.y * current.scaleFactor);
+        const dw = Math.round(region.width * current.scaleFactor);
+        const dh = Math.round(region.height * current.scaleFactor);
+        fctx.drawImage(img, dx, dy, dw, dh);
+      } finally {
+        URL.revokeObjectURL(regionUrl);
+      }
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        full.toBlob(resolve, "image/png"),
+      );
+      if (!blob) return null;
+      return new Uint8Array(await blob.arrayBuffer());
+    },
+    [meta],
+  );
+
   // Push a committed rectangle onto the session history. When the user is
   // viewing an older entry, drop the branch ahead of it first. Duplicates of the
   // current top entry only move the pointer and do not grow the stack.
@@ -1614,14 +1660,6 @@ export default function CaptureOverlay() {
             onFinish={(png) => {
               // Fold the annotated result back into the selection image.
               pngBytes.current = png;
-              // Repaint the native frozen frame so the annotations stay visible
-              // now that the transparent webview no longer draws them.
-              void invoke("update_native_frame", {
-                label: getCurrentWebviewWindow().label,
-                png,
-              }).catch((error) => {
-                toast.error(`更新画面失败：${String(error)}`);
-              });
               setImageUrl((url) => {
                 if (url) URL.revokeObjectURL(url);
                 return URL.createObjectURL(
@@ -1629,6 +1667,21 @@ export default function CaptureOverlay() {
                 );
               });
               setPhase("selected");
+              // Repaint the native full-screen frame with the annotated region
+              // composited back at its original position. The frame view is
+              // full-screen, so it must receive a full-screen PNG, not the
+              // region-sized one (which would stretch across the display).
+              void composeFullFrame(png)
+                .then((fullPng) => {
+                  if (!fullPng) return;
+                  return invoke("update_native_frame", {
+                    label: getCurrentWebviewWindow().label,
+                    png: fullPng,
+                  });
+                })
+                .catch((error) => {
+                  toast.error(`更新画面失败：${String(error)}`);
+                });
             }}
             />
           </ErrorBoundary>
