@@ -180,6 +180,19 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
     Ok(screens)
 }
 
+/// Whether the host is running macOS 26 or later. The modern
+/// `SCScreenshotConfiguration` single-shot API (which renders window drop
+/// shadows, unlike the legacy `capture_image` path) is only available there.
+#[cfg(target_os = "macos")]
+fn is_macos_26_or_later() -> bool {
+    use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
+    NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(NSOperatingSystemVersion {
+        majorVersion: 26,
+        minorVersion: 0,
+        patchVersion: 0,
+    })
+}
+
 /// ScreenCaptureKit single-shot capture (macOS 14+). One CGImage per display,
 /// read straight into tightly packed RGBA with no stream lifecycle to manage.
 ///
@@ -187,13 +200,21 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
 /// the frames always reflect the screen at the instant the hotkey was pressed.
 /// The overlay windows are hidden until this returns, so nothing needs to be
 /// excluded and every on-screen window is frozen exactly as the user sees it.
+///
+/// On macOS 26+ this takes the modern `SCScreenshotConfiguration` path so the
+/// frozen frame keeps each window's drop shadow pixel-for-pixel. The legacy
+/// `capture_image` path remains for macOS 14/15, where that API is unavailable.
 #[cfg(target_os = "macos")]
 fn capture_screencapturekit_impl() -> Result<Vec<RawScreen>, String> {
-    use screencapturekit::screenshot_manager::{CGImageExt, SCScreenshotManager};
+    use screencapturekit::screenshot_manager::{
+        CGImageExt, SCScreenshotConfiguration, SCScreenshotManager,
+    };
     use screencapturekit::shareable_content::SCShareableContent;
     use screencapturekit::stream::{
         configuration::SCStreamConfiguration, content_filter::SCContentFilter,
     };
+
+    let keep_shadows = is_macos_26_or_later();
 
     let monitors = Monitor::all().map_err(|e| e.to_string())?;
 
@@ -218,12 +239,26 @@ fn capture_screencapturekit_impl() -> Result<Vec<RawScreen>, String> {
             .build()
             .map_err(|e| e.to_string())?;
 
-        let configuration = SCStreamConfiguration::new()
-            .with_width(meta.physical_width)
-            .with_height(meta.physical_height);
-
-        let image = SCScreenshotManager::capture_image(&filter, &configuration)
-            .map_err(|e| e.to_string())?;
+        // macOS 26+ uses the modern screenshot API with ignoreShadows=false so
+        // every window drop shadow is baked into the frozen frame. Older systems
+        // fall back to the legacy single-shot API, where that option does not exist.
+        let image = if keep_shadows {
+            let configuration = SCScreenshotConfiguration::new()
+                .map_err(|e| e.to_string())?
+                .with_width(meta.physical_width as usize)
+                .with_height(meta.physical_height as usize)
+                .with_ignore_shadows(false);
+            SCScreenshotManager::capture_screenshot(&filter, &configuration)
+                .map_err(|e| e.to_string())?
+                .sdr_image()
+                .ok_or_else(|| "capture returned no SDR frame".to_string())?
+        } else {
+            let configuration = SCStreamConfiguration::new()
+                .with_width(meta.physical_width)
+                .with_height(meta.physical_height);
+            SCScreenshotManager::capture_image(&filter, &configuration)
+                .map_err(|e| e.to_string())?
+        };
         let rgba = image.rgba_data().map_err(|e| e.to_string())?;
 
         let expected = meta.physical_width as usize * meta.physical_height as usize * 4;
