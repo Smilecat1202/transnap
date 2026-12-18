@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { toast } from "../components/toast";
 import "./shelf.css";
 
 interface HistoryItem {
@@ -42,38 +43,39 @@ function fullTime(timestamp: number): string {
   return new Date(timestamp).toLocaleString();
 }
 
-// First non-empty line, trimmed, used as the compact card title. The CSS
-// single-line ellipsis handles truncation so the full title is still available
-// to the tooltip and adapts to the real column width.
+// Compact card title. A color card shows its hex; text and image cards lead
+// with the source app so the user can tell where the content came from
+// ("豆包文本" / "豆包截图"). The CSS single-line ellipsis handles truncation.
 function deriveTitle(item: HistoryItem): string {
-  if (item.kind === "text") {
-    const first = (item.text ?? "")
-      .split("\n")
-      .map((line) => line.trim())
-      .find(Boolean);
-    if (first) return first;
-    return "文本片段";
-  }
   const color = colorValueOf(item.text);
   if (color) return color;
-  return item.sourceApp ? `${item.sourceApp}截图` : "截图";
-}
 
-// The body preview beyond the title. No hard slice: the CSS two-line clamp
-// decides how much fits, so long URLs and sentences keep their key content
-// instead of being cut at a fixed character count. Image cards carry no text
-// summary — they preview as the picture itself on hover, while the stored OCR
-// text still powers full-text search.
-function deriveSummary(item: HistoryItem): string {
-  if (item.kind !== "text") {
-    return "";
+  const app = item.sourceApp?.trim();
+  if (item.kind === "image") {
+    return app ? `${app}截图` : "截图";
   }
-  const lines = (item.text ?? "")
+  // Text snippet: name the source app first; fall back to the content when no
+  // source was recorded.
+  if (app) return `${app}文本`;
+  const first = (item.text ?? "")
     .split("\n")
     .map((line) => line.trim())
-    .filter(Boolean);
-  // A single-line text (e.g. a hex color) has nothing more to preview.
-  return lines.length > 1 ? lines.slice(1).join(" ") : "";
+    .find(Boolean);
+  return first ?? "文本片段";
+}
+
+// Body preview. Only ordinary text snippets get a text summary (the content
+// itself); color cards and image cards stay clean. The CSS two-line clamp
+// decides how much fits, so long URLs and sentences keep their key content.
+function deriveSummary(item: HistoryItem): string {
+  if (item.kind !== "text" || colorValueOf(item.text)) {
+    return "";
+  }
+  return (item.text ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" ");
 }
 
 function TypeGlyph({ item }: { item: HistoryItem }) {
@@ -324,6 +326,17 @@ export default function ShelfWindow() {
     }
   };
 
+  // Clear every non-pinned item in place; favorites are kept by the backend.
+  const clearShelf = async () => {
+    try {
+      const count = await invoke<number>("clear_unpinned");
+      toast.success(`已清空 ${count} 条，收藏已保留`);
+      refresh();
+    } catch (error) {
+      toast.error(`清空失败：${String(error)}`);
+    }
+  };
+
   const togglePin = async (
     event: React.MouseEvent,
     item: HistoryItem,
@@ -342,6 +355,14 @@ export default function ShelfWindow() {
       <div className="shelf-panel">
         <header className="shelf-header" data-tauri-drag-region>
           <span className="shelf-title">置物架</span>
+          <button
+            type="button"
+            className="shelf-clear"
+            data-tauri-drag-region="false"
+            onClick={clearShelf}
+          >
+            清空
+          </button>
           <button
             type="button"
             className="shelf-close"
