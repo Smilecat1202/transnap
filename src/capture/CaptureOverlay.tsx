@@ -339,7 +339,9 @@ export default function CaptureOverlay() {
 
     void loadFrame();
 
-    const readyPromise = listen("capture-ready", () => void loadFrame());
+    const readyPromise = listen("capture-ready", () => {
+      void loadFrame();
+    });
     const dismissPromise = listen("capture-dismiss", () => {
       if (cancelled) return;
       frameData.current = null;
@@ -1420,7 +1422,40 @@ export default function CaptureOverlay() {
   // The actual DOM/IPC listeners are registered exactly once and never rebound,
   // so they never leak or hold a stale closure; they forward through the ref.
   useEffect(() => {
-    const onDomKey = (event: KeyboardEvent) => keyHandlerRef.current(event);
+    // On macOS the same physical key can arrive twice: once through the native
+    // focus monitor ("capture-key") and again as a DOM keydown when the borderless
+    // WKWebView is first responder. The two copies land within a few milliseconds
+    // (measured 1–17ms), while two genuine key presses are always farther apart.
+    // Collapse them so an Esc never runs twice (double dismiss / double flush).
+    let lastKey = "";
+    let lastMods = "";
+    let lastTime = -1000;
+    const dispatchKey = (event: {
+      key: string;
+      metaKey: boolean;
+      ctrlKey: boolean;
+      shiftKey: boolean;
+      altKey: boolean;
+      preventDefault: () => void;
+    }) => {
+      const now = Date.now();
+      const mods = `${event.metaKey}|${event.ctrlKey}|${event.shiftKey}|${event.altKey}`;
+      if (
+        event.key === lastKey &&
+        mods === lastMods &&
+        now - lastTime < 50
+      ) {
+        return;
+      }
+      lastKey = event.key;
+      lastMods = mods;
+      lastTime = now;
+      keyHandlerRef.current(event);
+    };
+
+    const onDomKey = (event: KeyboardEvent) => {
+      dispatchKey(event);
+    };
     window.addEventListener("keydown", onDomKey);
 
     // Bind to this webview's own label instead of the default `Any` target.
@@ -1439,7 +1474,7 @@ export default function CaptureOverlay() {
       "capture-key",
       (event) => {
         const payload = event.payload;
-        keyHandlerRef.current({
+        dispatchKey({
           key: payload.key,
           metaKey: payload.meta_key,
           ctrlKey: payload.ctrl_key,

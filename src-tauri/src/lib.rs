@@ -238,7 +238,6 @@ fn update_native_frame_layer(
         return;
     };
 
-    // The ScreenCaptureKit image is the same CGImageRef as the AppKit type.
     let native_cg = unsafe { &*(cg_image.as_ptr() as *const objc2_core_graphics::CGImage) };
     let ns_image = rasterized_ns_image(native_cg, logical_size);
     if let Some(image_view) = frame_view.downcast_ref::<objc2_app_kit::NSImageView>() {

@@ -265,82 +265,79 @@ export function hitTestShape(shape: Shape, x: number, y: number): boolean {
   }
 }
 
-export interface ShapeBounds {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** Axis-aligned bounding box of a shape, used for the eraser hover highlight. */
-export function getShapeBounds(shape: Shape): ShapeBounds {
-  switch (shape.type) {
-    case "rect":
-    case "ellipse":
-    case "highlight":
-    case "mosaic":
-    case "blur":
-      return { x: shape.x, y: shape.y, w: shape.w, h: shape.h };
-    case "arrow": {
-      const x = Math.min(shape.x1, shape.x2);
-      const y = Math.min(shape.y1, shape.y2);
-      return {
-        x,
-        y,
-        w: Math.abs(shape.x2 - shape.x1),
-        h: Math.abs(shape.y2 - shape.y1),
-      };
-    }
-    case "pencil":
-    case "lineStrip": {
-      const xs = shape.points.map((p) => p.x);
-      const ys = shape.points.map((p) => p.y);
-      const x = Math.min(...xs);
-      const y = Math.min(...ys);
-      return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
-    }
-    case "number":
-      return {
-        x: shape.x - shape.radius,
-        y: shape.y - shape.radius,
-        w: shape.radius * 2,
-        h: shape.radius * 2,
-      };
-    case "text":
-      return {
-        x: shape.x,
-        y: shape.y,
-        w: shape.text.length * shape.fontSize,
-        h: shape.fontSize * 1.2,
-      };
-  }
-}
-
 // Colour of the eraser hover affordance. Red signals the pending deletion.
 const ERASER_HIGHLIGHT = "#ef4444";
 
-function drawEraserHighlight(
+/**
+ * Trace the shape's own outline (not a bounding box) in red with a glow, so
+ * the highlight hugs exactly what a press will delete.
+ */
+function highlightShapeOutline(
   ctx: CanvasRenderingContext2D,
   shape: Shape,
 ): void {
-  const b = getShapeBounds(shape);
-  const pad = 7;
-  const rx = b.x - pad;
-  const ry = b.y - pad;
-  const rw = b.w + pad * 2;
-  const rh = b.h + pad * 2;
   ctx.save();
   ctx.strokeStyle = ERASER_HIGHLIGHT;
-  ctx.lineWidth = 2;
+  ctx.fillStyle = ERASER_HIGHLIGHT;
   ctx.shadowColor = ERASER_HIGHLIGHT;
-  ctx.shadowBlur = 10;
-  ctx.beginPath();
-  if (typeof ctx.roundRect === "function") {
-    ctx.roundRect(rx, ry, rw, rh, 7);
-  } else {
-    ctx.rect(rx, ry, rw, rh);
+  ctx.shadowBlur = 12;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  // Keep the highlight legible even for very thin annotations.
+  const boldWidth = (width: number) => Math.max(width, 3);
+  switch (shape.type) {
+    case "rect":
+      ctx.lineWidth = boldWidth(shape.lineWidth);
+      ctx.strokeRect(shape.x, shape.y, shape.w, shape.h);
+      break;
+    case "ellipse":
+      ctx.lineWidth = boldWidth(shape.lineWidth);
+      ctx.beginPath();
+      ctx.ellipse(
+        shape.x + shape.w / 2,
+        shape.y + shape.h / 2,
+        shape.w / 2,
+        shape.h / 2,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+      break;
+    case "pencil":
+    case "lineStrip":
+      if (shape.points.length > 0) {
+        ctx.lineWidth = boldWidth(shape.lineWidth);
+        ctx.beginPath();
+        ctx.moveTo(shape.points[0].x, shape.points[0].y);
+        for (const p of shape.points.slice(1)) ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+      }
+      break;
+    case "arrow":
+      ctx.lineWidth = boldWidth(shape.lineWidth);
+      drawArrow(ctx, shape);
+      break;
+    case "number":
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(shape.x, shape.y, shape.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case "highlight":
+    case "mosaic":
+    case "blur":
+      // Filled regions: trace their area boundary.
+      ctx.lineWidth = 3;
+      ctx.strokeRect(shape.x, shape.y, shape.w, shape.h);
+      break;
+    case "text":
+      // A label has no stroke path; tint the glyphs themselves with the glow.
+      ctx.font = `${shape.italic ? "italic " : ""}${shape.bold ? "700 " : "400 "}${shape.fontSize}px -apple-system, sans-serif`;
+      ctx.textBaseline = "top";
+      ctx.fillText(shape.text, shape.x, shape.y);
+      break;
   }
-  ctx.stroke();
   ctx.restore();
 }
 
@@ -609,7 +606,7 @@ export function renderShapes(
         break;
     }
     ctx.restore();
-    if (i === highlightIndex) drawEraserHighlight(ctx, shape);
+    if (i === highlightIndex) highlightShapeOutline(ctx, shape);
   });
 }
 
