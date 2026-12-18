@@ -179,6 +179,7 @@
 }
 
 .s-card-head {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -189,6 +190,17 @@
   display: inline-flex;
   align-items: center;
   color: var(--tn-accent);
+}
+
+/* A real color swatch replaces the type glyph on color cards. */
+.s-card-swatch {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1px solid var(--shelf-border);
+  /* Keeps light swatches readable against the card surface. */
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 
 .s-card-title {
@@ -208,12 +220,15 @@
 }
 
 .s-card-summary {
-  margin-top: 4px;
+  margin-top: 5px;
   font-size: 11.5px;
+  line-height: 1.45;
   color: var(--tn-muted);
+  /* Two preview lines instead of a single hard-truncated one. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ---------- In-card detail region (accordion) ---------- */
@@ -239,7 +254,10 @@
 .s-card-media {
   display: block;
   width: 100%;
-  height: 184px;
+  /* Follow the image's natural aspect ratio instead of a fixed 184px box. */
+  height: auto;
+  /* Only cap the very tall images; the box itself grows with the content. */
+  max-height: 240px;
   margin-top: 8px;
   object-fit: contain;
   border-radius: 9px;
@@ -252,50 +270,28 @@
 
 .s-card-text {
   margin: 8px 0 0;
-  padding: 2px 2px 4px;
-  max-height: 184px;
+  /* A subtle inset surface separates the full text from the card head. */
+  padding: 8px 10px 10px;
+  max-height: 220px;
   overflow: auto;
   font-size: 12.5px;
-  line-height: 1.55;
+  line-height: 1.6;
   color: var(--tn-text);
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.s-card-color {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 184px;
-  margin-top: 8px;
-  padding: 0 4px;
-}
-
-.s-card-color i {
-  flex: none;
-  width: 46px;
-  height: 46px;
-  border-radius: 11px;
-  border: 1px solid var(--shelf-border);
+  background: var(--shelf-detail);
+  border-radius: 9px;
 }
 
 .s-card-loading {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 184px;
+  /* Short placeholder only; it swaps to the real image once loaded. */
+  height: 72px;
   margin-top: 8px;
   font-size: 12px;
   color: var(--tn-muted);
-}
-
-.s-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 14px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Favorite button floats over the detail body so it reads on any content. */
@@ -324,6 +320,56 @@
 .s-fav:focus-visible {
   outline: 2px solid var(--tn-accent);
   outline-offset: 1px;
+}
+
+/* ---------- Head pin control (color cards only) ---------- */
+
+/* Overlaid on the timestamp slot in the head; hidden until the card is
+   hovered so the timestamp stays visible at rest. */
+.s-fav-head {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 7px;
+  background: var(--shelf-surface);
+  color: var(--tn-accent);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease, background 0.15s ease;
+  z-index: 3;
+}
+
+.s-fav-head:hover {
+  background: var(--shelf-detail);
+}
+
+.s-fav-head:focus-visible {
+  outline: 2px solid var(--tn-accent);
+  outline-offset: 1px;
+}
+
+/* On a color card, swap the timestamp for the star while hovered. */
+.s-card.is-color .s-card-time {
+  transition: opacity 0.15s ease;
+}
+
+.s-card.is-color.is-focus .s-card-time {
+  opacity: 0;
+}
+
+.s-card.is-color.is-focus .s-fav-head {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* ---------- Copy feedback ---------- */

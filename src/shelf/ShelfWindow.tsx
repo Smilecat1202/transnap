@@ -42,14 +42,16 @@ function fullTime(timestamp: number): string {
   return new Date(timestamp).toLocaleString();
 }
 
-// First non-empty line, trimmed, used as the compact card title.
+// First non-empty line, trimmed, used as the compact card title. The CSS
+// single-line ellipsis handles truncation so the full title is still available
+// to the tooltip and adapts to the real column width.
 function deriveTitle(item: HistoryItem): string {
   if (item.kind === "text") {
     const first = (item.text ?? "")
       .split("\n")
       .map((line) => line.trim())
       .find(Boolean);
-    if (first) return first.slice(0, 18);
+    if (first) return first;
     return "文本片段";
   }
   const color = colorValueOf(item.text);
@@ -57,23 +59,24 @@ function deriveTitle(item: HistoryItem): string {
   return item.sourceApp ? `${item.sourceApp}截图` : "截图";
 }
 
-// One short line beyond the title, shown on the compact card.
+// The body preview beyond the title. No hard slice: the CSS two-line clamp
+// decides how much fits, so long URLs and sentences keep their key content
+// instead of being cut at a fixed character count.
 function deriveSummary(item: HistoryItem): string {
   if (item.kind === "text") {
     const lines = (item.text ?? "")
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean);
-    const rest = lines.length > 1 ? lines.slice(1).join(" ") : lines[0] ?? "";
-    return rest.slice(0, 28);
+    // A single-line text (e.g. a hex color) has nothing more to preview.
+    return lines.length > 1 ? lines.slice(1).join(" ") : "";
   }
   if (item.ocrText) {
     return item.ocrText
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean)
-      .join(" ")
-      .slice(0, 28);
+      .join(" ");
   }
   return item.kind === "image" ? "图片内容" : "";
 }
@@ -388,21 +391,31 @@ export default function ShelfWindow() {
 
           {visibleItems.map((item) => {
             const isImage = item.kind === "image" && !!item.imageFile;
+            const color = colorValueOf(item.text);
             const isFocus = focusId === item.id;
             return (
               <div
                 key={item.id}
                 ref={(element) => registerCard(item.id, element)}
                 className={`s-card ${isImage ? "is-image" : "is-text"} ${
-                  item.pinned ? "is-pinned" : ""
-                } ${isFocus ? "is-focus" : ""}`}
+                  color ? "is-color" : ""
+                } ${item.pinned ? "is-pinned" : ""} ${
+                  isFocus ? "is-focus" : ""
+                }`}
                 onClick={() => copyItem(item)}
                 onDoubleClick={() => removeItem(item.id)}
                 title="单击复制 · 双击移除"
               >
                 <div className="s-card-head">
                   <span className="s-card-icon">
-                    <TypeGlyph item={item} />
+                    {color ? (
+                      <span
+                        className="s-card-swatch"
+                        style={{ background: color }}
+                      />
+                    ) : (
+                      <TypeGlyph item={item} />
+                    )}
                   </span>
                   <span className="s-card-title">{deriveTitle(item)}</span>
                   <span
@@ -411,6 +424,17 @@ export default function ShelfWindow() {
                   >
                     {relativeTime(item.createdAt)}
                   </span>
+                  {/* Color cards never expand, so their pin control lives in
+                      the head and swaps in for the timestamp on hover. */}
+                  <button
+                    type="button"
+                    className="s-fav-head"
+                    onClick={(event) => togglePin(event, item)}
+                    title={item.pinned ? "取消收藏" : "收藏（不过期）"}
+                    aria-label="收藏"
+                  >
+                    {item.pinned ? "★" : "☆"}
+                  </button>
                 </div>
 
                 {deriveSummary(item) && (
@@ -418,7 +442,9 @@ export default function ShelfWindow() {
                 )}
 
                 {/* In-card detail region. Always mounted so the grid-rows
-                    transition can grow/collapse it smoothly. */}
+                    transition can grow/collapse it smoothly. A color card has
+                    no detail body, so its row stays at zero and it stays
+                    compact. */}
                 <div className="s-card-detail">
                   <div className="s-card-detail-inner">
                     {isImage ? (
@@ -426,29 +452,22 @@ export default function ShelfWindow() {
                         file={item.imageFile as string}
                         className="s-card-media"
                       />
-                    ) : colorValueOf(item.text) ? (
-                      <div className="s-card-color">
-                        <i
-                          style={{
-                            background: colorValueOf(item.text) ?? "",
-                          }}
-                        />
-                        <span className="s-mono">{item.text}</span>
-                      </div>
-                    ) : (
+                    ) : color ? null : (
                       <p className="s-card-text">
                         {item.text ?? item.ocrText ?? ""}
                       </p>
                     )}
 
-                    <button
-                      className="s-fav"
-                      onClick={(event) => togglePin(event, item)}
-                      title={item.pinned ? "取消收藏" : "收藏（不过期）"}
-                      aria-label="收藏"
-                    >
-                      {item.pinned ? "★" : "☆"}
-                    </button>
+                    {!color && (
+                      <button
+                        className="s-fav"
+                        onClick={(event) => togglePin(event, item)}
+                        title={item.pinned ? "取消收藏" : "收藏（不过期）"}
+                        aria-label="收藏"
+                      >
+                        {item.pinned ? "★" : "☆"}
+                      </button>
+                    )}
                   </div>
                 </div>
 
