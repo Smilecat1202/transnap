@@ -10,6 +10,10 @@ const MAIN_WINDOW: &str = "main";
 
 /// Show the settings window, recreating it if it was previously removed.
 pub(crate) fn open_settings_window(app: &AppHandle) {
+    // Returning from the menu-bar-only state: restore the Dock icon and focus.
+    #[cfg(target_os = "macos")]
+    crate::set_activation_policy_any_thread(app, true);
+
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.show();
         let _ = window.unminimize();
@@ -94,7 +98,7 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "tool-batch" => crate::open_tools_window(app, "batch"),
             "tool-ocr" => crate::open_tools_window(app, "ocr"),
             "settings" => open_settings_window(app),
-            "quit" => app.exit(0),
+            "quit" => crate::request_real_exit(app),
             _ => {}
         });
 

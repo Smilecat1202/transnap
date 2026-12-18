@@ -21,6 +21,22 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+/// Set only by the tray "退出" item. While false, a Cmd+Q / Dock quit is
+/// intercepted and the app keeps running in the menu bar instead.
+static REAL_EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Process-wide handle so the Objective-C terminate callback can reach Tauri.
+#[cfg(target_os = "macos")]
+static APP_HANDLE: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// Real termination path: mark the flag so the terminate callback allows it,
+/// then ask Tauri to exit. Called exclusively from the tray menu.
+pub(crate) fn request_real_exit(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+    REAL_EXIT.store(true, Ordering::Relaxed);
+    app.exit(0);
+}
+
 /// Bring the app to the foreground so a native panel can attach to a real key
 /// window. The full-screen overlays are always-on-top and the main window is
 /// hidden during a capture, which otherwise leaves a file dialog with no valid
@@ -35,6 +51,110 @@ fn activate_app() {
         // A background daemon may still be an accessory app; make it regular.
         let _ = app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
         app.activate();
+    }
+}
+
+/// Set the macOS activation policy. `Regular` shows the Dock icon and lets
+/// ordinary windows take keyboard focus; `Accessory` hides the Dock icon and
+/// keeps the app running as a menu-bar-only item. Must run on the main thread.
+#[cfg(target_os = "macos")]
+fn set_activation_policy(regular: bool) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let ns_app = NSApplication::sharedApplication(mtm);
+    let policy = if regular {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Accessory
+    };
+    let _ = ns_app.setActivationPolicy(policy);
+    if regular {
+        ns_app.activate();
+    }
+}
+
+/// Thread-safe wrapper that guarantees the policy change lands on the main
+/// thread, so it is safe to call from any menu/event handler.
+#[cfg(target_os = "macos")]
+fn set_activation_policy_any_thread(app: &AppHandle, regular: bool) {
+    let _ = app.run_on_main_thread(move || set_activation_policy(regular));
+}
+
+/// `applicationShouldTerminate:` callback. The tray "退出" item sets the
+/// real-exit flag and returns NSTerminateNow; any other quit (Cmd+Q / Dock
+/// menu) is cancelled, the window hidden and the app moved to the
+/// menu-bar-only (accessory) state while the process stays alive.
+#[cfg(target_os = "macos")]
+unsafe extern "C-unwind" fn app_should_terminate(
+    _this: *mut objc2::runtime::AnyObject,
+    _cmd: objc2::runtime::Sel,
+    _sender: *mut objc2::runtime::AnyObject,
+) -> objc2::ffi::NSInteger {
+    use std::sync::atomic::Ordering;
+    // NSTerminateNow: allow the real (tray) termination.
+    if REAL_EXIT.load(Ordering::Relaxed) {
+        return 1;
+    }
+    // NSTerminateCancel: hide the window and switch to accessory.
+    if let Some(app) = APP_HANDLE.get() {
+        if let Some(main) = app.get_webview_window("main")
+            && let Err(error) = main.hide()
+        {
+            eprintln!("[transnap] failed to hide main window: {error}");
+        }
+        set_activation_policy(false);
+    }
+    0
+}
+
+/// Dynamically add `applicationShouldTerminate:` to tao's existing app
+/// delegate, which does not implement it by default. Runs once on the main
+/// thread during setup.
+#[cfg(target_os = "macos")]
+fn install_terminate_handler() {
+    use objc2::MainThreadMarker;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2_app_kit::NSApplication;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let ns_app = NSApplication::sharedApplication(mtm);
+    let Some(delegate) = ns_app.delegate() else {
+        eprintln!("[transnap] no app delegate to attach terminate handler");
+        return;
+    };
+
+    let delegate_ptr = Retained::as_ptr(&delegate) as *const AnyObject as *mut AnyObject;
+    let cls_ptr = unsafe { objc2::ffi::object_getClass(delegate_ptr.cast()) };
+    let Some(cls) = (unsafe { cls_ptr.as_ref() }) else {
+        return;
+    };
+
+    // Signature: NSInteger (q) return, self (@), _cmd (:), sender (@).
+    let types = c"q@:@";
+    let selector = Sel::register(c"applicationShouldTerminate:");
+    let fn_ptr: unsafe extern "C-unwind" fn(
+        *mut AnyObject,
+        Sel,
+        *mut AnyObject,
+    ) -> objc2::ffi::NSInteger = app_should_terminate;
+    let imp: Imp = unsafe { std::mem::transmute(fn_ptr) };
+
+    let ok = unsafe {
+        objc2::ffi::class_addMethod(
+            cls as *const AnyClass as *mut AnyClass,
+            selector,
+            imp,
+            types.as_ptr(),
+        )
+    };
+    if !ok.as_bool() {
+        eprintln!("[transnap] failed to add applicationShouldTerminate: handler");
     }
 }
 
@@ -1475,6 +1595,14 @@ pub fn run() {
                 eprintln!("[transnap] failed to build tray: {error}");
             }
 
+            // Intercept Cmd+Q / Dock quit so the app stays resident in the menu
+            // bar; expose the handle for the Objective-C terminate callback.
+            #[cfg(target_os = "macos")]
+            {
+                let _ = APP_HANDLE.set(app.handle().clone());
+                install_terminate_handler();
+            }
+
             // Rebuild pins that were open before the app quit.
             pin::restore_pins(app.handle());
 
@@ -1595,16 +1723,32 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // Clicking the Dock icon when no window is visible fires Reopen.
-            // Bring the main window back so the app is never stuck windowless;
-            // the tray menu and hotkeys already do the same.
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen {
-                has_visible_windows: false,
-                ..
-            } = event
-            {
-                tray::open_settings_window(app);
+            match event {
+                // Clicking the Dock icon when no window is visible fires Reopen.
+                // Return from the menu-bar-only state: restore the Dock icon and
+                // bring the settings window back.
+                tauri::RunEvent::Reopen {
+                    has_visible_windows: false,
+                    ..
+                } => {
+                    set_activation_policy(true);
+                    tray::open_settings_window(app);
+                }
+                // app.exit() from the tray "退出" item has the real-exit flag and
+                // is allowed to terminate. Keep this as a safety net for any
+                // other internal exit request while the app should stay resident.
+                tauri::RunEvent::ExitRequested { api, .. } => {
+                    use std::sync::atomic::Ordering;
+                    if !REAL_EXIT.load(Ordering::Relaxed) {
+                        api.prevent_exit();
+                        if let Some(main) = app.get_webview_window("main") {
+                            let _ = main.hide();
+                        }
+                        set_activation_policy(false);
+                    }
+                }
+                _ => {}
             }
         });
 }
@@ -1754,6 +1898,9 @@ fn apply_native_theme(window: &tauri::WebviewWindow, theme: &str) {
 
 /// Open the clipboard history search window, recreating it if needed.
 pub(crate) fn open_history_window(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    set_activation_policy_any_thread(app, true);
+
     if let Some(existing) = app.get_webview_window("history") {
         let _ = existing.show();
         let _ = existing.set_focus();
@@ -1785,6 +1932,9 @@ pub(crate) fn open_history_window(app: &AppHandle) {
 /// Open the standalone toolbox window (QR / batch / OCR), landing on `tab`.
 /// Reuses the window if it already exists and navigates to the requested tab.
 pub(crate) fn open_tools_window(app: &AppHandle, tab: &str) {
+    #[cfg(target_os = "macos")]
+    set_activation_policy_any_thread(app, true);
+
     let route = match tab {
         "overview" => "#/tools/overview",
         "batch" => "#/tools/batch",
@@ -2269,5 +2419,25 @@ mod tests {
         assert_eq!(decoded.dimensions(), (width, height));
         assert_eq!(decoded.get_pixel(0, 0).0, [255, 0, 0, 255]);
         assert_eq!(decoded.get_pixel(0, 1).0, [0, 255, 0, 255]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn terminate_handler_honors_real_exit_flag() {
+        use objc2::runtime::Sel;
+        use std::sync::atomic::Ordering;
+
+        let sel = Sel::register(c"dummy");
+        let null = std::ptr::null_mut();
+
+        super::REAL_EXIT.store(true, Ordering::Relaxed);
+        let allowed = unsafe { super::app_should_terminate(null, sel, null) };
+        assert_eq!(allowed, 1, "real exit returns NSTerminateNow");
+
+        // APP_HANDLE is empty in a unit test, so the cancel path returns
+        // NSTerminateCancel without touching AppKit.
+        super::REAL_EXIT.store(false, Ordering::Relaxed);
+        let cancelled = unsafe { super::app_should_terminate(null, sel, null) };
+        assert_eq!(cancelled, 0, "ordinary quit returns NSTerminateCancel");
     }
 }
