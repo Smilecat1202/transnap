@@ -194,6 +194,9 @@ export default function CaptureOverlay() {
   }, []);
   // Imperative handle to flush the in-progress annotation before copy/save.
   const annotatorRef = useRef<InlineAnnotatorHandle | null>(null);
+  // Whether the current annotation session has already been baked into the
+  // native frame. Prevents a second flush from the unmount cleanup.
+  const annotateFlushedRef = useRef(false);
   const [toolbarWidth, setToolbarWidth] = useState(TOOLBAR_WIDTH);
   // Bumped on every new drag so a stale async encode from a previous selection
   // can never overwrite the current one.
@@ -954,7 +957,56 @@ export default function CaptureOverlay() {
     }
   };
 
+  // Bake a committed annotation PNG into the selection data and the native
+  // full-screen frame. Idempotent: a repeat call (e.g. from the unmount
+  // cleanup after an explicit leave) is a no-op.
+  const applyCommittedPng = useCallback(
+    async (png: Uint8Array<ArrayBuffer>) => {
+      if (annotateFlushedRef.current) return;
+      annotateFlushedRef.current = true;
+      pngBytes.current = png;
+      setImageUrl((url) => {
+        if (url) URL.revokeObjectURL(url);
+        return URL.createObjectURL(
+          new Blob([png], { type: "image/png" }),
+        );
+      });
+      try {
+        const fullPng = await composeFullFrame(png);
+        if (fullPng) {
+          await invoke("update_native_frame", {
+            label: getCurrentWebviewWindow().label,
+            png: fullPng,
+          });
+        }
+      } catch (error) {
+        toast.error(`更新画面失败：${String(error)}`);
+      }
+    },
+    [composeFullFrame],
+  );
+
+  // Leave the annotator for another phase without a visible flicker: the
+  // annotated frame is written underneath the still-mounted canvas first, so
+  // removing the canvas reveals an identical frame instead of a stale one.
+  const leaveAnnotate = useCallback(
+    async (target: Phase) => {
+      if (!annotateFlushedRef.current) {
+        try {
+          const png = await annotatorRef.current?.commit();
+          if (png) await applyCommittedPng(png);
+        } catch (error) {
+          // Do not trap the user in the annotator if the flush fails.
+          console.error(error);
+        }
+      }
+      setPhase(target);
+    },
+    [applyCommittedPng],
+  );
+
   const openAnnotate = (tool: Tool) => {
+    annotateFlushedRef.current = false;
     setAnnotateTool(tool);
     setPhase("annotate");
   };
@@ -1071,8 +1123,12 @@ export default function CaptureOverlay() {
   // Flush any in-progress annotations into pngBytes before a final action.
   // Outside the annotate phase the handle is null and this is a no-op.
   const commitAnnotations = useCallback(async () => {
+    if (annotateFlushedRef.current) return;
     const png = await annotatorRef.current?.commit();
-    if (png) pngBytes.current = png;
+    if (png) {
+      annotateFlushedRef.current = true;
+      pngBytes.current = png;
+    }
   }, []);
 
   const handleCopy = useCallback(async () => {
@@ -1165,7 +1221,7 @@ export default function CaptureOverlay() {
         event.preventDefault();
         // In annotation, Esc first returns to the selection, not the desktop.
         if (phase === "annotate") {
-          setPhase("selected");
+          void leaveAnnotate("selected");
           return;
         }
         if (phase === "ocr-result" || phase === "ocr") {
@@ -1658,30 +1714,9 @@ export default function CaptureOverlay() {
             anchorY={rect.y}
             screenWidth={meta.logicalWidth}
             onFinish={(png) => {
-              // Fold the annotated result back into the selection image.
-              pngBytes.current = png;
-              setImageUrl((url) => {
-                if (url) URL.revokeObjectURL(url);
-                return URL.createObjectURL(
-                  new Blob([png], { type: "image/png" }),
-                );
-              });
-              setPhase("selected");
-              // Repaint the native full-screen frame with the annotated region
-              // composited back at its original position. The frame view is
-              // full-screen, so it must receive a full-screen PNG, not the
-              // region-sized one (which would stretch across the display).
-              void composeFullFrame(png)
-                .then((fullPng) => {
-                  if (!fullPng) return;
-                  return invoke("update_native_frame", {
-                    label: getCurrentWebviewWindow().label,
-                    png: fullPng,
-                  });
-                })
-                .catch((error) => {
-                  toast.error(`更新画面失败：${String(error)}`);
-                });
+              // Unmount fallback (e.g. an unexpected teardown). The normal
+              // leaveAnnotate path has already flushed, making this a no-op.
+              void applyCommittedPng(png);
             }}
             />
           </ErrorBoundary>
@@ -1786,6 +1821,12 @@ export default function CaptureOverlay() {
                   setPhase("selected");
                   return;
                 }
+                // From the annotator, flush the annotations first so the mode
+                // switch keeps them and does not flicker.
+                if (phase === "annotate") {
+                  void leaveAnnotate("picking");
+                  return;
+                }
                 setPhase("picking");
                 // Show the magnifier at once, without waiting for a mouse move.
                 const point = lastPointerRef.current;
@@ -1808,6 +1849,11 @@ export default function CaptureOverlay() {
                 if (phase === "measuring") {
                   exitSubTools();
                   setPhase("selected");
+                  return;
+                }
+                // From the annotator, flush annotations before switching.
+                if (phase === "annotate") {
+                  void leaveAnnotate("measuring");
                   return;
                 }
                 setPhase("measuring");
