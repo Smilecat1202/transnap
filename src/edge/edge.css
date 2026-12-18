@@ -25,11 +25,11 @@
   opacity: 1;
 }
 
-/* Vertical bar fills the whole window height so the bar's position tracks the
-   docking position exactly; thicker and accent-coloured to stay visible. */
+/* Vertical bar fills the whole window — both its width (user thickness) and
+   height — so the visible bar is exactly the window/hit area. */
 .edge-handle::before {
   content: "";
-  width: 5px;
+  width: 100%;
   height: 100%;
   border-radius: 3px;
   background: var(--tn-accent);

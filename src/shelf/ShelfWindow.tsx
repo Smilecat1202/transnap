@@ -148,7 +148,6 @@ export default function ShelfWindow() {
 
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const listRef = useRef<HTMLDivElement | null>(null);
-  const scrollOffsetRef = useRef(0);
   const rafRef = useRef(0);
 
   const registerCard = useCallback(
@@ -178,6 +177,10 @@ export default function ShelfWindow() {
     const closePromise = listen("shelf://close", () => {
       setOpen(false);
       setFocusId(null);
+      // Return the column to the top for the next reveal.
+      if (listRef.current) {
+        listRef.current.scrollTop = 0;
+      }
       // Re-arm click-through only once the panel has slid fully off-screen.
       window.setTimeout(
         () => invoke("shelf_set_ignore", { ignore: true }),
@@ -196,9 +199,9 @@ export default function ShelfWindow() {
     return () => window.clearInterval(timer);
   }, [refresh]);
 
-  // Keep the expanded card inside the visible band by translating the whole
-  // column with transform. Because the card grows in normal flow (not an
-  // overlay), neighbours are pushed down and never covered.
+  // Keep the expanded card inside the visible band by scrolling the native
+  // list. The card grows in normal flow (neighbours are pushed, never covered);
+  // we only adjust scrollTop when the card would leave the viewport.
   const keepInView = useCallback((id: string | null) => {
     const listEl = listRef.current;
     if (!listEl || !id) return;
@@ -206,20 +209,12 @@ export default function ShelfWindow() {
     if (!card) return;
     const cardRect = card.getBoundingClientRect();
     const listRect = listEl.getBoundingClientRect();
-    const keepTop = listRect.top + 6;
-    const keepBottom = window.innerHeight - 14;
-    let delta = 0;
-    if (cardRect.top < keepTop) {
-      delta = keepTop - cardRect.top;
-    } else if (cardRect.bottom > keepBottom) {
-      delta = keepBottom - cardRect.bottom;
-    }
-    if (delta === 0) return;
-    const maxUp = -(listEl.scrollHeight - listEl.clientHeight);
-    const next = Math.min(0, Math.max(maxUp, scrollOffsetRef.current + delta));
-    if (next !== scrollOffsetRef.current) {
-      scrollOffsetRef.current = next;
-      listEl.style.transform = `translateY(${next}px)`;
+    const overflowTop = cardRect.top - listRect.top - 6;
+    const overflowBottom = cardRect.bottom - listRect.bottom + 14;
+    if (overflowTop < 0) {
+      listEl.scrollTop += overflowTop;
+    } else if (overflowBottom > 0) {
+      listEl.scrollTop += overflowBottom;
     }
   }, []);
 
@@ -253,11 +248,6 @@ export default function ShelfWindow() {
 
     const reset = () => {
       setFocusId(null);
-      // Return the column to the top for the next reveal.
-      if (listRef.current) {
-        listRef.current.style.transform = "";
-      }
-      scrollOffsetRef.current = 0;
     };
 
     const pointerPromise = listen<number | null>(
@@ -291,11 +281,10 @@ export default function ShelfWindow() {
     };
   }, [focusId, keepInView]);
 
-  // Reset the column offset whenever the view changes.
+  // Reset the scroll position whenever the view changes.
   useEffect(() => {
-    scrollOffsetRef.current = 0;
     if (listRef.current) {
-      listRef.current.style.transform = "";
+      listRef.current.scrollTop = 0;
     }
   }, [filter]);
 
@@ -355,6 +344,15 @@ export default function ShelfWindow() {
       <div className="shelf-panel">
         <header className="shelf-header" data-tauri-drag-region>
           <span className="shelf-title">置物架</span>
+          <button
+            type="button"
+            className="shelf-close"
+            aria-label="关闭置物架"
+            data-tauri-drag-region="false"
+            onClick={() => invoke("shelf_close")}
+          >
+            ×
+          </button>
         </header>
 
         <div className="shelf-filters" role="tablist" aria-label="内容视图">

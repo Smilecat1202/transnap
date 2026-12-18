@@ -80,6 +80,29 @@
   letter-spacing: -0.01em;
 }
 
+.shelf-close {
+  flex: none;
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--tn-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.shelf-close:hover {
+  background: var(--shelf-surface);
+  color: var(--tn-text);
+}
+
 /* ---------- View filter (segmented) ---------- */
 
 .shelf-filters {
@@ -121,15 +144,14 @@
 
 .shelf-list {
   flex: 1;
-  /* No scroll container and no clipping. Vertical browsing is a transform
-     translate driven by the pointer, keeping expanded cards in view. */
-  overflow: visible;
+  /* Native scroll container: the full-height column scrolls for the cards
+     beyond the fold, while hover still expands a card in place. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0 14px 20px;
   display: flex;
   flex-direction: column;
   gap: 9px;
-  transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: transform;
 }
 
 /* ---------- Card ---------- */
@@ -352,10 +374,27 @@
   color: var(--tn-muted);
 }
 
-/* Reduced motion: drop the accordion and column animation. */
+/* Reduced motion: drop the accordion expand animation. */
 @media (prefers-reduced-motion: reduce) {
-  .s-card-detail,
-  .shelf-list {
+  .s-card-detail {
     transition: none;
   }
+}
+
+/* Slim, unobtrusive scrollbar for the card column. */
+.shelf-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.shelf-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.shelf-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--shelf-border);
+}
+
+.shelf-list::-webkit-scrollbar-thumb:hover {
+  background: var(--tn-muted);
 }

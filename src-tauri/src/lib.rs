@@ -803,14 +803,16 @@ fn cancel_capture(app: AppHandle) {
 /// last time the global cursor was within the panel, driving auto-close.
 struct ShelfState {
     open: std::sync::atomic::AtomicBool,
-    last_inside_ms: std::sync::atomic::AtomicU64,
+    /// true when opened from a button/tray/shortcut (stays until dismissed);
+    /// false when hovered open from the edge handle (closes on leave).
+    explicit: std::sync::atomic::AtomicBool,
 }
 
 impl ShelfState {
     fn new() -> Self {
         Self {
             open: std::sync::atomic::AtomicBool::new(false),
-            last_inside_ms: std::sync::atomic::AtomicU64::new(0),
+            explicit: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -822,38 +824,39 @@ impl ShelfState {
         self.open.store(open, std::sync::atomic::Ordering::SeqCst);
     }
 
-    fn last_inside_ms(&self) -> u64 {
-        self.last_inside_ms
-            .load(std::sync::atomic::Ordering::SeqCst)
+    fn is_explicit(&self) -> bool {
+        self.explicit.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    fn set_last_inside(&self, ms: u64) {
-        self.last_inside_ms
-            .store(ms, std::sync::atomic::Ordering::SeqCst);
+    fn set_explicit(&self, explicit: bool) {
+        self.explicit
+            .store(explicit, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
 /// The shelf window is wider than the visible panel so magnified cards can grow
 /// left into the transparent area without being clipped. The panel itself stays
-/// a narrow column anchored to the right edge.
-const SHELF_WINDOW_WIDTH: f64 = 460.0;
-const EDGE_WIDTH: f64 = 8.0;
+/// a narrow column anchored to the right edge. The panel window matches the
+/// visible card column width so its hit area is exactly the cards.
+const SHELF_WINDOW_WIDTH: f64 = 240.0;
 /// User-adjustable edge handle length range (logical points). The window,
 /// visible bar and hit-test area all share this one height.
 const EDGE_MIN_LENGTH: f64 = 60.0;
 const EDGE_MAX_LENGTH: f64 = 480.0;
+/// User-adjustable handle thickness range (logical points); the window and the
+/// visible bar share this width, so the hit area matches the bar.
+const EDGE_MIN_THICKNESS: f64 = 3.0;
+const EDGE_MAX_THICKNESS: f64 = 16.0;
 /// Gap between the top/bottom-docked handle and the monitor edge. The system
 /// clamps borderless windows to a minimum top origin of ~30 logical points.
 const EDGE_MARGIN: f64 = 30.0;
 
-/// Global cursor polling cadence and the dwell time before an open panel
-/// collapses once the cursor leaves it. The poll runs on the main thread but
-/// only does light hit-testing, so a short interval keeps the edge responsive.
+/// Global cursor polling cadence. The poll runs on the main thread but only
+/// does light hit-testing, so a short interval keeps the edge responsive.
 const SHELF_POLL_MS: u64 = 90;
-/// Polling cadence while the panel is open, matching the display refresh so the
-/// fisheye magnification tracks the cursor smoothly instead of stepping.
-const SHELF_ACTIVE_POLL_MS: u64 = 16;
-const SHELF_AUTO_CLOSE_MS: u64 = 340;
+/// Polling cadence while the panel is open. There is no fisheye tracking
+/// anymore, so a moderate rate still makes leave-to-close feel instant.
+const SHELF_ACTIVE_POLL_MS: u64 = 50;
 
 /// Toggle the shelf panel from the tray or a shortcut.
 #[tauri::command]
@@ -861,14 +864,14 @@ fn toggle_shelf(app: AppHandle) {
     if app.state::<ShelfState>().is_open() {
         close_shelf_internal(&app);
     } else {
-        open_shelf_internal(&app);
+        open_shelf_internal(&app, true);
     }
 }
 
 /// Expand the panel from the edge handle.
 #[tauri::command]
 fn shelf_open(app: AppHandle) {
-    open_shelf_internal(&app);
+    open_shelf_internal(&app, false);
 }
 
 /// Stop click-through on the panel after its slide-out animation finishes, so
@@ -883,7 +886,7 @@ fn shelf_set_ignore(app: AppHandle, ignore: bool) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn open_shelf_internal(app: &AppHandle) {
+fn open_shelf_internal(app: &AppHandle, explicit: bool) {
     if let Some(panel) = app.get_webview_window("shelf") {
         let _ = panel.set_ignore_cursor_events(false);
     }
@@ -891,7 +894,9 @@ fn open_shelf_internal(app: &AppHandle) {
     if let Some(edge) = app.get_webview_window("edge") {
         order_window(&edge, false);
     }
-    app.state::<ShelfState>().set(true);
+    let state = app.state::<ShelfState>();
+    state.set(true);
+    state.set_explicit(explicit);
     // Emit on a later run loop: native orderOut/set-ignore in this same pass
     // otherwise drop the queued IPC before the webview flushes it.
     let delayed = app.clone();
@@ -911,7 +916,9 @@ fn close_shelf_internal(app: &AppHandle) {
     if let Some(edge) = app.get_webview_window("edge") {
         order_window(&edge, true);
     }
-    app.state::<ShelfState>().set(false);
+    let state = app.state::<ShelfState>();
+    state.set(false);
+    state.set_explicit(false);
     // Same run-loop caveat as open: emit after the native orderFront settles.
     let delayed = app.clone();
     std::thread::spawn(move || {
@@ -1024,21 +1031,13 @@ fn point_in_frame(x: f64, y: f64, frame: (f64, f64, f64, f64)) -> bool {
     x >= fx && x <= fx + fw && y >= fy && y <= fy + fh
 }
 
-fn unix_time_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or_default()
-}
-
 /// One global-cursor hit-test pass. Expands the panel when the cursor enters the
-/// edge handle, and collapses it shortly after the cursor leaves the panel.
+/// edge handle, and collapses it the moment the cursor leaves the card column.
 fn shelf_poll_step(app: &AppHandle) {
     let Some((mx, my)) = cursor_position() else {
         return;
     };
     let state = app.state::<ShelfState>();
-    let now = unix_time_ms();
 
     if !state.is_open() {
         let edge_frame = app
@@ -1047,8 +1046,7 @@ fn shelf_poll_step(app: &AppHandle) {
         if let Some(frame) = edge_frame
             && point_in_frame(mx, my, frame)
         {
-            state.set_last_inside(now);
-            open_shelf_internal(app);
+            open_shelf_internal(app, false);
         }
     } else {
         let panel_frame = app
@@ -1059,18 +1057,16 @@ fn shelf_poll_step(app: &AppHandle) {
             .unwrap_or(false);
 
         if inside {
-            state.set_last_inside(now);
-            // Emit viewport-relative cursor Y so the webview runs the fisheye
-            // without depending on its own (unreliable) mouse events. The
-            // borderless window's outer top equals its viewport top.
+            // Emit viewport-relative cursor Y so the webview expands the card
+            // under the pointer without relying on its own (unreliable) events.
             if let Some((_, fy, _, _)) = panel_frame {
                 let _ = app.emit_to("shelf", "shelf://pointer", Some(my - fy));
             }
         } else {
-            // Cursor left the panel: reset magnification, then auto-close after
-            // the dwell window elapses.
+            // Reset the hover focus. A hover-opened panel closes immediately on
+            // leave; an explicitly opened (button/tray/shortcut) panel stays.
             let _ = app.emit_to("shelf", "shelf://pointer", Option::<f64>::None);
-            if now.saturating_sub(state.last_inside_ms()) >= SHELF_AUTO_CLOSE_MS {
+            if !state.is_explicit() {
                 close_shelf_internal(app);
             }
         }
@@ -1113,19 +1109,17 @@ pub(crate) fn open_shelf_window(app: &AppHandle) {
         create_edge_window(app);
         create_shelf_window(app);
     }
-    open_shelf_internal(app);
+    open_shelf_internal(app, true);
 }
 
 /// The narrow, always-present handle docked to the right edge. It stays
 /// interactive (never click-through) but is only `EDGE_WIDTH` points wide.
 /// Logical Y for the edge handle given its vertical docking position.
-fn edge_origin_y(monitor_y: f64, monitor_height: f64, edge_height: f64, position: &str) -> f64 {
-    match position {
-        "top" => monitor_y + EDGE_MARGIN,
-        "bottom" => monitor_y + monitor_height - edge_height - EDGE_MARGIN,
-        // "center" and any unrecognized value.
-        _ => monitor_y + (monitor_height - edge_height) / 2.0,
-    }
+fn edge_origin_y(monitor_y: f64, monitor_height: f64, edge_height: f64, origin: f64) -> f64 {
+    // The handle slides along the track between the top and bottom margins.
+    let track_top = monitor_y + EDGE_MARGIN;
+    let track_height = monitor_height - 2.0 * EDGE_MARGIN - edge_height;
+    track_top + origin.clamp(0.0, 1.0) * track_height
 }
 
 fn create_edge_window(app: &AppHandle) {
@@ -1142,17 +1136,20 @@ fn create_edge_window(app: &AppHandle) {
     let edge_height = settings
         .shelf_edge_length
         .clamp(EDGE_MIN_LENGTH, EDGE_MAX_LENGTH);
-    let x = monitor_x + logical_width - EDGE_WIDTH;
+    let edge_width = settings
+        .shelf_edge_thickness
+        .clamp(EDGE_MIN_THICKNESS, EDGE_MAX_THICKNESS);
+    let x = monitor_x + logical_width - edge_width;
     let y = edge_origin_y(
         monitor_y,
         logical_height,
         edge_height,
-        &settings.shelf_edge_position,
+        settings.shelf_edge_origin,
     );
 
     let result = WebviewWindowBuilder::new(app, "edge", WebviewUrl::App("index.html#/edge".into()))
         .position(x, y)
-        .inner_size(EDGE_WIDTH, edge_height)
+        .inner_size(edge_width, edge_height)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -1167,38 +1164,18 @@ fn create_edge_window(app: &AppHandle) {
     }
 }
 
-/// Move the existing edge handle to a new vertical docking position without
-/// recreating the window, so the change is immediate. No-op when the handle has
-/// not been created yet; `create_edge_window` reads the saved setting later.
+/// Apply the edge handle's length, thickness and vertical position in one pass
+/// without recreating the window, so every settings slider takes effect
+/// immediately. The window, visible bar and hit-test frame share the same size.
+/// No-op when the handle has not been created yet; `create_edge_window` reads
+/// the saved settings later.
 #[tauri::command]
-fn reposition_shelf_edge(app: AppHandle, position: String) -> Result<(), String> {
-    let Some(edge) = app.get_webview_window("edge") else {
-        return Ok(());
-    };
-    let Some(monitor) = app.primary_monitor().unwrap_or(None) else {
-        return Err("no primary monitor".to_string());
-    };
-
-    let scale = monitor.scale_factor();
-    let (logical_width, logical_height, monitor_x, monitor_y) = monitor_metrics(&monitor);
-    let edge_height = edge.outer_size().map_err(|error| error.to_string())?.height as f64 / scale;
-    let logical_x = monitor_x + logical_width - EDGE_WIDTH;
-    let logical_y = edge_origin_y(monitor_y, logical_height, edge_height, &position);
-
-    edge.set_position(tauri::PhysicalPosition::new(
-        (logical_x * scale).round() as i32,
-        (logical_y * scale).round() as i32,
-    ))
-    .map_err(|error| error.to_string())
-}
-
-/// Resize the edge handle to a new length (logical points) while keeping its
-/// docked position. The window, visible bar and hit-test frame share the new
-/// height, so the interactive area always matches what the user sees. No-op
-/// when the handle has not been created yet; `create_edge_window` reads the
-/// saved setting later.
-#[tauri::command]
-fn resize_shelf_edge(app: AppHandle, length: f64) -> Result<(), String> {
+fn update_shelf_edge(
+    app: AppHandle,
+    length: f64,
+    thickness: f64,
+    origin: f64,
+) -> Result<(), String> {
     let Some(edge) = app.get_webview_window("edge") else {
         return Ok(());
     };
@@ -1209,13 +1186,14 @@ fn resize_shelf_edge(app: AppHandle, length: f64) -> Result<(), String> {
     let scale = monitor.scale_factor();
     let (logical_width, logical_height, monitor_x, monitor_y) = monitor_metrics(&monitor);
     let edge_height = length.clamp(EDGE_MIN_LENGTH, EDGE_MAX_LENGTH);
-    let position = config::load(&app).shelf_edge_position;
+    let edge_width = thickness.clamp(EDGE_MIN_THICKNESS, EDGE_MAX_THICKNESS);
+    let origin = origin.clamp(0.0, 1.0);
 
-    let logical_x = monitor_x + logical_width - EDGE_WIDTH;
-    let logical_y = edge_origin_y(monitor_y, logical_height, edge_height, &position);
+    let logical_x = monitor_x + logical_width - edge_width;
+    let logical_y = edge_origin_y(monitor_y, logical_height, edge_height, origin);
 
     edge.set_size(tauri::PhysicalSize::new(
-        (EDGE_WIDTH * scale).round() as u32,
+        (edge_width * scale).round() as u32,
         (edge_height * scale).round() as u32,
     ))
     .map_err(|error| error.to_string())?;
@@ -1238,9 +1216,11 @@ fn create_shelf_window(app: &AppHandle) {
     };
 
     let (logical_width, logical_height, monitor_x, monitor_y) = monitor_metrics(&monitor);
-    let shelf_height = (logical_height * 0.82).min(900.0);
+    // Full-height column: the cards run the whole screen and the list scrolls
+    // for anything beyond the fold.
+    let shelf_height = logical_height;
     let x = monitor_x + logical_width - SHELF_WINDOW_WIDTH;
-    let y = monitor_y + (logical_height - shelf_height) / 2.0;
+    let y = monitor_y;
 
     let result =
         WebviewWindowBuilder::new(app, "shelf", WebviewUrl::App("index.html#/shelf".into()))
@@ -1803,8 +1783,7 @@ pub fn run() {
             explain::explain_capture,
             set_native_theme,
             open_tool,
-            reposition_shelf_edge,
-            resize_shelf_edge
+            update_shelf_edge
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
