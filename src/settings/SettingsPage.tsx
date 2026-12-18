@@ -10,7 +10,7 @@ import ShortcutRecorder from "./ShortcutRecorder";
 import { toast } from "../components/toast";
 import "./settings.css";
 
-type TabKey = "toolbox" | "capture" | "clipboard" | "ai" | "about";
+type TabKey = "toolbox" | "capture" | "clipboard" | "shelf" | "ai" | "about";
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 function Icon({ name }: { name: TabKey }) {
@@ -51,6 +51,15 @@ function Icon({ name }: { name: TabKey }) {
       </svg>
     );
   }
+  if (name === "shelf") {
+    return (
+      <svg {...common}>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M14 4v16" />
+        <path d="M6 9h4M6 13h5" />
+      </svg>
+    );
+  }
   if (name === "ai") {
     return (
       <svg {...common}>
@@ -71,6 +80,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "toolbox", label: "工具箱" },
   { key: "capture", label: "截图" },
   { key: "clipboard", label: "剪贴板" },
+  { key: "shelf", label: "置物架" },
   { key: "ai", label: "AI" },
   { key: "about", label: "关于" },
 ];
@@ -396,6 +406,15 @@ export default function SettingsPage() {
       .catch((error) => toast.error(`清空失败：${String(error)}`));
   };
 
+  const changeShelfPosition = useCallback(
+    (position: string) => {
+      invoke("reposition_shelf_edge", { position })
+        .then(() => patch({ shelfEdgePosition: position }))
+        .catch((error) => toast.error(`设置失败：${String(error)}`));
+    },
+    [patch],
+  );
+
   const ignoredApps = settings?.ignoredApps ?? [];
   const availableApps = sourceApps.filter(
     (name) =>
@@ -672,6 +691,39 @@ export default function SettingsPage() {
                   >
                     清空未收藏内容
                   </button>
+                </section>
+              </div>
+            )}
+
+            {tab === "shelf" && (
+              <div className="card-stack">
+                <section className="form-card">
+                  <h2>触发条位置</h2>
+                  <p className="card-desc">
+                    屏幕右边缘置物架触发条的垂直位置
+                  </p>
+                  <div className="segmented" role="group" aria-label="触发条位置">
+                    {(
+                      [
+                        { key: "top", label: "靠上" },
+                        { key: "center", label: "居中" },
+                        { key: "bottom", label: "靠下" },
+                      ] as { key: string; label: string }[]
+                    ).map((option) => (
+                      <button
+                        key={option.key}
+                        type="button"
+                        className={
+                          (settings.shelfEdgePosition || "center") === option.key
+                            ? "active"
+                            : ""
+                        }
+                        onClick={() => changeShelfPosition(option.key)}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
                 </section>
               </div>
             )}

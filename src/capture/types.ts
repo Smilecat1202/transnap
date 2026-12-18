@@ -18,6 +18,7 @@ export interface AppSettings {
   plainTextEnabled: boolean;
   theme: string;
   ignoredApps: string[];
+  shelfEdgePosition: string;
 }
 
 export interface OcrBlock {

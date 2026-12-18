@@ -1,5 +1,6 @@
-/* The edge trigger is a quiet, low-contrast pill docked to the right edge.
-   It hints at hidden content without competing with the work underneath. */
+/* The edge trigger is a clearly visible pill docked to the right edge. The
+   window is only 8pt wide, so the design stays a single vertical bar; any
+   horizontal chevron would fall outside the window and be clipped. */
 
 .edge-root {
   width: 100vw;
@@ -14,31 +15,29 @@
 .edge-handle {
   display: flex;
   align-items: center;
-  gap: 3px;
-  opacity: 0.4;
+  justify-content: center;
+  height: 100%;
+  opacity: 0.85;
   transition: opacity 0.18s ease;
 }
 
 .edge-root:hover .edge-handle {
-  opacity: 0.75;
+  opacity: 1;
 }
 
-/* Vertical pill */
+/* Vertical bar fills the whole window height so the bar's position tracks the
+   docking position exactly; thicker and accent-coloured to stay visible. */
 .edge-handle::before {
   content: "";
-  width: 3px;
-  height: 52px;
-  border-radius: 2px;
-  background: var(--tn-muted);
+  width: 5px;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--tn-accent);
 }
 
-/* Left-pointing chevron signalling the slide-out direction */
+/* The window is too narrow to show a horizontal chevron beside the bar. */
 .edge-chevron {
-  width: 6px;
-  height: 6px;
-  border-left: 1.5px solid var(--tn-muted);
-  border-bottom: 1.5px solid var(--tn-muted);
-  transform: rotate(45deg);
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

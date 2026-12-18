@@ -51,6 +51,9 @@ pub struct AppSettings {
     /// system clipboard still works; these entries are matched case-insensitively
     /// as substrings, on top of the built-in password-manager list.
     pub ignored_apps: Vec<String>,
+    /// Vertical docking position of the right-edge shelf handle: `"top"`,
+    /// `"center"` or `"bottom"`. The edge itself stays on the right.
+    pub shelf_edge_position: String,
 }
 
 impl Default for AppSettings {
@@ -68,6 +71,7 @@ impl Default for AppSettings {
             source_language: "auto".to_string(),
             theme: "system".to_string(),
             ignored_apps: Vec::new(),
+            shelf_edge_position: "center".to_string(),
         }
     }
 }

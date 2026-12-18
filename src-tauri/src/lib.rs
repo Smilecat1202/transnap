@@ -838,6 +838,12 @@ impl ShelfState {
 /// a narrow column anchored to the right edge.
 const SHELF_WINDOW_WIDTH: f64 = 460.0;
 const EDGE_WIDTH: f64 = 8.0;
+/// Height of the edge handle window. The visible bar fills the whole window so
+/// the docking position maps 1:1 to the bar's on-screen position.
+const EDGE_HANDLE_HEIGHT: f64 = 80.0;
+/// Gap between the top/bottom-docked handle and the monitor edge. The system
+/// clamps borderless windows to a minimum top origin of ~30 logical points.
+const EDGE_MARGIN: f64 = 30.0;
 
 /// Global cursor polling cadence and the dwell time before an open panel
 /// collapses once the cursor leaves it. The poll runs on the main thread but
@@ -1111,6 +1117,16 @@ pub(crate) fn open_shelf_window(app: &AppHandle) {
 
 /// The narrow, always-present handle docked to the right edge. It stays
 /// interactive (never click-through) but is only `EDGE_WIDTH` points wide.
+/// Logical Y for the edge handle given its vertical docking position.
+fn edge_origin_y(monitor_y: f64, monitor_height: f64, edge_height: f64, position: &str) -> f64 {
+    match position {
+        "top" => monitor_y + EDGE_MARGIN,
+        "bottom" => monitor_y + monitor_height - edge_height - EDGE_MARGIN,
+        // "center" and any unrecognized value.
+        _ => monitor_y + (monitor_height - edge_height) / 2.0,
+    }
+}
+
 fn create_edge_window(app: &AppHandle) {
     if app.get_webview_window("edge").is_some() {
         return;
@@ -1121,9 +1137,10 @@ fn create_edge_window(app: &AppHandle) {
     };
 
     let (logical_width, logical_height, monitor_x, monitor_y) = monitor_metrics(&monitor);
-    let edge_height = (logical_height * 0.6).min(620.0);
+    let edge_height = EDGE_HANDLE_HEIGHT;
     let x = monitor_x + logical_width - EDGE_WIDTH;
-    let y = monitor_y + (logical_height - edge_height) / 2.0;
+    let position = config::load(app).shelf_edge_position;
+    let y = edge_origin_y(monitor_y, logical_height, edge_height, &position);
 
     let result = WebviewWindowBuilder::new(app, "edge", WebviewUrl::App("index.html#/edge".into()))
         .position(x, y)
@@ -1140,6 +1157,31 @@ fn create_edge_window(app: &AppHandle) {
     if let Err(error) = result {
         eprintln!("[transnap] failed to open edge window: {error}");
     }
+}
+
+/// Move the existing edge handle to a new vertical docking position without
+/// recreating the window, so the change is immediate. No-op when the handle has
+/// not been created yet; `create_edge_window` reads the saved setting later.
+#[tauri::command]
+fn reposition_shelf_edge(app: AppHandle, position: String) -> Result<(), String> {
+    let Some(edge) = app.get_webview_window("edge") else {
+        return Ok(());
+    };
+    let Some(monitor) = app.primary_monitor().unwrap_or(None) else {
+        return Err("no primary monitor".to_string());
+    };
+
+    let scale = monitor.scale_factor();
+    let (logical_width, logical_height, monitor_x, monitor_y) = monitor_metrics(&monitor);
+    let edge_height = edge.outer_size().map_err(|error| error.to_string())?.height as f64 / scale;
+    let logical_x = monitor_x + logical_width - EDGE_WIDTH;
+    let logical_y = edge_origin_y(monitor_y, logical_height, edge_height, &position);
+
+    edge.set_position(tauri::PhysicalPosition::new(
+        (logical_x * scale).round() as i32,
+        (logical_y * scale).round() as i32,
+    ))
+    .map_err(|error| error.to_string())
 }
 
 /// The slide-out panel. It starts fully hidden by a CSS transform and
@@ -1718,7 +1760,8 @@ pub fn run() {
             sleep::sleep_status,
             explain::explain_capture,
             set_native_theme,
-            open_tool
+            open_tool,
+            reposition_shelf_edge
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

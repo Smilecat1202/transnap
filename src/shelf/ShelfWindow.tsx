@@ -284,7 +284,7 @@ export default function ShelfWindow() {
   useEffect(() => {
     if (!focusId) return;
     const raf = requestAnimationFrame(() => keepInView(focusId));
-    const timer = window.setTimeout(() => keepInView(focusId), 280);
+    const timer = window.setTimeout(() => keepInView(focusId), 420);
     return () => {
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);

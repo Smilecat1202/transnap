@@ -128,7 +128,7 @@
   display: flex;
   flex-direction: column;
   gap: 9px;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
   will-change: transform;
 }
 
@@ -199,7 +199,9 @@
 .s-card-detail {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  /* Longer, ease-out (easeOutExpo): the bar moves fast at the start and
+     settles gently instead of snapping the neighbours down. */
+  transition: grid-template-rows 0.4s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .s-card.is-focus .s-card-detail {
