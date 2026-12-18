@@ -1614,6 +1614,14 @@ export default function CaptureOverlay() {
             onFinish={(png) => {
               // Fold the annotated result back into the selection image.
               pngBytes.current = png;
+              // Repaint the native frozen frame so the annotations stay visible
+              // now that the transparent webview no longer draws them.
+              void invoke("update_native_frame", {
+                label: getCurrentWebviewWindow().label,
+                png,
+              }).catch((error) => {
+                toast.error(`更新画面失败：${String(error)}`);
+              });
               setImageUrl((url) => {
                 if (url) URL.revokeObjectURL(url);
                 return URL.createObjectURL(

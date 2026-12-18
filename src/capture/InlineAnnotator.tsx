@@ -144,14 +144,32 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
 
-  // Export the current canvas — base image plus every annotation — as PNG.
+  // Export the current base image plus every annotation as PNG.
+  //
+  // React 19 unmounts child DOM nodes (detaching their refs) before running this
+  // component's effect cleanup, so canvasRef.current is already null here. The
+  // offscreen `base` (a manually created canvas, not React-managed) and the
+  // shapes array are still alive, so re-render them onto a fresh offscreen
+  // canvas instead of reading the detached on-screen one.
   const commit = useCallback(async (): Promise<
     Uint8Array<ArrayBuffer> | null
   > => {
-    const canvas = canvasRef.current;
-    if (!canvas || !baseRef.current) return null;
+    const base = baseRef.current;
+    if (!base) return null;
+    const output = document.createElement("canvas");
+    output.width = base.width;
+    output.height = base.height;
+    const ctx = output.getContext("2d");
+    if (!ctx) return null;
+    render(
+      ctx,
+      base,
+      shapesRef.current,
+      output.width,
+      output.height,
+    );
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/png"),
+      output.toBlob(resolve, "image/png"),
     );
     if (!blob) return null;
     return new Uint8Array(await blob.arrayBuffer());

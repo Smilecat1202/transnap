@@ -182,6 +182,42 @@ fn install_native_frame_layer(ns_window: *mut objc2_app_kit::NSWindow) {
     }
 }
 
+/// Rasterize a Core Graphics image into a native AppKit image that composites
+/// correctly inside an overlay window. A plain `initWithCGImage` produces an
+/// `NSCGImageSnapshotRep` that does not composite; the block-rasterized image
+/// does. Runs on the main thread; `logical_size` is the display size in points.
+#[cfg(target_os = "macos")]
+fn rasterized_ns_image(
+    cg: &objc2_core_graphics::CGImage,
+    logical_size: objc2_foundation::NSSize,
+) -> objc2::rc::Retained<objc2_app_kit::NSImage> {
+    use objc2_app_kit::NSImage;
+
+    // ScreenCaptureKit vends frames without an attached color space. Give the
+    // frame an sRGB color space so its colors are interpreted consistently.
+    // Retain the result as an owned image so it can move into the drawing block.
+    let srgb_name = unsafe { objc2_core_graphics::kCGColorSpaceSRGB };
+    let owned_cg = objc2_core_graphics::CGColorSpace::with_name(Some(srgb_name))
+        .and_then(|cs| objc2_core_graphics::CGImage::new_copy_with_color_space(Some(cg), Some(&cs)))
+        .or_else(|| objc2_core_graphics::CGImage::new_copy(Some(cg)))
+        .expect("retain a CGImage");
+
+    let width = logical_size.width;
+    let height = logical_size.height;
+    let block = block2::RcBlock::new(move |_dirty: objc2_core_foundation::CGRect| {
+        if let Some(graphics) = objc2_app_kit::NSGraphicsContext::currentContext() {
+            let context = graphics.CGContext();
+            let rect = objc2_core_foundation::CGRect::new(
+                objc2_core_foundation::CGPoint::new(0.0, 0.0),
+                objc2_core_foundation::CGSize::new(width, height),
+            );
+            objc2_core_graphics::CGContext::draw_image(Some(&context), rect, Some(&owned_cg));
+        }
+        objc2::runtime::Bool::new(true)
+    });
+    NSImage::imageWithSize_flipped_drawingHandler(logical_size, false, &block)
+}
+
 /// Replace the native frame view's image for one overlay window. Runs on the
 /// main thread; `logical_size` is the display size in points.
 #[cfg(target_os = "macos")]
@@ -190,8 +226,7 @@ fn update_native_frame_layer(
     cg_image: &screencapturekit::screenshot_manager::CGImage,
     logical_size: objc2_foundation::NSSize,
 ) {
-    use objc2_app_kit::{NSImage, NSUserInterfaceItemIdentification};
-
+    use objc2_app_kit::NSUserInterfaceItemIdentification;
     let Some(content) = ns_window.contentView() else {
         return;
     };
@@ -205,40 +240,51 @@ fn update_native_frame_layer(
 
     // The ScreenCaptureKit image is the same CGImageRef as the AppKit type.
     let native_cg = unsafe { &*(cg_image.as_ptr() as *const objc2_core_graphics::CGImage) };
-
-    // ScreenCaptureKit vends frames without an attached color space. Give the
-    // frame an sRGB color space so its colors are interpreted consistently.
-    // Retain the result as an owned image so it can move into the drawing block.
-    let srgb_name = unsafe { objc2_core_graphics::kCGColorSpaceSRGB };
-    let owned_cg = objc2_core_graphics::CGColorSpace::with_name(Some(srgb_name))
-        .and_then(|cs| {
-            objc2_core_graphics::CGImage::new_copy_with_color_space(Some(native_cg), Some(&cs))
-        })
-        .or_else(|| objc2_core_graphics::CGImage::new_copy(Some(native_cg)));
-    let Some(owned_cg) = owned_cg else {
-        return;
-    };
-
-    // Rasterize the CGImage into a native AppKit bitmap via a block-based
-    // image. A plain initWithCGImage produces an NSCGImageSnapshotRep that
-    // does not composite inside this overlay window; the rasterized image does.
-    let width = logical_size.width;
-    let height = logical_size.height;
-    let block = block2::RcBlock::new(move |_dirty: objc2_core_foundation::CGRect| {
-        if let Some(graphics) = objc2_app_kit::NSGraphicsContext::currentContext() {
-            let cg = graphics.CGContext();
-            let rect = objc2_core_foundation::CGRect::new(
-                objc2_core_foundation::CGPoint::new(0.0, 0.0),
-                objc2_core_foundation::CGSize::new(width, height),
-            );
-            objc2_core_graphics::CGContext::draw_image(Some(&cg), rect, Some(&owned_cg));
-        }
-        objc2::runtime::Bool::new(true)
-    });
-    let ns_image = NSImage::imageWithSize_flipped_drawingHandler(logical_size, false, &block);
+    let ns_image = rasterized_ns_image(native_cg, logical_size);
     if let Some(image_view) = frame_view.downcast_ref::<objc2_app_kit::NSImageView>() {
         image_view.setImage(Some(&ns_image));
     }
+}
+
+/// Decode an in-page PNG (the annotated result) and paint it into the native
+/// frame view so the selection keeps the annotations after the annotator leaves.
+#[cfg(target_os = "macos")]
+fn update_native_frame_from_png(
+    ns_window: &objc2_app_kit::NSWindow,
+    png: &[u8],
+) -> Result<(), String> {
+    use core::ffi::c_void;
+    use objc2::AnyThread;
+    use objc2_app_kit::{NSBitmapImageRep, NSUserInterfaceItemIdentification};
+    use objc2_foundation::NSData;
+
+    let Some(content) = ns_window.contentView() else {
+        return Ok(());
+    };
+    let Some(frame_view) = content.subviews().iter().find(|view| {
+        view.identifier()
+            .map(|id| id.to_string() == FRAME_VIEW_ID)
+            .unwrap_or(false)
+    }) else {
+        return Ok(());
+    };
+
+    let data = unsafe { NSData::dataWithBytes_length(png.as_ptr() as *const c_void, png.len()) };
+    let rep = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &data);
+    let Some(rep) = rep else {
+        return Err("decode annotated frame failed".into());
+    };
+    let Some(cg) = rep.CGImage() else {
+        return Err("read annotated frame image failed".into());
+    };
+
+    let bounds = content.bounds();
+    let logical_size = objc2_foundation::NSSize::new(bounds.size.width, bounds.size.height);
+    let ns_image = rasterized_ns_image(&cg, logical_size);
+    if let Some(image_view) = frame_view.downcast_ref::<objc2_app_kit::NSImageView>() {
+        image_view.setImage(Some(&ns_image));
+    }
+    Ok(())
 }
 
 /// Remove the native frame view's image so a hidden overlay never keeps the
@@ -560,6 +606,27 @@ fn copy_png_to_clipboard(png: Vec<u8>) -> Result<(), String> {
 #[tauri::command]
 fn recognize_text(png: Vec<u8>) -> Result<Vec<ocr::OcrBlock>, String> {
     ocr::recognize_text_png(&png)
+}
+
+/// Paint the annotated PNG back into one overlay's native frame view so the
+/// selection keeps its annotations after the inline annotator unmounts.
+#[tauri::command]
+fn update_native_frame(app: AppHandle, label: String, png: Vec<u8>) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(&label) else {
+        return Err("capture window missing".into());
+    };
+    window
+        .with_webview(move |webview| {
+            use objc2_app_kit::NSWindow;
+            let ns_window_ptr = webview.ns_window() as *mut NSWindow;
+            if let Some(ns_window) = unsafe { ns_window_ptr.as_ref() }
+                && let Err(error) = update_native_frame_from_png(ns_window, &png)
+            {
+                eprintln!("[transnap] update native frame failed: {error}");
+            }
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[derive(serde::Serialize)]
@@ -1471,6 +1538,7 @@ pub fn run() {
             copy_capture_png,
             copy_png_to_clipboard,
             recognize_text,
+            update_native_frame,
             translate_capture,
             get_settings,
             save_settings,
