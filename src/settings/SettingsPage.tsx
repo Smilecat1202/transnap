@@ -111,6 +111,12 @@ type AiPreset = {
 // users can still edit either field freely afterwards.
 const AI_PRESETS: AiPreset[] = [
   {
+    id: "agnes",
+    label: "Agnes",
+    baseUrl: "https://api.agnes-ai.cn/v1",
+    model: "agnes-3.0-flash",
+  },
+  {
     id: "deepseek",
     label: "DeepSeek",
     baseUrl: "https://api.deepseek.com/v1",
@@ -925,7 +931,7 @@ export default function SettingsPage() {
               <section className="form-card ai-card">
                 <h2>AI 服务</h2>
                 <p className="card-desc">
-                  接入任意 OpenAI 兼容接口，用于截图翻译。API Key 只存系统钥匙串，不写入文件。
+                  接入任意 OpenAI 兼容接口，用于截图翻译。API Key 经本地加密保存，读取不弹窗。
                 </p>
 
                 <div className="ai-presets">

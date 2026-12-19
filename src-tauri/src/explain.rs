@@ -58,7 +58,7 @@ pub async fn explain_capture(
     session_id: Option<String>,
 ) -> Result<String, String> {
     let mut settings = crate::config::load(&app);
-    settings.provider.api_key = crate::secrets::load_api_key();
+    settings.provider.api_key = crate::secrets::load_api_key(&app);
 
     let id = session_id.unwrap_or_else(new_session_id);
     let is_new = !app

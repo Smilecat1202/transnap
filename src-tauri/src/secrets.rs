@@ -1,119 +1,191 @@
-use keyring::Entry;
+//! Local encrypted credential vault.
+//!
+//! The OS keychain ties an entry to the calling binary's signature. Debug and
+//! ad-hoc signed builds get a new code signature on every recompile, which
+//! invalidates the keychain authorization and re-prompts for the login password
+//! (the same problem that drove the R162 redesign in the sibling app). Storing
+//! the provider API key in a local, file-system-protected vault removes that
+//! coupling entirely:
+//!
+//! - A 32-byte data encryption key (DEK) lives at `app_config_dir/dek.key`,
+//!   created once and protected with `0600` permissions.
+//! - The API key is sealed with AES-256-GCM using a fresh 12-byte nonce each
+//!   time. The envelope is standard Base64(`nonce ‖ ciphertext+tag`), written
+//!   atomically to `app_config_dir/api-key.vault`, also `0600`.
+//!
+//! Rebuilding the binary never changes these files, so reads never prompt.
+//! Writes go through a temp file plus rename, so a crash cannot leave a partial
+//! write. A missing or corrupt vault simply yields an empty key rather than
+//! panicking.
 
-const SERVICE: &str = "transnap";
-const ACCOUNT: &str = "provider-api-key";
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use rand::RngCore;
+use tauri::{AppHandle, Manager};
 
-/// Minimal credential backend. Abstracting the OS keychain lets the storage
-/// logic run against an in-memory backend in tests, so `cargo test` never
-/// triggers a keychain permission dialog (which is modal and blocks the run).
-trait CredentialStore {
-    fn get(&self) -> Option<String>;
-    fn set(&mut self, secret: &str);
-    fn delete(&mut self);
+const DEK_FILE: &str = "dek.key";
+const VAULT_FILE: &str = "api-key.vault";
+const NONCE_LEN: usize = 12;
+const TAG_LEN: usize = 16;
+
+fn config_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir)
 }
 
-/// Production backend backed by the OS credential store.
-struct KeychainStore {
-    entry: Entry,
-}
-
-impl CredentialStore for KeychainStore {
-    fn get(&self) -> Option<String> {
-        self.entry.get_password().ok()
+/// Load the DEK, generating and persisting a new random one on first use.
+fn load_or_create_dek(app: &AppHandle) -> Result<[u8; 32], String> {
+    let path = config_dir(app)?.join(DEK_FILE);
+    if let Ok(bytes) = std::fs::read(&path)
+        && bytes.len() == 32
+    {
+        let mut dek = [0u8; 32];
+        dek.copy_from_slice(&bytes);
+        return Ok(dek);
     }
 
-    fn set(&mut self, secret: &str) {
-        let _ = self.entry.set_password(secret);
+    let mut dek = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut dek);
+    write_atomic(&path, &dek)?;
+    Ok(dek)
+}
+
+/// Seal plaintext as Base64(`nonce ‖ ciphertext+tag`) under the given DEK.
+fn seal(dek: &[u8; 32], plaintext: &[u8]) -> Result<String, String> {
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(dek));
+    let mut nonce_bytes = [0u8; NONCE_LEN];
+    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce_bytes), plaintext)
+        .map_err(|error| format!("encryption failed: {error}"))?;
+    let mut out = Vec::with_capacity(NONCE_LEN + ciphertext.len());
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&ciphertext);
+    Ok(STANDARD.encode(out))
+}
+
+/// Open a Base64(`nonce ‖ ciphertext+tag`) envelope, verifying the GCM tag.
+fn open(dek: &[u8; 32], envelope: &str) -> Result<Vec<u8>, String> {
+    let raw = STANDARD
+        .decode(envelope.trim())
+        .map_err(|error| format!("invalid envelope encoding: {error}"))?;
+    if raw.len() < NONCE_LEN + TAG_LEN {
+        return Err("envelope too short".to_string());
     }
+    let (nonce_bytes, ciphertext) = raw.split_at(NONCE_LEN);
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(dek));
+    cipher
+        .decrypt(Nonce::from_slice(nonce_bytes), ciphertext)
+        .map_err(|_| "decryption failed (wrong key or corrupt data)".to_string())
+}
 
-    fn delete(&mut self) {
-        let _ = self.entry.delete_credential();
+/// Atomically write bytes to `path` via a temp file, restricting it to `0600`.
+fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).map_err(|error| format!("write failed: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
+            .map_err(|error| error.to_string())?;
     }
+    std::fs::rename(&tmp, path).map_err(|error| format!("rename failed: {error}"))
 }
 
-fn default_store() -> Result<KeychainStore, String> {
-    Entry::new(SERVICE, ACCOUNT)
-        .map(|entry| KeychainStore { entry })
-        .map_err(|error| error.to_string())
-}
-
-/// Shared storage logic: an empty key removes the entry, any other value
-/// stores it. Runs against the injected backend so it is fully testable.
-fn save_to_store(store: &mut impl CredentialStore, key: &str) {
-    if key.is_empty() {
-        store.delete();
-    } else {
-        store.set(key);
-    }
-}
-
-fn load_from_store(store: &impl CredentialStore) -> String {
-    store.get().unwrap_or_default()
-}
-
-/// Read the stored API key, returning an empty string when none exists.
-pub fn load_api_key() -> String {
-    match default_store() {
-        Ok(store) => load_from_store(&store),
+/// Read the stored API key, returning an empty string when none exists or the
+/// vault cannot be read.
+pub fn load_api_key(app: &AppHandle) -> String {
+    let Ok(dek) = load_or_create_dek(app) else {
+        return String::new();
+    };
+    let Ok(dir) = config_dir(app) else {
+        return String::new();
+    };
+    let Ok(envelope) = std::fs::read_to_string(dir.join(VAULT_FILE)) else {
+        return String::new();
+    };
+    match open(&dek, &envelope) {
+        Ok(bytes) => String::from_utf8(bytes).unwrap_or_default(),
         Err(_) => String::new(),
     }
 }
 
-/// Store the API key in the OS credential store. An empty key removes the
-/// existing entry (a missing entry is not an error).
-pub fn save_api_key(key: &str) -> Result<(), String> {
-    let mut store = default_store()?;
-    save_to_store(&mut store, key);
-    Ok(())
+/// Persist the API key. An empty value removes the vault entry; any other value
+/// is sealed and written.
+pub fn save_api_key(app: &AppHandle, key: &str) -> Result<(), String> {
+    let dir = config_dir(app)?;
+    let path = dir.join(VAULT_FILE);
+    if key.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return Ok(());
+    }
+    let dek = load_or_create_dek(app)?;
+    let envelope = seal(&dek, key.as_bytes())?;
+    write_atomic(&path, envelope.as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// In-memory backend used by tests. It never touches the OS keychain, so no
-    /// permission dialog appears and the test cannot block.
-    struct MemoryStore {
-        secret: Option<String>,
-    }
-
-    impl CredentialStore for MemoryStore {
-        fn get(&self) -> Option<String> {
-            self.secret.clone()
-        }
-
-        fn set(&mut self, secret: &str) {
-            self.secret = Some(secret.to_string());
-        }
-
-        fn delete(&mut self) {
-            self.secret = None;
-        }
+    #[test]
+    fn seal_open_roundtrip() {
+        let dek = [7u8; 32];
+        let plaintext = b"sk-secret-123456";
+        let envelope = seal(&dek, plaintext).unwrap();
+        assert!(!envelope.contains("sk-secret"));
+        let back = open(&dek, &envelope).unwrap();
+        assert_eq!(back, plaintext);
     }
 
     #[test]
-    fn credential_roundtrip_and_delete() {
-        let mut store = MemoryStore { secret: None };
-
-        save_to_store(&mut store, "transnap-test-secret-123");
-        assert_eq!(load_from_store(&store), "transnap-test-secret-123");
-
-        // Overwriting replaces the previous secret.
-        save_to_store(&mut store, "transnap-test-secret-456");
-        assert_eq!(load_from_store(&store), "transnap-test-secret-456");
-
-        // An empty key clears the entry.
-        save_to_store(&mut store, "");
-        assert_eq!(load_from_store(&store), "");
-
-        // Clearing an already-missing entry is a no-op, not an error.
-        save_to_store(&mut store, "");
-        assert_eq!(load_from_store(&store), "");
+    fn same_plaintext_seals_differently() {
+        let dek = [9u8; 32];
+        let a = seal(&dek, b"same").unwrap();
+        let b = seal(&dek, b"same").unwrap();
+        assert_ne!(a, b, "a random nonce must make envelopes differ");
     }
 
     #[test]
-    fn missing_secret_loads_as_empty() {
-        let store = MemoryStore { secret: None };
-        assert_eq!(load_from_store(&store), "");
+    fn wrong_dek_fails() {
+        let envelope = seal(&[1u8; 32], b"secret").unwrap();
+        assert!(open(&[2u8; 32], &envelope).is_err());
+    }
+
+    #[test]
+    fn tampered_envelope_fails() {
+        let dek = [3u8; 32];
+        let mut envelope = seal(&dek, b"secret").unwrap();
+        envelope.push_str("AA");
+        assert!(open(&dek, &envelope).is_err());
+    }
+
+    #[test]
+    fn malformed_envelope_fails() {
+        let dek = [4u8; 32];
+        assert!(open(&dek, "not base64!!!").is_err());
+        let short = STANDARD.encode([0u8; 10]);
+        assert!(open(&dek, &short).is_err());
+    }
+
+    #[test]
+    fn atomic_write_then_read_back() {
+        let path =
+            std::env::temp_dir().join(format!("transnap-vault-{}.vault", std::process::id()));
+        write_atomic(&path, b"persisted").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"persisted");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 }

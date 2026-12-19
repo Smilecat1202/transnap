@@ -767,7 +767,7 @@ struct TranslationResponse {
 #[tauri::command]
 async fn translate_capture(app: AppHandle, png: Vec<u8>) -> Result<TranslationResponse, String> {
     let mut settings = config::load(&app);
-    settings.provider.api_key = secrets::load_api_key();
+    settings.provider.api_key = secrets::load_api_key(&app);
 
     let emit_progress = |stage: &str, progress: u8| {
         let _ = app.emit(
@@ -1329,16 +1329,16 @@ fn target_languages() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Read the API key held in the OS credential store.
+/// Read the API key held in the local encrypted vault.
 #[tauri::command]
-fn get_api_key() -> String {
-    secrets::load_api_key()
+fn get_api_key(app: AppHandle) -> String {
+    secrets::load_api_key(&app)
 }
 
-/// Persist or clear the API key in the OS credential store.
+/// Persist or clear the API key in the local encrypted vault.
 #[tauri::command]
-fn save_api_key(api_key: String) -> Result<(), String> {
-    secrets::save_api_key(&api_key)
+fn save_api_key(app: AppHandle, api_key: String) -> Result<(), String> {
+    secrets::save_api_key(&app, &api_key)
 }
 
 /// Start background clipboard monitoring and persist the enabled state so the
