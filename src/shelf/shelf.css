@@ -312,151 +312,88 @@
   color: var(--tn-muted);
 }
 
-/* Favorite control: a frosted glass circle with a crisp vector star, not an
-   opaque tile. The translucent blur keeps the content underneath readable and
-   only appears once the card expands. */
-.s-fav {
+/* Favorite control: a frosted glass capsule that takes over the timestamp
+   slot in the card head. At rest the timestamp shows; on hover the timestamp
+   fades out and the capsule fades in over the same spot, so the layout never
+   shifts. One control for every card kind. */
+.s-fav-pill {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 28px;
-  height: 28px;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 24px;
+  min-width: 40px;
+  padding: 0 11px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: none;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--shelf-border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   color: var(--tn-muted);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.14);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
   transition:
     opacity 0.16s ease,
     background 0.16s ease,
     color 0.16s ease,
-    transform 0.16s ease;
-  z-index: 4;
-}
-
-.s-fav svg {
-  width: 15px;
-  height: 15px;
-  display: block;
-}
-
-.s-card.is-focus .s-fav {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.s-fav:hover {
-  background: rgba(255, 255, 255, 0.94);
-  color: var(--tn-accent);
-  transform: scale(1.07);
-}
-
-.s-fav:active {
-  transform: scale(0.92);
-}
-
-/* Pinned: the star fills in amber so the saved state reads at a glance. */
-.s-fav.is-pinned {
-  color: #f59e0b;
-}
-
-.s-fav.is-pinned:hover {
-  color: #d97706;
-}
-
-.s-fav:focus-visible {
-  outline: 2px solid var(--tn-accent);
-  outline-offset: 1px;
-}
-
-:root[data-theme="dark"] .s-fav {
-  background: rgba(36, 38, 46, 0.72);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-}
-
-:root[data-theme="dark"] .s-fav:hover {
-  background: rgba(48, 50, 58, 0.94);
-}
-
-:root[data-theme="dark"] .s-fav.is-pinned {
-  color: #fbbf24;
-}
-
-/* ---------- Head pin control (color cards only) ---------- */
-
-/* Overlaid on the timestamp slot in the head; hidden until the card is
-   hovered so the timestamp stays visible at rest. Transparent circle with a
-   vector star, matching the body control's visual language. */
-.s-fav-head {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--tn-muted);
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 0.16s ease,
-    background 0.16s ease,
-    color 0.16s ease;
+    border-color 0.16s ease;
   z-index: 3;
 }
 
-.s-fav-head svg {
-  width: 15px;
-  height: 15px;
+.s-fav-pill svg {
+  width: 14px;
+  height: 14px;
   display: block;
 }
 
-.s-fav-head:hover {
-  background: var(--shelf-detail);
-  color: var(--tn-accent);
+/* Hovering the capsule fills it with the accent color for a clear affordance. */
+.s-fav-pill:hover {
+  background: var(--tn-accent);
+  border-color: transparent;
+  color: #fff;
 }
 
-.s-fav-head.is-pinned {
+/* Saved cards show an amber star when the capsule appears. */
+.s-fav-pill.is-pinned {
   color: #f59e0b;
 }
 
-.s-fav-head.is-pinned:hover {
-  color: #d97706;
+.s-fav-pill.is-pinned:hover {
+  color: #fff;
 }
 
-.s-fav-head:focus-visible {
+.s-fav-pill:focus-visible {
   outline: 2px solid var(--tn-accent);
   outline-offset: 1px;
 }
 
-:root[data-theme="dark"] .s-fav-head.is-pinned {
+:root[data-theme="dark"] .s-fav-pill {
+  background: rgba(36, 38, 46, 0.82);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme="dark"] .s-fav-pill.is-pinned {
   color: #fbbf24;
 }
 
-/* On a color card, swap the timestamp for the star while hovered. */
-.s-card.is-color .s-card-time {
+/* ---------- Timestamp / capsule swap (all cards) ---------- */
+
+/* On hover the timestamp fades out and the favorite capsule fades in over the
+   same slot, for every card kind. */
+.s-card-time {
   transition: opacity 0.15s ease;
 }
 
-.s-card.is-color.is-focus .s-card-time {
+.s-card.is-focus .s-card-time {
   opacity: 0;
 }
 
-.s-card.is-color.is-focus .s-fav-head {
+.s-card.is-focus .s-fav-pill {
   opacity: 1;
   pointer-events: auto;
 }
@@ -482,12 +419,12 @@
 
 /* ---------- Pin feedback bubble (anchored beside the star) ---------- */
 
-/* Sits immediately to the left of the star button so the confirmation is
+/* Sits immediately to the left of the head capsule so the confirmation is
    right where the user clicked, instead of at the bottom of the panel. */
 .s-pin-tip {
   position: absolute;
-  right: 38px;
-  top: 42px;
+  right: 54px;
+  top: 6px;
   z-index: 6;
   padding: 4px 10px;
   border-radius: 999px;
@@ -506,13 +443,8 @@
   background: var(--tn-accent);
 }
 
-/* Color cards keep the star in the head, so align the bubble there. */
-.is-color .s-pin-tip {
-  top: 6px;
-}
-
 :root[data-theme="dark"] .s-pin-tip.is-off {
-  background: rgba(226, 232, 240, 0.92);
+  background: rgba(226, 232, 42, 0.92);
   color: #0f172a;
 }
 

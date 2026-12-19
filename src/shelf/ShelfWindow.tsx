@@ -525,20 +525,18 @@ export default function ShelfWindow() {
                   >
                     {relativeTime(item.createdAt)}
                   </span>
-                  {/* Color cards never expand, so their pin control lives in
-                      the head and swaps in for the timestamp on hover. Other
-                      cards keep their pin control inside the expanding body. */}
-                  {color && (
-                    <button
-                      type="button"
-                      className={`s-fav-head ${item.pinned ? "is-pinned" : ""}`}
-                      onClick={(event) => togglePin(event, item)}
-                      title={item.pinned ? "取消收藏" : "收藏（不过期）"}
-                      aria-label="收藏"
-                    >
-                      <StarIcon filled={item.pinned} />
-                    </button>
-                  )}
+                  {/* The pin control occupies the timestamp slot in every
+                      card head: on hover the timestamp fades out and this
+                      capsule fades in over the same spot. */}
+                  <button
+                    type="button"
+                    className={`s-fav-pill ${item.pinned ? "is-pinned" : ""}`}
+                    onClick={(event) => togglePin(event, item)}
+                    title={item.pinned ? "取消收藏" : "收藏（不过期）"}
+                    aria-label="收藏"
+                  >
+                    <StarIcon filled={item.pinned} />
+                  </button>
                 </div>
 
                 {/* One body per card. The same element shows the compact
@@ -561,15 +559,6 @@ export default function ShelfWindow() {
                         {item.text ?? item.ocrText ?? ""}
                       </p>
                     )}
-
-                    <button
-                      className={`s-fav ${item.pinned ? "is-pinned" : ""}`}
-                      onClick={(event) => togglePin(event, item)}
-                      title={item.pinned ? "取消收藏" : "收藏（不过期）"}
-                      aria-label="收藏"
-                    >
-                      <StarIcon filled={item.pinned} />
-                    </button>
                   </div>
                 )}
 
