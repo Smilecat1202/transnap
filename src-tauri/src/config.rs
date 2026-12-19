@@ -157,6 +157,17 @@ pub struct AppSettings {
     pub translation_temperature: f64,
     /// Free-form extra rules appended to the translation system prompt.
     pub translation_instructions: String,
+    /// What happens automatically once a region is picked: `"manual"` keeps the
+    /// toolbar open; `"copy"`, `"quickSave"` and `"pin"` run that action at once.
+    pub capture_default_action: String,
+    /// Play the system shutter sound when a capture is finalized (copy/save/pin).
+    pub capture_shutter_sound: bool,
+    /// Keep window drop shadows in window captures where the OS supports it.
+    pub capture_keep_shadow: bool,
+    /// Last annotation tool, restored on the next capture.
+    pub last_annotation_tool: String,
+    /// Whether the last annotation tool should be restored on the next capture.
+    pub remember_annotation_tool: bool,
 }
 
 impl AppSettings {
@@ -190,6 +201,13 @@ impl Default for AppSettings {
             translation_domain: "general".to_string(),
             translation_temperature: 0.2,
             translation_instructions: String::new(),
+            // Stay on the toolbar and stay silent by default so existing
+            // behaviour does not change; shadow keeping is the modern default.
+            capture_default_action: "manual".to_string(),
+            capture_shutter_sound: false,
+            capture_keep_shadow: true,
+            last_annotation_tool: "rect".to_string(),
+            remember_annotation_tool: false,
         }
     }
 }

@@ -48,6 +48,27 @@ pub fn screen_capture_access_granted() -> bool {
     true
 }
 
+/// Play the system shutter sound used by the native screenshot tool. Best
+/// effort: a missing file or an unavailable decoder is silently ignored.
+#[cfg(target_os = "macos")]
+pub fn play_shutter_sound() {
+    use objc2::AnyThread;
+    use objc2_app_kit::NSSound;
+    use objc2_foundation::NSString;
+
+    let path = NSString::from_str(
+        "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Shutter.aif",
+    );
+    let Some(sound) = NSSound::initWithContentsOfFile_byReference(NSSound::alloc(), &path, true)
+    else {
+        return;
+    };
+    sound.play();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn play_shutter_sound() {}
+
 /// Check (and on macOS explicitly request) screen capture permission.
 ///
 /// xcap only performs a preflight check internally, so without an explicit
@@ -179,8 +200,9 @@ fn monitor_meta(monitor: &Monitor, index: usize) -> Result<ScreenMeta, String> {
 #[cfg(target_os = "macos")]
 pub fn capture_with_screencapturekit(
     preserved_window_ids: &[u32],
+    keep_shadow: bool,
 ) -> Result<Vec<RawScreen>, String> {
-    capture_screencapturekit_impl(preserved_window_ids)
+    capture_screencapturekit_impl(preserved_window_ids, keep_shadow)
 }
 
 /// xcap/CGWindowList grab. Used on non-macOS platforms and as the macOS
@@ -244,7 +266,10 @@ fn is_macos_26_or_later() -> bool {
 /// frozen frame keeps each window's drop shadow pixel-for-pixel. The legacy
 /// `capture_image` path remains for macOS 14/15, where that API is unavailable.
 #[cfg(target_os = "macos")]
-fn capture_screencapturekit_impl(preserved_window_ids: &[u32]) -> Result<Vec<RawScreen>, String> {
+fn capture_screencapturekit_impl(
+    preserved_window_ids: &[u32],
+    keep_shadow: bool,
+) -> Result<Vec<RawScreen>, String> {
     use screencapturekit::screenshot_manager::{
         CGImageExt, SCScreenshotConfiguration, SCScreenshotManager,
     };
@@ -253,7 +278,9 @@ fn capture_screencapturekit_impl(preserved_window_ids: &[u32]) -> Result<Vec<Raw
         configuration::SCStreamConfiguration, content_filter::SCContentFilter,
     };
 
-    let keep_shadows = is_macos_26_or_later();
+    // The modern shadow-preserving API exists only on macOS 26+, and the user
+    // can switch the behaviour off, so both conditions must hold.
+    let keep_shadows = keep_shadow && is_macos_26_or_later();
 
     let monitors = Monitor::all().map_err(|e| e.to_string())?;
 

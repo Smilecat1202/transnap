@@ -51,7 +51,11 @@ fn activate_app() {
         let app = NSApplication::sharedApplication(mtm);
         // A background daemon may still be an accessory app; make it regular.
         let _ = app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
-        app.activate();
+        // On macOS 27 the modern `-activate` no longer brings a background/menu-bar
+        // app to the front: isActive stays false and its windows never render. The
+        // cooperative flag is the only reliable activation path there.
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
     }
 }
 
@@ -73,7 +77,8 @@ fn set_activation_policy(regular: bool) {
     };
     let _ = ns_app.setActivationPolicy(policy);
     if regular {
-        ns_app.activate();
+        #[allow(deprecated)]
+        ns_app.activateIgnoringOtherApps(true);
     }
 }
 
@@ -1289,6 +1294,13 @@ fn save_settings(app: AppHandle, settings: config::AppSettings) -> Result<(), St
     config::save(&app, &settings)
 }
 
+/// Play the native shutter sound. The frontend only calls this when the user
+/// has enabled the shutter-sound preference.
+#[tauri::command]
+fn play_shutter_sound() {
+    capture::play_shutter_sound()
+}
+
 /// Apply the native window appearance from the frontend theme preference.
 #[tauri::command]
 fn set_native_theme(app: AppHandle, theme: String) -> Result<(), String> {
@@ -1881,6 +1893,7 @@ pub fn run() {
             translate_capture,
             get_settings,
             save_settings,
+            play_shutter_sound,
             permission_status,
             target_languages,
             ai_presets,
@@ -2229,7 +2242,7 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
 
         #[cfg(target_os = "macos")]
         window.with_webview(|webview| {
-            use objc2_app_kit::{NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior};
+            use objc2_app_kit::{NSFloatingWindowLevel, NSWindow, NSWindowCollectionBehavior};
             unsafe {
                 let ns_window_ptr = webview.ns_window() as *mut NSWindow;
                 // Allow this borderless overlay to become key so the WebView gets
@@ -2239,7 +2252,7 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
                 install_native_frame_layer(ns_window_ptr);
                 let ns_window = &*ns_window_ptr;
                 // Above the menu bar and Dock so the overlay covers everything.
-                ns_window.setLevel(NSScreenSaverWindowLevel);
+                ns_window.setLevel(NSFloatingWindowLevel);
                 ns_window.setCollectionBehavior(
                     NSWindowCollectionBehavior::CanJoinAllSpaces
                         | NSWindowCollectionBehavior::Stationary
@@ -2453,7 +2466,8 @@ pub(crate) fn start_capture(app: &AppHandle) {
                 // Keep the open shelf and a visible settings window inside the
                 // frozen frame (G61/G73).
                 let preserved = preserved_window_ids(&handle);
-                match capture::capture_with_screencapturekit(&preserved) {
+                let keep_shadow = config::load(&handle).capture_keep_shadow;
+                match capture::capture_with_screencapturekit(&preserved, keep_shadow) {
                     Ok(screens) => Ok(screens),
                     Err(error) => {
                         eprintln!("[transnap] ScreenCaptureKit failed, xcap fallback: {error}");
@@ -2578,21 +2592,17 @@ fn present_capture_overlays(
         for (index, cg_image, size) in &frames {
             let label = format!("capture-{index}");
             let Some(window) = windows.get(label.as_str()) else {
-                eprintln!("[transnap] present: missing window {label}");
                 continue;
             };
             // Clone the retained frame so the 'static webview closure owns it.
             let frame_image = cg_image.clone();
             let frame_size = *size;
-            let result = window.with_webview(move |webview| {
+            let _ = window.with_webview(move |webview| {
                 let ns_window_ptr = webview.ns_window() as *mut NSWindow;
                 if let Some(ns_window) = unsafe { ns_window_ptr.as_ref() } {
                     update_native_frame_layer(ns_window, &frame_image, frame_size);
                 }
             });
-            if result.is_err() {
-                eprintln!("[transnap] present: frame load {label} ok={result:?}");
-            }
         }
 
         // 2) Re-anchor and order the windows in, animation disabled.
@@ -2612,7 +2622,7 @@ fn present_capture_overlays(
                     monitor_y as f64,
                 ));
             }
-            let result = window.with_webview(|webview| {
+            let _ = window.with_webview(|webview| {
                 let ns_window_ptr = webview.ns_window() as *mut NSWindow;
                 if let Some(ns_window) = unsafe { ns_window_ptr.as_ref() } {
                     ns_window.setAnimationBehavior(NSWindowAnimationBehavior::None);
@@ -2620,9 +2630,6 @@ fn present_capture_overlays(
                     ns_window.makeKeyAndOrderFront(None);
                 }
             });
-            if result.is_err() {
-                eprintln!("[transnap] present: order-in {label} ok={result:?}");
-            }
         }
 
         set_crosshair_cursor(&handle);

@@ -896,11 +896,80 @@ export default function SettingsPage() {
 
                 {tab === "capture" && (
                   <div className="card-stack">
-                    <section className="form-card empty-state-card">
-                      <h2>截图行为</h2>
+                    <section className="form-card">
+                      <h2>完成动作</h2>
                       <p className="card-desc">
-                        截屏快捷键已移至「快捷键」页，更多截图行为设置将在后续版本提供
+                        框选松手后自动执行，选择「手动选择」则保留工具栏
                       </p>
+                      <div
+                        className="segmented"
+                        role="group"
+                        aria-label="截图完成默认动作"
+                      >
+                        {(
+                          [
+                            { key: "manual", label: "手动选择" },
+                            { key: "copy", label: "复制" },
+                            { key: "quickSave", label: "保存" },
+                            { key: "pin", label: "贴图" },
+                          ] as { key: string; label: string }[]
+                        ).map((option) => (
+                          <button
+                            key={option.key}
+                            type="button"
+                            className={
+                              (settings.captureDefaultAction || "manual") ===
+                              option.key
+                                ? "active"
+                                : ""
+                            }
+                            onClick={() =>
+                              patch({ captureDefaultAction: option.key })
+                            }
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+
+                    <section className="form-card">
+                      <h2>截图偏好</h2>
+                      <label className="toggle-row">
+                        <span>快门音效</span>
+                        <input
+                          type="checkbox"
+                          checked={settings.captureShutterSound}
+                          onChange={(event) =>
+                            patch({ captureShutterSound: event.target.checked })
+                          }
+                        />
+                      </label>
+                      <label className="toggle-row">
+                        <span>窗口截图保留阴影</span>
+                        <input
+                          type="checkbox"
+                          checked={settings.captureKeepShadow}
+                          onChange={(event) =>
+                            patch({ captureKeepShadow: event.target.checked })
+                          }
+                        />
+                      </label>
+                      <p className="field-hint">
+                        旧版系统可能不支持保留窗口阴影
+                      </p>
+                      <label className="toggle-row">
+                        <span>记住上次标注工具</span>
+                        <input
+                          type="checkbox"
+                          checked={settings.rememberAnnotationTool}
+                          onChange={(event) =>
+                            patch({
+                              rememberAnnotationTool: event.target.checked,
+                            })
+                          }
+                        />
+                      </label>
                     </section>
                   </div>
                 )}

@@ -15,7 +15,7 @@ import Tooltip from "../components/Tooltip";
 import InlineAnnotator from "./InlineAnnotator";
 import type { InlineAnnotatorHandle } from "./InlineAnnotator";
 import ErrorBoundary from "./ErrorBoundary";
-import type { OcrBlock } from "./types";
+import type { AppSettings, OcrBlock } from "./types";
 import type { Tool } from "./annotate";
 import {
   hitTest,
@@ -199,6 +199,13 @@ export default function CaptureOverlay() {
   // State (not a ref): switching tools while already in the annotate phase must
   // re-render and push the new tool into InlineAnnotator; a ref would not.
   const [annotateTool, setAnnotateTool] = useState<Tool>("rect");
+  // Loaded once on mount so the overlay can honour default action, shutter
+  // sound and annotation-tool memory. A ref is enough because nothing in the
+  // overlay renders these values directly.
+  const settingsRef = useRef<AppSettings | null>(null);
+  // Set only when a fresh region is picked (drag release or single-click window),
+  // so returning from OCR/annotate does not retrigger the default action.
+  const autoActionRef = useRef(false);
   // Primary toolbar is conditionally rendered, so a one-shot mount effect would
   // run before the element exists and never measure it. A callback ref fires when
   // the node actually mounts and keeps a ResizeObserver alive for later resizes.
@@ -300,6 +307,34 @@ export default function CaptureOverlay() {
     setMagnifier(null);
   }, []);
 
+  // Re-read persisted settings without touching the in-session annotation
+  // tool, so changes made in the Settings window apply to the next capture.
+  const refreshSettings = useCallback(() => {
+    invoke<AppSettings>("get_settings")
+      .then((loaded) => {
+        // Keep the live annotation-tool field; only the disk copy owns it.
+        settingsRef.current = loaded;
+      })
+      .catch(() => undefined);
+  }, []);
+
+  // Load persisted settings once and restore the remembered annotation tool.
+  useEffect(() => {
+    let cancelled = false;
+    invoke<AppSettings>("get_settings")
+      .then((loaded) => {
+        if (cancelled) return;
+        settingsRef.current = loaded;
+        if (loaded.rememberAnnotationTool) {
+          setAnnotateTool(loaded.lastAnnotationTool as Tool);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Overlay windows are created once and kept hidden; frames only exist after a
   // hotkey. Load on mount and reload whenever a fresh session opens, instead of
   // erroring on the first frame-less attempt.
@@ -361,6 +396,7 @@ export default function CaptureOverlay() {
     void loadFrame();
 
     const readyPromise = listen("capture-ready", () => {
+      refreshSettings();
       void loadFrame();
     });
     const dismissPromise = listen("capture-dismiss", () => {
@@ -389,7 +425,7 @@ export default function CaptureOverlay() {
       void readyPromise.then((unlisten) => unlisten());
       void dismissPromise.then((unlisten) => unlisten());
     };
-  }, [hideMagnifier]);
+  }, [hideMagnifier, refreshSettings]);
 
   // Paint the cached frame once the canvas is mounted and sized. It does not
   // exist during the loading phase, so drawing happens after React commits.
@@ -949,6 +985,7 @@ export default function CaptureOverlay() {
             URL.createObjectURL(new Blob([png], { type: "image/png" })),
           );
           setDetectedRect(null);
+          autoActionRef.current = true;
           setPhase("selected");
         } catch (error) {
           if (seq === encodeSeq.current)
@@ -981,6 +1018,7 @@ export default function CaptureOverlay() {
       );
       // No automatic persistence: the item is recorded only when the user
       // actually copies or saves the final selection.
+      autoActionRef.current = true;
       setPhase("selected");
     } catch (error) {
       if (seq === encodeSeq.current)
@@ -1036,9 +1074,21 @@ export default function CaptureOverlay() {
     [applyCommittedPng],
   );
 
+  // Record the chosen annotation tool so it can be restored later. We always
+  // record it even when memory is off, so turning the preference on has an
+  // immediate history to use.
+  const persistAnnotationTool = useCallback((tool: Tool) => {
+    const current = settingsRef.current;
+    if (!current) return;
+    const updated = { ...current, lastAnnotationTool: tool };
+    settingsRef.current = updated;
+    invoke("save_settings", { settings: updated }).catch(() => undefined);
+  }, []);
+
   const openAnnotate = (tool: Tool) => {
     annotateFlushedRef.current = false;
     setAnnotateTool(tool);
+    persistAnnotationTool(tool);
     setPhase("annotate");
   };
 
@@ -1153,6 +1203,14 @@ export default function CaptureOverlay() {
 
   // Flush any in-progress annotations into pngBytes before a final action.
   // Outside the annotate phase the handle is null and this is a no-op.
+  // Fire the native shutter sound when the user has enabled it. The preference
+  // gate lives here so the backend command stays a dumb "play now" primitive.
+  const playShutter = useCallback(() => {
+    if (settingsRef.current?.captureShutterSound) {
+      invoke("play_shutter_sound").catch(() => undefined);
+    }
+  }, []);
+
   const commitAnnotations = useCallback(async () => {
     if (annotateFlushedRef.current) return;
     const png = await annotatorRef.current?.commit();
@@ -1164,18 +1222,21 @@ export default function CaptureOverlay() {
 
   const handleCopy = useCallback(async () => {
     await commitAnnotations();
-    if (!pngBytes.current) return;
+    if (!pngBytes.current) {
+      return;
+    }
     try {
       // The whole payload is the byte stream (octet-stream); the backend writes
       // the clipboard and records history in the background, so we can close as
       // soon as the clipboard write resolves.
       await invoke("copy_capture_png", pngBytes.current);
+      playShutter();
       finish();
     } catch (error) {
       // Keep the overlay open and surface the failure so the user can retry.
       toast.error(`复制失败：${String(error)}`);
     }
-  }, [commitAnnotations, finish]);
+  }, [commitAnnotations, finish, playShutter]);
 
   // Copy the recognized OCR text. Declared before the keyboard effect so Enter
   // in the OCR result can call it.
@@ -1213,12 +1274,13 @@ export default function CaptureOverlay() {
         width: rect.width,
         height: rect.height,
       });
+      playShutter();
       finish();
     } catch (error) {
       // Keep the overlay open and report why pinning failed.
       toast.error(`贴图失败：${String(error)}`);
     }
-  }, [commitAnnotations, rect, meta, finish]);
+  }, [commitAnnotations, rect, meta, finish, playShutter]);
 
   // Pin the picked colour as a swatch card (block + hex) instead of only
   // copying the hex string. The card is offset from the hotspot so it does not
@@ -1561,11 +1623,34 @@ export default function CaptureOverlay() {
       });
       // Record the final image the user actually saved.
       invoke("add_image_item", { png }).catch(() => undefined);
+      playShutter();
     } catch (error) {
       // The backend keeps the overlay open on a write failure.
       toast.error(`保存失败：${String(error)}`);
     }
-  }, [commitAnnotations]);
+  }, [commitAnnotations, playShutter]);
+
+  // Run the configured default action once a fresh region reaches the toolbar.
+  // The autoActionRef gate means this never fires when returning from OCR,
+  // translation or annotation back to the same selection.
+  useEffect(() => {
+    if (phase !== "selected" || !autoActionRef.current) return;
+    autoActionRef.current = false;
+    const action = settingsRef.current?.captureDefaultAction ?? "manual";
+    switch (action) {
+      case "copy":
+        handleCopy();
+        break;
+      case "quickSave":
+        handleSave();
+        break;
+      case "pin":
+        handlePin();
+        break;
+      default:
+        break;
+    }
+  }, [phase, handleCopy, handleSave, handlePin]);
 
   // Extract text from the current selection using native on-device OCR.
   const handleExtractText = useCallback(async () => {

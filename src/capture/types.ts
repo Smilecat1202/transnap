@@ -34,6 +34,11 @@ export interface AppSettings {
   shelfEdgeOrigin: number;
   shelfEdgeThickness: number;
   disabledTools: string[];
+  captureDefaultAction: string;
+  captureShutterSound: boolean;
+  captureKeepShadow: boolean;
+  lastAnnotationTool: string;
+  rememberAnnotationTool: boolean;
 }
 
 export interface OcrBlock {

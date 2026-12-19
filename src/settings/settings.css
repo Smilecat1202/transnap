@@ -473,6 +473,13 @@ body {
   transform: translateX(16px);
 }
 
+.field-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--tn-muted);
+}
+
 /* Range slider */
 
 .range-row {
