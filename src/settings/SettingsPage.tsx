@@ -13,6 +13,7 @@ import "./settings.css";
 
 type TabKey =
   | "general"
+  | "shortcuts"
   | "toolbox"
   | "capture"
   | "clipboard"
@@ -38,6 +39,14 @@ function Icon({ name }: { name: TabKey }) {
       <svg {...common}>
         <circle cx="12" cy="12" r="3" />
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+    );
+  }
+  if (name === "shortcuts") {
+    return (
+      <svg {...common}>
+        <rect x="2.5" y="6" width="19" height="12" rx="2" />
+        <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
       </svg>
     );
   }
@@ -104,6 +113,7 @@ function Icon({ name }: { name: TabKey }) {
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "general", label: "通用" },
+  { key: "shortcuts", label: "快捷键" },
   { key: "toolbox", label: "工具箱" },
   { key: "capture", label: "截图" },
   { key: "clipboard", label: "剪贴板" },
@@ -790,6 +800,59 @@ export default function SettingsPage() {
                   </div>
                 )}
 
+                {tab === "shortcuts" && (
+                  <div className="card-stack">
+                    <section className="form-card">
+                      <h2>全局快捷键</h2>
+                      <p className="card-desc">
+                        集中管理所有全局热键，按下组合键即触发对应功能；若按下无反应，通常是与其他应用的快捷键冲突
+                      </p>
+
+                      <div className="shortcut-group">
+                        <div className="shortcut-group-head">
+                          <span className="shortcut-group-title">截屏</span>
+                          <span className="shortcut-group-desc">
+                            框选屏幕，松手即可复制、标注或保存
+                          </span>
+                        </div>
+                        <ShortcutRecorder
+                          current={settings.captureShortcut}
+                          onChange={changeCaptureShortcut}
+                        />
+                      </div>
+
+                      <div className="shortcut-group">
+                        <div className="shortcut-group-head">
+                          <span className="shortcut-group-title">历史搜索</span>
+                          <span className="shortcut-group-desc">
+                            唤起历史，查找复制过的内容
+                          </span>
+                        </div>
+                        <ShortcutRecorder
+                          current={settings.historyShortcut}
+                          onChange={changeHistoryShortcut}
+                        />
+                      </div>
+
+                      <div className="shortcut-group">
+                        <div className="shortcut-group-head">
+                          <span className="shortcut-group-title">
+                            纯文本粘贴
+                          </span>
+                          <span className="shortcut-group-desc">
+                            剥离字体、颜色和表格样式，粘贴干净文本
+                          </span>
+                        </div>
+                        <ShortcutRecorder
+                          current={settings.plainTextShortcut}
+                          onChange={changePlainTextShortcut}
+                          disabled={!settings.plainTextEnabled}
+                        />
+                      </div>
+                    </section>
+                  </div>
+                )}
+
                 {tab === "toolbox" && (
                   <div className="toolbox-grid">
                     {TOOLBOX.map((entry) => {
@@ -843,36 +906,18 @@ export default function SettingsPage() {
                 )}
 
                 {tab === "capture" && (
-              <div className="card-stack">
-                <section className="form-card">
-                  <h2>截屏快捷键</h2>
-                  <p className="card-desc">
-                    按下后框选屏幕，松手即可复制、标注或保存
-                  </p>
-                  <ShortcutRecorder
-                    current={settings.captureShortcut}
-                    onChange={changeCaptureShortcut}
-                  />
-                  <p className="card-desc">
-                    若按下无反应，通常是与其他应用的快捷键冲突，更换组合键即可
-                  </p>
-                </section>
-              </div>
-            )}
+                  <div className="card-stack">
+                    <section className="form-card empty-state-card">
+                      <h2>截图行为</h2>
+                      <p className="card-desc">
+                        截屏快捷键已移至「快捷键」页，更多截图行为设置将在后续版本提供
+                      </p>
+                    </section>
+                  </div>
+                )}
 
             {tab === "clipboard" && (
               <div className="card-stack">
-                <section className="form-card">
-                  <h2>历史搜索快捷键</h2>
-                  <p className="card-desc">
-                    按下后唤起历史，查找复制过的内容
-                  </p>
-                  <ShortcutRecorder
-                    current={settings.historyShortcut}
-                    onChange={changeHistoryShortcut}
-                  />
-                </section>
-
                 <section className="form-card">
                   <h2>纯文本粘贴</h2>
                   <p className="card-desc">
@@ -888,11 +933,6 @@ export default function SettingsPage() {
                       }
                     />
                   </label>
-                  <ShortcutRecorder
-                    current={settings.plainTextShortcut}
-                    onChange={changePlainTextShortcut}
-                    disabled={!settings.plainTextEnabled}
-                  />
                 </section>
 
                 <section className="form-card">

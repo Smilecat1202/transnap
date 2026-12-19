@@ -387,6 +387,35 @@ body {
   color: var(--tn-muted);
 }
 
+/* Grouped shortcut rows inside the dedicated Shortcuts tab */
+
+.shortcut-group {
+  padding: 16px 0;
+  border-top: 1px solid var(--card-border);
+}
+
+.shortcut-group:first-of-type {
+  border-top: none;
+  padding-top: 4px;
+}
+
+.shortcut-group-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 12px;
+}
+
+.shortcut-group-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.shortcut-group-desc {
+  font-size: 12px;
+  color: var(--tn-muted);
+}
+
 /* Toggles — iOS-style glass switches */
 
 .toggle-row {
