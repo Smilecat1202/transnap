@@ -244,12 +244,15 @@ body {
 }
 
 /* Centre crosshair marking the exact target pixel */
+/* Centre reticle marking the exact sampled pixel. A short, bold cross (not
+   full-width hairlines that blend into the pixel-grid edges) with difference
+   blending so it stays visible on both light and dark samples. */
 .magnifier-cross {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 100%;
-  height: 100%;
+  width: 0;
+  height: 0;
   pointer-events: none;
 }
 
@@ -257,23 +260,25 @@ body {
 .magnifier-cross::after {
   content: "";
   position: absolute;
-  background: #3b82f6;
+  background: #ffffff;
+  mix-blend-mode: difference;
+  border-radius: 1px;
 }
 
 .magnifier-cross::before {
-  left: 0;
-  top: 50%;
-  width: 100%;
-  height: 1px;
-  transform: translateY(-0.5px);
+  /* horizontal arm */
+  left: -13px;
+  top: -1px;
+  width: 26px;
+  height: 2px;
 }
 
 .magnifier-cross::after {
-  left: 50%;
-  top: 0;
-  width: 1px;
-  height: 100%;
-  transform: translateX(-0.5px);
+  /* vertical arm */
+  left: -1px;
+  top: -13px;
+  width: 2px;
+  height: 26px;
 }
 
 .picking-tip {
