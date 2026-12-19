@@ -87,6 +87,18 @@ type Phase =
   | "translate"
   | "translate-result";
 
+/// Modal result/busy panels that own the pointer while open. The canvas must
+/// ignore every pointer event in these phases: otherwise the pointerdown that
+/// closes an OCR/translation panel bubbles into the canvas and starts a fresh
+/// selection (which a no-drag release then resolves to the whole screen),
+/// clobbering the region the user actually had.
+const PANEL_PHASES: ReadonlySet<Phase> = new Set([
+  "ocr",
+  "ocr-result",
+  "translate",
+  "translate-result",
+]);
+
 interface LogicalRect {
   x: number;
   y: number;
@@ -686,6 +698,9 @@ export default function CaptureOverlay() {
     // The inline annotator owns every pointer event while it is open; letting
     // these bubble through would tear the annotator down and reset the selection.
     if (phase === "annotate") return;
+    // OCR/translation panels are modal: their buttons handle the press, and the
+    // canvas must not start a new selection from the bubbling pointerdown.
+    if (PANEL_PHASES.has(phase)) return;
     // Route every subsequent pointer event, including a release outside the
     // window, back to this element so the drag can never get stuck.
     event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -769,6 +784,8 @@ export default function CaptureOverlay() {
   const handlePointerMove = (event: ReactPointerEvent) => {
     if (!meta) return;
     if (phase === "annotate") return;
+    // Modal panels own pointer movement; never run selection/drag logic.
+    if (PANEL_PHASES.has(phase)) return;
     lastPointerRef.current = { x: event.clientX, y: event.clientY };
     const bounds = { width: meta.logicalWidth, height: meta.logicalHeight };
 
@@ -874,6 +891,8 @@ export default function CaptureOverlay() {
   const handlePointerUp = async (event: ReactPointerEvent) => {
     if (!meta) return;
     if (phase === "annotate") return;
+    // Ignore releases that belong to a modal OCR/translation panel.
+    if (PANEL_PHASES.has(phase)) return;
     hideMagnifier();
 
     // Measuring: finish the drag but keep the ruler on screen for reading.
