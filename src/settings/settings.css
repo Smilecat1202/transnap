@@ -1174,3 +1174,60 @@ body {
 .model-custom input:focus {
   border-color: var(--tn-accent);
 }
+
+/* Permission status */
+
+.perm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.perm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--menu-input-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-control);
+}
+
+.perm-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.perm-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.perm-use {
+  font-size: 12px;
+  color: var(--tn-muted);
+}
+
+.perm-badge {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.perm-badge.ok {
+  color: #1f9e6b;
+  background: rgba(31, 158, 107, 0.14);
+}
+
+.perm-badge.missing {
+  color: #fff;
+  background: var(--tn-accent);
+  border: none;
+  cursor: pointer;
+}

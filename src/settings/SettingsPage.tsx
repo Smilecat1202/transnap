@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
@@ -11,6 +12,7 @@ import { toast } from "../components/toast";
 import "./settings.css";
 
 type TabKey =
+  | "general"
   | "toolbox"
   | "capture"
   | "clipboard"
@@ -31,6 +33,14 @@ function Icon({ name }: { name: TabKey }) {
     strokeLinecap: "round" as const,
     strokeLinejoin: "round" as const,
   };
+  if (name === "general") {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+    );
+  }
   if (name === "toolbox") {
     return (
       <svg {...common}>
@@ -93,6 +103,7 @@ function Icon({ name }: { name: TabKey }) {
 }
 
 const TABS: { key: TabKey; label: string }[] = [
+  { key: "general", label: "通用" },
   { key: "toolbox", label: "工具箱" },
   { key: "capture", label: "截图" },
   { key: "clipboard", label: "剪贴板" },
@@ -221,7 +232,7 @@ function ToolGlyph({ name }: { name: string }) {
 }
 
 export default function SettingsPage() {
-  const [tab, setTab] = useState<TabKey>("toolbox");
+  const [tab, setTab] = useState<TabKey>("general");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [autostart, setAutostart] = useState(false);
   const [watching, setWatching] = useState(false);
@@ -229,6 +240,10 @@ export default function SettingsPage() {
   const [sourceApps, setSourceApps] = useState<string[]>([]);
   const [newApp, setNewApp] = useState("");
   const [version, setVersion] = useState("");
+  const [permissions, setPermissions] = useState<{
+    accessibility: boolean;
+    screenRecording: boolean;
+  } | null>(null);
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [apiKey, setApiKey] = useState("");
   const [languages, setLanguages] = useState<[string, string][]>([]);
@@ -257,6 +272,11 @@ export default function SettingsPage() {
       .then(setSourceApps)
       .catch(() => {});
     getVersion().then(setVersion).catch(() => {});
+    invoke<{ accessibility: boolean; screenRecording: boolean }>(
+      "permission_status",
+    )
+      .then(setPermissions)
+      .catch(() => {});
     invoke<[string, string, string, string][]>("ai_presets")
       .then((rows) =>
         setPresets(
@@ -485,6 +505,20 @@ export default function SettingsPage() {
     });
   };
 
+  const refreshPermissions = useCallback(() => {
+    invoke<{ accessibility: boolean; screenRecording: boolean }>(
+      "permission_status",
+    )
+      .then(setPermissions)
+      .catch(() => {});
+  }, []);
+
+  // Re-poll each time the General tab opens, so a permission granted in System
+  // Settings since launch is reflected without restarting the app.
+  useEffect(() => {
+    if (tab === "general") refreshPermissions();
+  }, [tab, refreshPermissions]);
+
   const toggleWatching = (checked: boolean) => {
     setWatching(checked);
     const action = checked
@@ -654,6 +688,108 @@ export default function SettingsPage() {
               <div className="settings-loading">加载中…</div>
             ) : (
               <>
+                {tab === "general" && (
+                  <div className="card-stack">
+                    <section className="form-card">
+                      <h2>外观</h2>
+                      <p className="card-desc">
+                        选择浅色、深色，或跟随系统自动切换
+                      </p>
+                      <div className="segmented" role="group" aria-label="主题外观">
+                        {(
+                          [
+                            { key: "system", label: "跟随系统" },
+                            { key: "light", label: "浅色" },
+                            { key: "dark", label: "深色" },
+                          ] as { key: ThemePreference; label: string }[]
+                        ).map((option) => (
+                          <button
+                            key={option.key}
+                            type="button"
+                            className={
+                              (settings.theme || "system") === option.key
+                                ? "active"
+                                : ""
+                            }
+                            onClick={() => changeTheme(option.key)}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+
+                    <section className="form-card">
+                      <h2>启动方式</h2>
+                      <label className="toggle-row">
+                        <span>开机自动启动 Transnap</span>
+                        <input
+                          type="checkbox"
+                          checked={autostart}
+                          onChange={(event) =>
+                            toggleAutostart(event.target.checked)
+                          }
+                        />
+                      </label>
+                    </section>
+
+                    <section className="form-card">
+                      <h2>权限状态</h2>
+                      <p className="card-desc">
+                        截屏、窗口识别与全局快捷键依赖以下权限，掉权会导致功能失效
+                      </p>
+                      <div className="perm-list">
+                        <div className="perm-row">
+                          <div className="perm-meta">
+                            <span className="perm-name">辅助功能</span>
+                            <span className="perm-use">
+                              窗口识别、全局快捷键与点击
+                            </span>
+                          </div>
+                          {permissions?.accessibility ? (
+                            <span className="perm-badge ok">已授权</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="perm-badge missing"
+                              onClick={() =>
+                                openUrl(
+                                  "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+                                )
+                              }
+                            >
+                              去开启
+                            </button>
+                          )}
+                        </div>
+                        <div className="perm-row">
+                          <div className="perm-meta">
+                            <span className="perm-name">屏幕录制</span>
+                            <span className="perm-use">
+                              截屏、窗口贴图与文字识别
+                            </span>
+                          </div>
+                          {permissions?.screenRecording ? (
+                            <span className="perm-badge ok">已授权</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="perm-badge missing"
+                              onClick={() =>
+                                openUrl(
+                                  "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+                                )
+                              }
+                            >
+                              去开启
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </section>
+                  </div>
+                )}
+
                 {tab === "toolbox" && (
                   <div className="toolbox-grid">
                     {TOOLBOX.map((entry) => {
@@ -709,33 +845,6 @@ export default function SettingsPage() {
                 {tab === "capture" && (
               <div className="card-stack">
                 <section className="form-card">
-                  <h2>外观</h2>
-                  <p className="card-desc">选择浅色、深色，或跟随系统自动切换</p>
-                  <div className="segmented" role="group" aria-label="主题外观">
-                    {(
-                      [
-                        { key: "system", label: "跟随系统" },
-                        { key: "light", label: "浅色" },
-                        { key: "dark", label: "深色" },
-                      ] as { key: ThemePreference; label: string }[]
-                    ).map((option) => (
-                      <button
-                        key={option.key}
-                        type="button"
-                        className={
-                          (settings.theme || "system") === option.key
-                            ? "active"
-                            : ""
-                        }
-                        onClick={() => changeTheme(option.key)}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-
-                <section className="form-card">
                   <h2>截屏快捷键</h2>
                   <p className="card-desc">
                     按下后框选屏幕，松手即可复制、标注或保存
@@ -747,20 +856,6 @@ export default function SettingsPage() {
                   <p className="card-desc">
                     若按下无反应，通常是与其他应用的快捷键冲突，更换组合键即可
                   </p>
-                </section>
-
-                <section className="form-card">
-                  <h2>启动方式</h2>
-                  <label className="toggle-row">
-                    <span>开机自动启动 Transnap</span>
-                    <input
-                      type="checkbox"
-                      checked={autostart}
-                      onChange={(event) =>
-                        toggleAutostart(event.target.checked)
-                      }
-                    />
-                  </label>
                 </section>
               </div>
             )}

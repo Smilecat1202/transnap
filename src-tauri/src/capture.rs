@@ -4,13 +4,30 @@ use serde::Serialize;
 use tauri::Manager;
 use xcap::Monitor;
 
-/// Check (and on macOS explicitly request) screen capture permission.
-///
-/// xcap only performs a preflight check internally, so without an explicit
-/// request the app never appears in System Settings > Screen Recording.
-/// Returns `true` when access is already granted.
 #[cfg(target_os = "macos")]
-pub fn ensure_screen_capture_access() -> bool {
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+}
+
+/// Whether the app is trusted under Accessibility (System Settings > Privacy &
+/// Security > Accessibility). Query-only; never presents a prompt.
+#[cfg(target_os = "macos")]
+pub fn accessibility_access_granted() -> bool {
+    // SAFETY: `AXIsProcessTrusted` takes no arguments and returns a Boolean.
+    unsafe { AXIsProcessTrusted() }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn accessibility_access_granted() -> bool {
+    true
+}
+
+/// Query-only screen capture permission check. Unlike
+/// `ensure_screen_capture_access`, this never triggers a system prompt, so the
+/// settings page can poll status without bouncing the user into a dialog.
+#[cfg(target_os = "macos")]
+pub fn screen_capture_access_granted() -> bool {
     type AccessFn = unsafe extern "C" fn() -> bool;
 
     unsafe {
@@ -18,13 +35,33 @@ pub fn ensure_screen_capture_access() -> bool {
             libc::RTLD_DEFAULT,
             c"CGPreflightScreenCaptureAccess".as_ptr(),
         );
-        if !preflight.is_null() {
-            let preflight: AccessFn = std::mem::transmute(preflight);
-            if preflight() {
-                return true;
-            }
+        if preflight.is_null() {
+            return false;
         }
+        let preflight: AccessFn = std::mem::transmute(preflight);
+        preflight()
+    }
+}
 
+#[cfg(not(target_os = "macos"))]
+pub fn screen_capture_access_granted() -> bool {
+    true
+}
+
+/// Check (and on macOS explicitly request) screen capture permission.
+///
+/// xcap only performs a preflight check internally, so without an explicit
+/// request the app never appears in System Settings > Screen Recording.
+/// Returns `true` when access is already granted.
+#[cfg(target_os = "macos")]
+pub fn ensure_screen_capture_access() -> bool {
+    if screen_capture_access_granted() {
+        return true;
+    }
+
+    type AccessFn = unsafe extern "C" fn() -> bool;
+
+    unsafe {
         let request = libc::dlsym(libc::RTLD_DEFAULT, c"CGRequestScreenCaptureAccess".as_ptr());
         if request.is_null() {
             return false;

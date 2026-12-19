@@ -1331,6 +1331,23 @@ fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
 }
 
 /// List selectable target languages as `(code, display name)` pairs.
+/// Current state of the two macOS permissions Transnap depends on. Query-only:
+/// neither check prompts the user, so the settings page can poll it freely.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PermissionStatus {
+    accessibility: bool,
+    screen_recording: bool,
+}
+
+#[tauri::command]
+fn permission_status() -> PermissionStatus {
+    PermissionStatus {
+        accessibility: capture::accessibility_access_granted(),
+        screen_recording: capture::screen_capture_access_granted(),
+    }
+}
+
 #[tauri::command]
 fn target_languages() -> Vec<(String, String)> {
     config::TARGET_LANGUAGES
@@ -1864,6 +1881,7 @@ pub fn run() {
             translate_capture,
             get_settings,
             save_settings,
+            permission_status,
             target_languages,
             ai_presets,
             translation_options,
