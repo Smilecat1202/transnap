@@ -94,4 +94,21 @@ mod tests {
             assert!(block.y >= 0.0 && block.y + block.height <= 1.0001);
         }
     }
+
+    /// OCR must run successfully on a worker thread. The `recognize_text`
+    /// command offloads Vision through `spawn_blocking` precisely because a
+    /// synchronous command runs on the main thread and would freeze (or
+    /// deadlock with) the UI. This pins that contract: the function and its
+    /// data are `Send`, and recognition succeeds off the main thread.
+    #[test]
+    fn ocr_runs_successfully_on_worker_thread() {
+        let main_thread = std::thread::current().id();
+        let handle = std::thread::spawn(move || {
+            assert_ne!(std::thread::current().id(), main_thread);
+            let png = fs::read("tests/fixtures/ocr_test.png").expect("test image");
+            let blocks = recognize_text_png(&png).expect("ocr on worker thread");
+            assert!(!blocks.is_empty());
+        });
+        handle.join().expect("worker thread panicked");
+    }
 }

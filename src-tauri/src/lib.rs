@@ -729,9 +729,18 @@ fn copy_png_to_clipboard(png: Vec<u8>) -> Result<(), String> {
 }
 
 /// Run native on-device OCR over PNG bytes and return text blocks with boxes.
+///
+/// This is `async` and offloads the synchronous Vision call through
+/// `spawn_blocking`. A plain (non-async) command runs on the main thread, and
+/// `VNRecognizeTextRequest` is a heavy, blocking call: running it on the main
+/// thread freezes the whole UI while it works, and can deadlock if Vision
+/// schedules work back onto the main thread. The blocking pool keeps all of
+/// that off the UI thread.
 #[tauri::command]
-fn recognize_text(png: Vec<u8>) -> Result<Vec<ocr::OcrBlock>, String> {
-    ocr::recognize_text_png(&png)
+async fn recognize_text(png: Vec<u8>) -> Result<Vec<ocr::OcrBlock>, String> {
+    tauri::async_runtime::spawn_blocking(move || ocr::recognize_text_png(&png))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// Paint the annotated PNG back into one overlay's native frame view so the
