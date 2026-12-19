@@ -10,7 +10,14 @@ import ShortcutRecorder from "./ShortcutRecorder";
 import { toast } from "../components/toast";
 import "./settings.css";
 
-type TabKey = "toolbox" | "capture" | "clipboard" | "shelf" | "ai" | "about";
+type TabKey =
+  | "toolbox"
+  | "capture"
+  | "clipboard"
+  | "shelf"
+  | "ai"
+  | "translate"
+  | "about";
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 function Icon({ name }: { name: TabKey }) {
@@ -68,6 +75,15 @@ function Icon({ name }: { name: TabKey }) {
       </svg>
     );
   }
+  if (name === "translate") {
+    return (
+      <svg {...common}>
+        <path d="M4 5h7M9 3v2c0 4-2 7-5 8" />
+        <path d="M5 9c0 2.5 2.5 5 6 6" />
+        <path d="M13 19l2.5-5 2.5 5M14 17.5h3" />
+      </svg>
+    );
+  }
   return (
     <svg {...common}>
       <circle cx="12" cy="12" r="9" />
@@ -81,7 +97,8 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "capture", label: "截图" },
   { key: "clipboard", label: "剪贴板" },
   { key: "shelf", label: "置物架" },
-  { key: "ai", label: "AI" },
+  { key: "ai", label: "AI 模型" },
+  { key: "translate", label: "翻译" },
   { key: "about", label: "关于" },
 ];
 
@@ -100,53 +117,15 @@ const TOOLBOX: ToolEntry[] = [
   { key: "shelf", title: "置物架", desc: "常驻贴图与片段" },
 ];
 
-type AiPreset = {
+// Built-in providers are loaded from the backend `ai_presets` command so the
+// endpoint list has a single source of truth. The editable custom entry is
+// added separately in the UI.
+interface AiPreset {
   id: string;
   label: string;
   baseUrl: string;
-  model: string;
-};
-
-// OpenAI-compatible endpoints. Picking a preset fills the endpoint and model;
-// users can still edit either field freely afterwards.
-const AI_PRESETS: AiPreset[] = [
-  {
-    id: "agnes",
-    label: "Agnes",
-    baseUrl: "https://api.agnes-ai.cn/v1",
-    model: "agnes-3.0-flash",
-  },
-  {
-    id: "deepseek",
-    label: "DeepSeek",
-    baseUrl: "https://api.deepseek.com/v1",
-    model: "deepseek-v4-flash",
-  },
-  {
-    id: "openai",
-    label: "OpenAI",
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
-  },
-  {
-    id: "qwen",
-    label: "通义千问",
-    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    model: "qwen-plus",
-  },
-  {
-    id: "zhipu",
-    label: "智谱 GLM",
-    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-    model: "glm-4.5-flash",
-  },
-  {
-    id: "ollama",
-    label: "Ollama 本地",
-    baseUrl: "http://localhost:11434/v1",
-    model: "qwen2.5",
-  },
-];
+  defaultModel: string;
+}
 
 function ToolGlyph({ name }: { name: string }) {
   const common = {
@@ -253,6 +232,11 @@ export default function SettingsPage() {
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [apiKey, setApiKey] = useState("");
   const [languages, setLanguages] = useState<[string, string][]>([]);
+  const [presets, setPresets] = useState<AiPreset[]>([]);
+  const [modelOptions, setModelOptions] = useState<string[]>([]);
+  const [testing, setTesting] = useState(false);
+  const [transStyles, setTransStyles] = useState<[string, string][]>([]);
+  const [transDomains, setTransDomains] = useState<[string, string][]>([]);
   const firstRun = useRef(true);
 
   useEffect(() => {
@@ -270,11 +254,41 @@ export default function SettingsPage() {
       .then(setSourceApps)
       .catch(() => {});
     getVersion().then(setVersion).catch(() => {});
-    invoke<string>("get_api_key").then(setApiKey).catch(() => {});
+    invoke<[string, string, string, string][]>("ai_presets")
+      .then((rows) =>
+        setPresets(
+          rows.map(([id, label, baseUrl, defaultModel]) => ({
+            id,
+            label,
+            baseUrl,
+            defaultModel,
+          })),
+        ),
+      )
+      .catch(() => {});
+    invoke<{ styles: [string, string][]; domains: [string, string][] }>(
+      "translation_options",
+    )
+      .then((data) => {
+        setTransStyles(data.styles);
+        setTransDomains(data.domains);
+      })
+      .catch(() => {});
     invoke<[string, string][]>("target_languages")
       .then(setLanguages)
       .catch(() => {});
   }, []);
+
+  // Load the API key for the active provider and reset model-test state whenever
+  // the provider changes, so each provider keeps its own key.
+  const activeProviderId = settings?.provider.providerId;
+  useEffect(() => {
+    if (!activeProviderId) return;
+    invoke<string>("get_api_key", { providerId: activeProviderId })
+      .then(setApiKey)
+      .catch(() => setApiKey(""));
+    setModelOptions([]);
+  }, [activeProviderId]);
 
   // Persist settings with a short debounce.
   useEffect(() => {
@@ -300,29 +314,75 @@ export default function SettingsPage() {
     [],
   );
 
-  // Write the key to the OS credential store when the field loses focus, so we
-  // don't hit the keychain on every keystroke. An empty value clears it.
+  // Persist the key for the active provider when the field loses focus, so we
+  // don't write on every keystroke. An empty value clears just that entry.
   const persistApiKey = useCallback(async () => {
+    if (!activeProviderId) return;
     try {
-      await invoke("save_api_key", { apiKey: apiKey.trim() });
+      await invoke("save_api_key", {
+        providerId: activeProviderId,
+        apiKey: apiKey.trim(),
+      });
       toast.success(apiKey.trim() ? "Key 已保存" : "Key 已清除");
     } catch (error) {
       toast.error(`保存失败：${String(error)}`);
     }
-  }, [apiKey]);
+  }, [apiKey, activeProviderId]);
 
-  const applyPreset = useCallback(
-    (preset: AiPreset) => {
+  // Switch to a preset or the custom entry, persisting the current key first.
+  // Presets pin the fixed URL and their default model; custom keeps the current
+  // URL/model so they remain editable.
+  const switchProvider = useCallback(
+    async (id: string, baseUrl: string, defaultModel: string) => {
+      if (!settings || id === settings.provider.providerId) return;
+      try {
+        await invoke("save_api_key", {
+          providerId: settings.provider.providerId,
+          apiKey: apiKey.trim(),
+        });
+      } catch {
+        // Non-fatal: continue the switch.
+      }
+      const isPreset = id !== "custom";
       patch({
         provider: {
-          baseUrl: preset.baseUrl,
-          model: preset.model,
-          apiKey,
+          providerId: id,
+          baseUrl: isPreset ? baseUrl : settings.provider.baseUrl,
+          model: isPreset ? defaultModel : settings.provider.model,
+          apiKey: "",
         },
       });
     },
-    [apiKey, patch],
+    [settings, apiKey, patch],
   );
+
+  // Test the current endpoint and fetch the models it exposes. No request is
+  // made anywhere else while editing.
+  const testConnection = useCallback(async () => {
+    if (!settings) return;
+    const baseUrl = settings.provider.baseUrl.trim();
+    if (!baseUrl) {
+      toast.error("请先填写接口地址");
+      return;
+    }
+    setTesting(true);
+    try {
+      const models = await invoke<string[]>("list_provider_models", {
+        baseUrl,
+        apiKey: apiKey.trim(),
+      });
+      setModelOptions(models);
+      if (!models.includes(settings.provider.model)) {
+        patch({ provider: { ...settings.provider, model: models[0] } });
+      }
+      toast.success(`连接成功，获取到 ${models.length} 个模型`);
+    } catch (error) {
+      setModelOptions([]);
+      toast.error(String(error));
+    } finally {
+      setTesting(false);
+    }
+  }, [settings, apiKey, patch]);
 
   const changeCaptureShortcut = useCallback(
     (captureShortcut: string) => {
@@ -929,27 +989,43 @@ export default function SettingsPage() {
 
             {tab === "ai" && settings && (
               <section className="form-card ai-card">
-                <h2>AI 服务</h2>
+                <h2>AI 模型</h2>
                 <p className="card-desc">
-                  接入任意 OpenAI 兼容接口，用于截图翻译。API Key 经本地加密保存，读取不弹窗。
+                  选择预设服务商，或接入任意 OpenAI 兼容端点（含本地 Ollama）。API Key 经本地加密保存，读取不弹窗。
                 </p>
 
-                <div className="ai-presets">
-                  {AI_PRESETS.map((preset) => {
-                    const active =
-                      settings.provider.baseUrl === preset.baseUrl &&
-                      settings.provider.model === preset.model;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        className={active ? "active" : ""}
-                        onClick={() => applyPreset(preset)}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
+                <div className="provider-grid">
+                  {presets.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={
+                        settings.provider.providerId === preset.id
+                          ? "provider-chip active"
+                          : "provider-chip"
+                      }
+                      onClick={() =>
+                        switchProvider(
+                          preset.id,
+                          preset.baseUrl,
+                          preset.defaultModel,
+                        )
+                      }
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className={
+                      settings.provider.providerId === "custom"
+                        ? "provider-chip active"
+                        : "provider-chip"
+                    }
+                    onClick={() => switchProvider("custom", "", "")}
+                  >
+                    自定义
+                  </button>
                 </div>
 
                 <div className="ai-field">
@@ -960,6 +1036,7 @@ export default function SettingsPage() {
                     spellCheck={false}
                     autoComplete="off"
                     autoCapitalize="off"
+                    readOnly={settings.provider.providerId !== "custom"}
                     value={settings.provider.baseUrl}
                     onChange={(event) =>
                       patch({
@@ -970,26 +1047,9 @@ export default function SettingsPage() {
                       })
                     }
                   />
-                </div>
-
-                <div className="ai-field">
-                  <label htmlFor="ai-model">模型</label>
-                  <input
-                    id="ai-model"
-                    type="text"
-                    spellCheck={false}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    value={settings.provider.model}
-                    onChange={(event) =>
-                      patch({
-                        provider: {
-                          ...settings.provider,
-                          model: event.target.value,
-                        },
-                      })
-                    }
-                  />
+                  {settings.provider.providerId !== "custom" && (
+                    <span className="field-hint">预设服务商地址固定</span>
+                  )}
                 </div>
 
                 <div className="ai-field">
@@ -1006,9 +1066,76 @@ export default function SettingsPage() {
                 </div>
 
                 <div className="ai-field">
-                  <label htmlFor="ai-target">翻译目标语言</label>
+                  <label htmlFor="ai-model">模型</label>
+                  <input
+                    id="ai-model"
+                    list="ai-model-options"
+                    type="text"
+                    spellCheck={false}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    value={settings.provider.model}
+                    onChange={(event) =>
+                      patch({
+                        provider: {
+                          ...settings.provider,
+                          model: event.target.value,
+                        },
+                      })
+                    }
+                    placeholder={
+                      modelOptions.length
+                        ? "选择或输入模型"
+                        : "先测试连接获取模型"
+                    }
+                  />
+                  <datalist id="ai-model-options">
+                    {modelOptions.map((model) => (
+                      <option key={model} value={model} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <button
+                  type="button"
+                  className="primary-btn"
+                  onClick={testConnection}
+                  disabled={testing}
+                >
+                  {testing ? "正在连接…" : "测试连接并选择模型"}
+                </button>
+              </section>
+            )}
+
+            {tab === "translate" && settings && (
+              <section className="form-card translate-card">
+                <h2>翻译</h2>
+                <p className="card-desc">
+                  控制截图翻译的语言、风格与模型表现。
+                </p>
+
+                <div className="ai-field">
+                  <label htmlFor="tr-source">源语言</label>
                   <select
-                    id="ai-target"
+                    id="tr-source"
+                    value={settings.sourceLanguage}
+                    onChange={(event) =>
+                      patch({ sourceLanguage: event.target.value })
+                    }
+                  >
+                    <option value="auto">自动检测</option>
+                    {languages.map(([code, name]) => (
+                      <option key={code} value={code}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="ai-field">
+                  <label htmlFor="tr-target">目标语言</label>
+                  <select
+                    id="tr-target"
                     value={settings.targetLanguage}
                     onChange={(event) =>
                       patch({ targetLanguage: event.target.value })
@@ -1020,6 +1147,88 @@ export default function SettingsPage() {
                       </option>
                     ))}
                   </select>
+                </div>
+
+                <div className="ai-field">
+                  <label>译文风格</label>
+                  <div className="segmented">
+                    {transStyles.map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={
+                          settings.translationStyle === id ? "active" : ""
+                        }
+                        onClick={() => patch({ translationStyle: id })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="ai-field">
+                  <label htmlFor="tr-domain">专业领域</label>
+                  <select
+                    id="tr-domain"
+                    value={settings.translationDomain}
+                    onChange={(event) =>
+                      patch({ translationDomain: event.target.value })
+                    }
+                  >
+                    {transDomains.map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="ai-field">
+                  <label htmlFor="tr-temp">
+                    温度
+                    <span className="temp-value">
+                      {settings.translationTemperature.toFixed(1)}
+                    </span>
+                  </label>
+                  <input
+                    id="tr-temp"
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.1}
+                    value={settings.translationTemperature}
+                    aria-label="翻译温度"
+                    style={{
+                      "--range-progress": `${
+                        settings.translationTemperature * 100
+                      }%`,
+                    } as CSSProperties}
+                    onChange={(event) =>
+                      patch({
+                        translationTemperature: Number(event.target.value),
+                      })
+                    }
+                  />
+                  <div className="range-labels">
+                    <span>精确稳定</span>
+                    <span>灵活创意</span>
+                  </div>
+                </div>
+
+                <div className="ai-field">
+                  <label htmlFor="tr-instructions">自定义指令</label>
+                  <textarea
+                    id="tr-instructions"
+                    rows={3}
+                    value={settings.translationInstructions}
+                    onChange={(event) =>
+                      patch({
+                        translationInstructions: event.target.value,
+                      })
+                    }
+                    placeholder="额外规则，如：保留代码不翻译、数字单位保留原样"
+                  />
                 </div>
               </section>
             )}

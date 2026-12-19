@@ -25,14 +25,22 @@ pub async fn translate_blocks(
         )
     };
 
-    let system_prompt = format!(
+    let style = style_directive(&settings.translation_style);
+    let domain = domain_directive(&settings.translation_domain);
+    let user_rules = settings.translation_instructions.trim();
+
+    let mut system_prompt = format!(
         "You are a precise translation engine. {source_hint}. \
          The user sends a JSON array of objects each with an integer \"id\" and a string \"text\". \
          Translate every \"text\" into {target}, keeping the same id for each item. \
+         {style} {domain} \
          Preserve numbers, punctuation, line breaks and proper nouns. \
          Respond with a single JSON array of objects with the same ids and translated text, \
          and nothing else. Do not add explanations or markdown."
     );
+    if !user_rules.is_empty() {
+        system_prompt.push_str(&format!(" Additional requirements: {user_rules}"));
+    }
 
     let payload_items: Vec<Value> = blocks
         .iter()
@@ -42,7 +50,7 @@ pub async fn translate_blocks(
 
     let body = serde_json::json!({
         "model": settings.provider.model,
-        "temperature": 0.2,
+        "temperature": settings.translation_temperature,
         "messages": [
             { "role": "system", "content": system_prompt },
             { "role": "user", "content": Value::Array(payload_items).to_string() },
@@ -139,9 +147,47 @@ fn language_display(code: &str) -> String {
         .unwrap_or_else(|| code.to_string())
 }
 
+/// Map a style id to the matching instruction injected in the system prompt.
+fn style_directive(id: &str) -> &'static str {
+    match id {
+        "faithful" => {
+            "Translate literally and faithfully, staying close to the source wording even when the result is less idiomatic."
+        }
+        "formal" => "Use a formal, polished, written register suited to professional documents.",
+        "casual" => "Use a relaxed, colloquial, spoken register.",
+        // Default: natural, idiomatic fluency.
+        _ => "Translate naturally and idiomatically, prioritizing fluency in the target language.",
+    }
+}
+
+/// Map a subject domain id to terminology guidance. Unknown/general adds none.
+fn domain_directive(id: &str) -> &'static str {
+    match id {
+        "it" => {
+            "The content is information technology or software material; use standard technical terminology and keep code identifiers, APIs and product names intact."
+        }
+        "medical" => {
+            "The content is medical or pharmaceutical material; use precise, standard clinical terminology."
+        }
+        "legal" => {
+            "The content is legal or contractual material; use precise, formal legal terminology."
+        }
+        "finance" => {
+            "The content is business or finance material; use standard financial and commercial terminology."
+        }
+        "subtitle" => {
+            "The content is subtitles; keep lines concise and natural for on-screen reading."
+        }
+        "game" => {
+            "The content is game localization; keep it engaging and consistent with an in-game tone."
+        }
+        _ => "",
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_translation_array;
+    use super::*;
 
     #[test]
     fn parses_plain_json_array() {
@@ -170,5 +216,26 @@ mod tests {
     #[test]
     fn errors_without_array() {
         assert!(parse_translation_array("no json here").is_err());
+    }
+
+    #[test]
+    fn every_style_id_has_a_directive() {
+        for (id, _) in crate::config::TRANSLATION_STYLES {
+            assert!(!style_directive(id).is_empty(), "style {id} needs text");
+        }
+    }
+
+    #[test]
+    fn every_domain_id_resolves() {
+        for (id, _) in crate::config::TRANSLATION_DOMAINS {
+            // general is allowed to map to an empty directive.
+            let _ = domain_directive(id);
+        }
+    }
+
+    #[test]
+    fn unknown_ids_fall_back_safely() {
+        assert!(!style_directive("nope").is_empty());
+        assert_eq!(domain_directive("nope"), "");
     }
 }

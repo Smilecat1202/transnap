@@ -3,25 +3,110 @@ use tauri::{AppHandle, Manager};
 
 const SETTINGS_FILE: &str = "settings.json";
 
-/// Connection settings for the OpenAI-compatible translation provider.
+/// Identifier used for the editable, user-supplied endpoint.
+pub const CUSTOM_PROVIDER_ID: &str = "custom";
+
+/// A built-in provider whose endpoint is fixed and cannot be edited. The user
+/// only supplies an API key and picks a model returned by the provider.
+#[derive(Debug, Clone, Copy)]
+pub struct ProviderPreset {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub base_url: &'static str,
+    pub default_model: &'static str,
+}
+
+/// Built-in providers. Any other OpenAI-compatible service (including a local
+/// Ollama) is configured through the single `custom` entry instead.
+pub const PROVIDER_PRESETS: &[ProviderPreset] = &[
+    ProviderPreset {
+        id: "agnes",
+        label: "Agnes",
+        base_url: "https://api.agnes-ai.cn/v1",
+        default_model: "agnes-3.0-flash",
+    },
+    ProviderPreset {
+        id: "deepseek",
+        label: "DeepSeek",
+        base_url: "https://api.deepseek.com/v1",
+        default_model: "deepseek-v4-flash",
+    },
+    ProviderPreset {
+        id: "openai",
+        label: "OpenAI",
+        base_url: "https://api.openai.com/v1",
+        default_model: "gpt-4o-mini",
+    },
+    ProviderPreset {
+        id: "qwen",
+        label: "通义千问",
+        base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        default_model: "qwen-plus",
+    },
+    ProviderPreset {
+        id: "zhipu",
+        label: "智谱 GLM",
+        base_url: "https://open.bigmodel.cn/api/paas/v4",
+        default_model: "glm-4.5-flash",
+    },
+];
+
+/// Connection settings for the OpenAI-compatible provider.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProviderConfig {
+    /// Built-in preset id, or `custom` for an editable endpoint. Field-level
+    /// default stays empty for configs written before this field existed so
+    /// `normalize` can derive it from the URL.
+    #[serde(default)]
+    pub provider_id: String,
     /// Base URL holding the `chat/completions` endpoint, e.g.
     /// `https://api.openai.com/v1` or a local `http://localhost:11434/v1`.
+    /// For presets this is always the preset's fixed URL.
     pub base_url: String,
     pub model: String,
-    /// API key. Never serialized to disk; it is kept in the OS keychain via
-    /// the `secrets` module and injected at runtime.
+    /// API key. Never serialized to disk; it is kept in the local encrypted
+    /// vault via the `secrets` module and injected at runtime.
     #[serde(skip, default)]
     pub api_key: String,
 }
 
+impl ProviderConfig {
+    /// The matching built-in preset, if any.
+    pub fn preset(&self) -> Option<&'static ProviderPreset> {
+        PROVIDER_PRESETS
+            .iter()
+            .find(|preset| preset.id == self.provider_id)
+    }
+
+    /// Backfill `provider_id` for configs written before this field existed and
+    /// pin preset URLs back to their authoritative value.
+    pub fn normalize(&mut self) {
+        if self.provider_id.is_empty() {
+            self.provider_id = match PROVIDER_PRESETS
+                .iter()
+                .find(|p| p.base_url == self.base_url)
+            {
+                Some(preset) => preset.id.to_string(),
+                None => CUSTOM_PROVIDER_ID.to_string(),
+            };
+        }
+        if let Some(preset) = self.preset() {
+            self.base_url = preset.base_url.to_string();
+        }
+    }
+}
+
 impl Default for ProviderConfig {
     fn default() -> Self {
+        let preset = PROVIDER_PRESETS
+            .iter()
+            .find(|preset| preset.id == "openai")
+            .expect("openai preset exists");
         Self {
-            base_url: "https://api.openai.com/v1".to_string(),
-            model: "gpt-4o-mini".to_string(),
+            provider_id: preset.id.to_string(),
+            base_url: preset.base_url.to_string(),
+            model: preset.default_model.to_string(),
             api_key: String::new(),
         }
     }
@@ -64,6 +149,14 @@ pub struct AppSettings {
     /// is enabled. Storing the disabled set (rather than the enabled set) keeps
     /// newly added tools on by default and stays compatible with old configs.
     pub disabled_tools: Vec<String>,
+    /// Translation style id (see `TRANSLATION_STYLES`).
+    pub translation_style: String,
+    /// Subject domain id (see `TRANSLATION_DOMAINS`).
+    pub translation_domain: String,
+    /// Sampling temperature used for the translation request.
+    pub translation_temperature: f64,
+    /// Free-form extra rules appended to the translation system prompt.
+    pub translation_instructions: String,
 }
 
 impl AppSettings {
@@ -93,6 +186,10 @@ impl Default for AppSettings {
             shelf_edge_origin: 0.5,
             shelf_edge_thickness: 5.0,
             disabled_tools: Vec::new(),
+            translation_style: "natural".to_string(),
+            translation_domain: "general".to_string(),
+            translation_temperature: 0.2,
+            translation_instructions: String::new(),
         }
     }
 }
@@ -107,6 +204,25 @@ pub const TARGET_LANGUAGES: &[(&str, &str)] = &[
     ("fr", "Français"),
     ("de", "Deutsch"),
     ("es", "Español"),
+];
+
+/// Overall translation style, injected into the system prompt.
+pub const TRANSLATION_STYLES: &[(&str, &str)] = &[
+    ("faithful", "忠实直译"),
+    ("natural", "自然流畅"),
+    ("formal", "正式书面"),
+    ("casual", "口语化"),
+];
+
+/// Subject domain, biasing terminology and register in the system prompt.
+pub const TRANSLATION_DOMAINS: &[(&str, &str)] = &[
+    ("general", "通用"),
+    ("it", "信息技术"),
+    ("medical", "医学医药"),
+    ("legal", "法律合同"),
+    ("finance", "商务金融"),
+    ("subtitle", "影视字幕"),
+    ("game", "游戏本地化"),
 ];
 
 fn settings_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -128,7 +244,10 @@ pub fn load(app: &AppHandle) -> AppSettings {
         return AppSettings::default();
     };
     match serde_json::from_slice::<AppSettings>(&bytes) {
-        Ok(settings) => settings,
+        Ok(mut settings) => {
+            settings.provider.normalize();
+            settings
+        }
         Err(error) => {
             // Never fall back silently: a corrupted file would otherwise look
             // exactly like the shortcuts "resetting themselves" to defaults.
@@ -195,5 +314,47 @@ mod tests {
         let settings: AppSettings = serde_json::from_str(legacy).expect("旧配置应能反序列化");
         assert!(settings.disabled_tools.is_empty());
         assert!(settings.is_tool_enabled("capture"));
+    }
+
+    #[test]
+    fn legacy_provider_url_is_mapped_to_its_preset() {
+        let legacy = r#"{"provider":{"baseUrl":"https://api.agnes-ai.cn/v1","model":"x"}}"#;
+        let mut settings: AppSettings = serde_json::from_str(legacy).expect("旧配置应能解析");
+        settings.provider.normalize();
+        assert_eq!(settings.provider.provider_id, "agnes");
+        assert_ne!(settings.provider.provider_id, CUSTOM_PROVIDER_ID);
+        assert_eq!(settings.provider.base_url, "https://api.agnes-ai.cn/v1");
+    }
+
+    #[test]
+    fn unknown_provider_url_migrates_to_custom() {
+        let legacy = r#"{"provider":{"baseUrl":"http://localhost:11434/v1","model":"qwen"}}"#;
+        let mut settings: AppSettings = serde_json::from_str(legacy).expect("旧配置应能解析");
+        settings.provider.normalize();
+        assert_eq!(settings.provider.provider_id, CUSTOM_PROVIDER_ID);
+        // 自定义地址保持可编辑、不被覆盖。
+        assert_eq!(settings.provider.base_url, "http://localhost:11434/v1");
+    }
+
+    #[test]
+    fn preset_url_is_pinned_back_on_normalize() {
+        let mut provider = ProviderConfig {
+            provider_id: "deepseek".to_string(),
+            base_url: "https://tampered.example/v1".to_string(),
+            model: "m".to_string(),
+            api_key: String::new(),
+        };
+        provider.normalize();
+        assert_eq!(provider.base_url, "https://api.deepseek.com/v1");
+    }
+
+    #[test]
+    fn default_translation_fields_reference_known_ids() {
+        let settings = AppSettings::default();
+        let style_ids: Vec<&str> = TRANSLATION_STYLES.iter().map(|(id, _)| *id).collect();
+        let domain_ids: Vec<&str> = TRANSLATION_DOMAINS.iter().map(|(id, _)| *id).collect();
+        assert!(style_ids.contains(&settings.translation_style.as_str()));
+        assert!(domain_ids.contains(&settings.translation_domain.as_str()));
+        assert!(settings.translation_temperature >= 0.0);
     }
 }

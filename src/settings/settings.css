@@ -756,14 +756,14 @@ body {
 
 /* AI provider form */
 
-.ai-presets {
+.provider-grid {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin: 4px 0 18px;
 }
 
-.ai-presets button {
+.provider-chip {
   padding: 7px 14px;
   border: 1px solid var(--card-hairline);
   border-radius: 999px;
@@ -778,12 +778,12 @@ body {
     background 0.15s ease;
 }
 
-.ai-presets button:hover {
+.provider-chip:hover {
   color: var(--tn-text);
   border-color: var(--tn-accent);
 }
 
-.ai-presets button.active {
+.provider-chip.active {
   color: #fff;
   border-color: var(--tn-accent);
   background: var(--tn-accent);
@@ -807,7 +807,8 @@ body {
 }
 
 .ai-field input,
-.ai-field select {
+.ai-field select,
+.ai-field textarea {
   width: 100%;
   padding: 9px 12px;
   border: 1px solid var(--card-hairline);
@@ -815,15 +816,142 @@ body {
   background: var(--card-bg);
   color: var(--tn-text);
   font-size: 13px;
+  font-family: inherit;
   outline: none;
   transition: border-color 0.15s ease;
 }
 
 .ai-field input:focus,
-.ai-field select:focus {
+.ai-field select:focus,
+.ai-field textarea:focus {
   border-color: var(--tn-accent);
 }
 
-.ai-field input::placeholder {
+.ai-field input::placeholder,
+.ai-field textarea::placeholder {
   color: var(--tn-muted);
+}
+
+.ai-field input[readonly] {
+  color: var(--tn-muted);
+  cursor: default;
+}
+
+.ai-field textarea {
+  resize: vertical;
+  min-height: 64px;
+  line-height: 1.5;
+}
+
+.field-hint {
+  font-size: 11.5px;
+  color: var(--tn-muted);
+}
+
+/* Temperature slider inside the AI field */
+.ai-field input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  margin: 4px 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--tn-accent) 0%,
+    var(--tn-accent) var(--range-progress, 0%),
+    var(--track-off) var(--range-progress, 0%),
+    var(--track-off) 100%
+  );
+  cursor: pointer;
+}
+
+.ai-field input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  border: 1px solid var(--control-border);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+.temp-value {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--tn-accent-soft);
+  color: var(--tn-accent);
+  font-size: 11.5px;
+}
+
+.range-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--tn-muted);
+}
+
+/* Primary action button */
+.primary-btn {
+  width: 100%;
+  margin-top: 18px;
+  padding: 10px 16px;
+  border: 1px solid var(--tn-accent);
+  border-radius: var(--radius-control);
+  background: var(--tn-accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    opacity 0.15s ease,
+    transform 0.1s ease;
+}
+
+.primary-btn:hover {
+  opacity: 0.92;
+}
+
+.primary-btn:active {
+  transform: scale(0.99);
+}
+
+.primary-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Segmented style picker */
+.segmented {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.segmented button {
+  flex: 1 1 auto;
+  padding: 8px 10px;
+  border: 1px solid var(--card-hairline);
+  border-radius: var(--radius-control);
+  background: var(--card-bg);
+  color: var(--tn-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.segmented button:hover {
+  color: var(--tn-text);
+  border-color: var(--tn-accent);
+}
+
+.segmented button.active {
+  color: #fff;
+  border-color: var(--tn-accent);
+  background: var(--tn-accent);
 }

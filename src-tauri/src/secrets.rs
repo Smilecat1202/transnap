@@ -9,14 +9,16 @@
 //!
 //! - A 32-byte data encryption key (DEK) lives at `app_config_dir/dek.key`,
 //!   created once and protected with `0600` permissions.
-//! - The API key is sealed with AES-256-GCM using a fresh 12-byte nonce each
-//!   time. The envelope is standard Base64(`nonce ‖ ciphertext+tag`), written
-//!   atomically to `app_config_dir/api-key.vault`, also `0600`.
+//! - Each provider's API key is sealed with AES-256-GCM using a fresh 12-byte
+//!   nonce. The vault file `app_config_dir/api-key.vault` is a JSON map of
+//!   `provider id -> Base64(nonce ‖ ciphertext+tag)`, also `0600`, so switching
+//!   providers keeps every previously entered key.
 //!
 //! Rebuilding the binary never changes these files, so reads never prompt.
 //! Writes go through a temp file plus rename, so a crash cannot leave a partial
 //! write. A missing or corrupt vault simply yields an empty key rather than
-//! panicking.
+//! panicking. A vault written by older builds as a single bare envelope is
+//! migrated once into the map and attributed to the active provider.
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
@@ -98,36 +100,92 @@ fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|error| format!("rename failed: {error}"))
 }
 
-/// Read the stored API key, returning an empty string when none exists or the
-/// vault cannot be read.
-pub fn load_api_key(app: &AppHandle) -> String {
+/// On-disk vault: provider id -> sealed envelope.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct VaultFile {
+    keys: std::collections::BTreeMap<String, String>,
+}
+
+fn vault_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(config_dir(app)?.join(VAULT_FILE))
+}
+
+/// Read the API key for `provider_id`, returning an empty string when none is
+/// stored. A legacy bare envelope from older builds is decrypted as a fallback
+/// regardless of the requested id.
+pub fn load_api_key(app: &AppHandle, provider_id: &str) -> String {
     let Ok(dek) = load_or_create_dek(app) else {
         return String::new();
     };
-    let Ok(dir) = config_dir(app) else {
+    let Ok(path) = vault_path(app) else {
         return String::new();
     };
-    let Ok(envelope) = std::fs::read_to_string(dir.join(VAULT_FILE)) else {
+    let Ok(raw) = std::fs::read_to_string(&path) else {
         return String::new();
     };
-    match open(&dek, &envelope) {
-        Ok(bytes) => String::from_utf8(bytes).unwrap_or_default(),
-        Err(_) => String::new(),
+
+    if let Ok(vault) = serde_json::from_str::<VaultFile>(&raw) {
+        return vault
+            .keys
+            .get(provider_id)
+            .and_then(|envelope| open(&dek, envelope).ok())
+            .map(|bytes| String::from_utf8(bytes).unwrap_or_default())
+            .unwrap_or_default();
     }
+
+    // Legacy single-envelope fallback.
+    open(&dek, raw.trim())
+        .map(|bytes| String::from_utf8(bytes).unwrap_or_default())
+        .unwrap_or_default()
 }
 
-/// Persist the API key. An empty value removes the vault entry; any other value
-/// is sealed and written.
-pub fn save_api_key(app: &AppHandle, key: &str) -> Result<(), String> {
-    let dir = config_dir(app)?;
-    let path = dir.join(VAULT_FILE);
+/// Persist the API key for `provider_id`. An empty value removes just that
+/// entry; other providers' keys are preserved. A legacy bare-envelope file is
+/// superseded by the new map.
+pub fn save_api_key(app: &AppHandle, provider_id: &str, key: &str) -> Result<(), String> {
+    let dek = load_or_create_dek(app)?;
+    let path = vault_path(app)?;
+
+    let mut vault = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<VaultFile>(&raw).ok())
+        .unwrap_or_default();
+
     if key.is_empty() {
-        let _ = std::fs::remove_file(&path);
+        vault.keys.remove(provider_id);
+    } else {
+        let envelope = seal(&dek, key.as_bytes())?;
+        vault.keys.insert(provider_id.to_string(), envelope);
+    }
+
+    let json = serde_json::to_string_pretty(&vault).map_err(|error| error.to_string())?;
+    write_atomic(&path, json.as_bytes())
+}
+
+/// Migrate a legacy bare-envelope vault into the map, attributing the key to
+/// `provider_id`. No-op when the file is already in the new format or absent.
+pub fn migrate_legacy(app: &AppHandle, provider_id: &str) -> Result<(), String> {
+    let dek = load_or_create_dek(app)?;
+    let path = vault_path(app)?;
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    if serde_json::from_str::<VaultFile>(&raw).is_ok() {
         return Ok(());
     }
-    let dek = load_or_create_dek(app)?;
-    let envelope = seal(&dek, key.as_bytes())?;
-    write_atomic(&path, envelope.as_bytes())
+
+    let mut vault = VaultFile::default();
+    if let Ok(bytes) = open(&dek, raw.trim()) {
+        let plain = String::from_utf8(bytes).unwrap_or_default();
+        if !plain.is_empty() {
+            vault
+                .keys
+                .insert(provider_id.to_string(), seal(&dek, plain.as_bytes())?);
+            let json = serde_json::to_string_pretty(&vault).map_err(|error| error.to_string())?;
+            write_atomic(&path, json.as_bytes())?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -187,5 +245,38 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn vault_map_keeps_each_provider_separate() {
+        let dek = [5u8; 32];
+        let mut vault = VaultFile::default();
+        vault
+            .keys
+            .insert("agnes".to_string(), seal(&dek, b"key-a").unwrap());
+        vault
+            .keys
+            .insert("deepseek".to_string(), seal(&dek, b"key-b").unwrap());
+
+        let json = serde_json::to_string(&vault).unwrap();
+        let back: VaultFile = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            open(&dek, back.keys.get("agnes").unwrap()).unwrap(),
+            b"key-a"
+        );
+        assert_eq!(
+            open(&dek, back.keys.get("deepseek").unwrap()).unwrap(),
+            b"key-b"
+        );
+    }
+
+    #[test]
+    fn legacy_bare_envelope_is_not_a_json_map() {
+        let dek = [6u8; 32];
+        let envelope = seal(&dek, b"old").unwrap();
+        // The legacy single envelope must fail map parsing so migration runs,
+        // yet remain directly decryptable.
+        assert!(serde_json::from_str::<VaultFile>(&envelope).is_err());
+        assert_eq!(open(&dek, &envelope).unwrap(), b"old");
     }
 }

@@ -777,7 +777,7 @@ struct TranslationResponse {
 #[tauri::command]
 async fn translate_capture(app: AppHandle, png: Vec<u8>) -> Result<TranslationResponse, String> {
     let mut settings = config::load(&app);
-    settings.provider.api_key = secrets::load_api_key(&app);
+    settings.provider.api_key = secrets::load_api_key(&app, &settings.provider.provider_id);
 
     let emit_progress = |stage: &str, progress: u8| {
         let _ = app.emit(
@@ -1339,16 +1339,97 @@ fn target_languages() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Read the API key held in the local encrypted vault.
+/// Built-in providers as `(id, label, baseUrl, defaultModel)` tuples. The
+/// editable custom entry is handled separately by the frontend.
 #[tauri::command]
-fn get_api_key(app: AppHandle) -> String {
-    secrets::load_api_key(&app)
+fn ai_presets() -> Vec<(String, String, String, String)> {
+    config::PROVIDER_PRESETS
+        .iter()
+        .map(|preset| {
+            (
+                preset.id.to_string(),
+                preset.label.to_string(),
+                preset.base_url.to_string(),
+                preset.default_model.to_string(),
+            )
+        })
+        .collect()
 }
 
-/// Persist or clear the API key in the local encrypted vault.
+/// Selectable translation styles and subject domains as `(id, label)` pairs.
 #[tauri::command]
-fn save_api_key(app: AppHandle, api_key: String) -> Result<(), String> {
-    secrets::save_api_key(&app, &api_key)
+fn translation_options() -> serde_json::Value {
+    serde_json::json!({
+        "styles": config::TRANSLATION_STYLES,
+        "domains": config::TRANSLATION_DOMAINS,
+    })
+}
+
+/// Read the API key held for a provider in the local encrypted vault.
+#[tauri::command]
+fn get_api_key(app: AppHandle, provider_id: String) -> String {
+    secrets::load_api_key(&app, &provider_id)
+}
+
+/// Persist or clear the API key for a provider in the local encrypted vault.
+#[tauri::command]
+fn save_api_key(app: AppHandle, provider_id: String, api_key: String) -> Result<(), String> {
+    secrets::save_api_key(&app, &provider_id, &api_key)
+}
+
+/// Fetch the model ids exposed by an OpenAI-compatible endpoint by calling
+/// `GET /models`. Runs only when the user clicks "test connection", so no
+/// request is made while editing. Transient failures use the shared retry.
+#[tauri::command]
+async fn list_provider_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
+    let url = reqwest::Url::parse(&base_url)
+        .map_err(|error| format!("invalid endpoint: {error}"))?
+        .join("models")
+        .map_err(|error| format!("invalid endpoint: {error}"))?;
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|error| error.to_string())?;
+
+    let response = crate::http_util::send_with_retry(|| {
+        let mut request = client.get(url.clone());
+        if !api_key.is_empty() {
+            request = request.bearer_auth(&api_key);
+        }
+        request
+    })
+    .await?;
+
+    let parsed: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| format!("invalid response JSON: {error}"))?;
+
+    let mut ids: Vec<String> = parsed
+        .get("data")
+        .and_then(|data| data.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|model| {
+                    model
+                        .get("id")
+                        .and_then(|id| id.as_str())
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // Deduplicate while preserving the server's order.
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+
+    if ids.is_empty() {
+        return Err("未获取到可用模型，请检查接口地址或 API Key".to_string());
+    }
+    Ok(ids)
 }
 
 /// Start background clipboard monitoring and persist the enabled state so the
@@ -1682,6 +1763,12 @@ pub fn run() {
         .manage(ShelfState::new())
         .setup(move |app| {
             let settings = config::load(app.handle());
+            // Move a pre-multi-key bare envelope into the provider map once.
+            if let Err(error) =
+                secrets::migrate_legacy(app.handle(), &settings.provider.provider_id)
+            {
+                eprintln!("[transnap] failed to migrate credential vault: {error}");
+            }
             if let Some(main) = app.get_webview_window("main") {
                 apply_window_material(&main);
                 apply_native_theme(&main, &settings.theme);
@@ -1781,8 +1868,11 @@ pub fn run() {
             get_settings,
             save_settings,
             target_languages,
+            ai_presets,
+            translation_options,
             get_api_key,
             save_api_key,
+            list_provider_models,
             update_shortcut,
             cancel_capture,
             toggle_shelf,
