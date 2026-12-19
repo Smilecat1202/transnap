@@ -57,6 +57,9 @@ rustls = { version = "0.23", default-features = false, features = [
 ] }
 base64 = "0.22"
 futures-util = "0.3.34"
+# Async timer for cloud-request retry backoff. Already in the tree via reqwest;
+# declared directly so the `time` feature is usable.
+tokio = { version = "1", features = ["time"] }
 # QR code generation (core only; rendered via the existing image crate).
 qrcode = { version = "0.15", default-features = false }
 # QR code decoding over an embedded quirc C library (no extra image version).
@@ -93,6 +96,10 @@ windows = { version = "0.101", features = [
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-single-instance = "2"
+
+[dev-dependencies]
+# Test-only runtime/macros for `#[tokio::test]`; not linked into the app.
+tokio = { version = "1", features = ["rt", "macros", "time"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -49,27 +49,21 @@ pub async fn translate_blocks(
         ],
     });
 
-    let mut request = client.post(
-        reqwest::Url::parse(&settings.provider.base_url)
-            .map_err(|error| format!("invalid endpoint: {error}"))?
-            .join("chat/completions")
-            .map_err(|error| format!("invalid endpoint: {error}"))?,
-    );
-    if !settings.provider.api_key.is_empty() {
-        request = request.bearer_auth(&settings.provider.api_key);
-    }
+    let url = reqwest::Url::parse(&settings.provider.base_url)
+        .map_err(|error| format!("invalid endpoint: {error}"))?
+        .join("chat/completions")
+        .map_err(|error| format!("invalid endpoint: {error}"))?;
+    let api_key = settings.provider.api_key.clone();
 
-    let response = request
-        .json(&body)
-        .send()
-        .await
-        .map_err(|error| format!("request failed: {error}"))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let detail = response.text().await.unwrap_or_default();
-        return Err(format!("provider returned {status}: {detail}"));
-    }
+    // Retry transient gateway/network failures and normalize the final error.
+    let response = crate::http_util::send_with_retry(|| {
+        let mut request = client.post(url.clone());
+        if !api_key.is_empty() {
+            request = request.bearer_auth(&api_key);
+        }
+        request.json(&body)
+    })
+    .await?;
 
     let parsed: Value = response
         .json()

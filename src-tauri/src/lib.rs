@@ -5,6 +5,7 @@ mod clipboard_watch;
 mod config;
 mod explain;
 mod hashing;
+mod http_util;
 mod ocr;
 mod paste;
 mod pin;

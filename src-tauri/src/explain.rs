@@ -103,21 +103,18 @@ pub async fn explain_capture(
         .join("chat/completions")
         .map_err(|error| format!("invalid endpoint: {error}"))?;
 
-    let mut request = app_state_client()?.post(endpoint).json(&body);
-    if !settings.provider.api_key.is_empty() {
-        request = request.bearer_auth(&settings.provider.api_key);
-    }
+    let client = app_state_client()?;
+    let api_key = settings.provider.api_key.clone();
 
-    let response = request
-        .send()
-        .await
-        .map_err(|error| format!("request failed: {error}"))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let detail = response.text().await.unwrap_or_default();
-        return Err(format!("provider returned {status}: {detail}"));
-    }
+    // Retry transient gateway/network failures and normalize the final error.
+    let response = crate::http_util::send_with_retry(|| {
+        let mut request = client.post(endpoint.clone());
+        if !api_key.is_empty() {
+            request = request.bearer_auth(&api_key);
+        }
+        request.json(&body)
+    })
+    .await?;
 
     let mut buffer = String::new();
     let mut answer = String::new();
