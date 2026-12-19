@@ -236,6 +236,8 @@ export default function SettingsPage() {
   const [modelOptions, setModelOptions] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [customModel, setCustomModel] = useState("");
   const [transStyles, setTransStyles] = useState<[string, string][]>([]);
   const [transDomains, setTransDomains] = useState<[string, string][]>([]);
   const firstRun = useRef(true);
@@ -1109,33 +1111,90 @@ export default function SettingsPage() {
 
                     <div className="ai-field">
                       <label htmlFor="ai-model">模型</label>
-                      <input
-                        id="ai-model"
-                        list="ai-model-options"
-                        type="text"
-                        spellCheck={false}
-                        autoComplete="off"
-                        autoCapitalize="off"
-                        value={settings.provider.model}
-                        onChange={(event) =>
-                          patch({
-                            provider: {
-                              ...settings.provider,
-                              model: event.target.value,
-                            },
-                          })
+                      <div
+                        className={
+                          "model-picker" + (modelPickerOpen ? " open" : "")
                         }
-                        placeholder={
-                          modelOptions.length
-                            ? "选择或输入模型"
-                            : "先测试连接获取模型"
-                        }
-                      />
-                      <datalist id="ai-model-options">
-                        {modelOptions.map((model) => (
-                          <option key={model} value={model} />
-                        ))}
-                      </datalist>
+                      >
+                        <button
+                          type="button"
+                          className="model-trigger"
+                          onClick={() => {
+                            setCustomModel("");
+                            setModelPickerOpen((open) => !open);
+                          }}
+                        >
+                          <span className="model-trigger-value">
+                            {settings.provider.model || "先测试连接获取模型"}
+                          </span>
+                          <span className="model-caret" />
+                        </button>
+                        {modelPickerOpen && (
+                          <button
+                            type="button"
+                            className="model-backdrop"
+                            onClick={() => setModelPickerOpen(false)}
+                            aria-label="关闭"
+                          />
+                        )}
+                        {modelPickerOpen && (
+                          <div className="model-menu">
+                            {modelOptions.length === 0 && (
+                              <div className="model-empty">
+                                先点「测试连接」获取模型
+                              </div>
+                            )}
+                            {modelOptions.map((model) => (
+                              <button
+                                type="button"
+                                key={model}
+                                className={
+                                  "model-option" +
+                                  (model === settings.provider.model
+                                    ? " selected"
+                                    : "")
+                                }
+                                onClick={() => {
+                                  patch({
+                                    provider: {
+                                      ...settings.provider,
+                                      model,
+                                    },
+                                  });
+                                  setModelPickerOpen(false);
+                                }}
+                              >
+                                <span>{model}</span>
+                                <span className="model-check">✓</span>
+                              </button>
+                            ))}
+                            <div className="model-custom">
+                              <input
+                                type="text"
+                                spellCheck={false}
+                                autoComplete="off"
+                                placeholder="手动输入模型名，回车确认"
+                                value={customModel}
+                                onChange={(event) =>
+                                  setCustomModel(event.target.value)
+                                }
+                                onKeyDown={(event) => {
+                                  const value = customModel.trim();
+                                  if (event.key === "Enter" && value) {
+                                    patch({
+                                      provider: {
+                                        ...settings.provider,
+                                        model: value,
+                                      },
+                                    });
+                                    setModelPickerOpen(false);
+                                  }
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     <div className="btn-row">

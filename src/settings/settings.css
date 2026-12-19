@@ -1031,3 +1031,146 @@ body {
   opacity: 0.55;
   cursor: default;
 }
+
+/* Model picker — custom dropdown that shows every available model. */
+.model-picker {
+  position: relative;
+}
+
+.model-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--card-hairline);
+  border-radius: var(--radius-control);
+  background: var(--card-bg);
+  color: var(--tn-text);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.model-trigger:hover,
+.model-picker.open .model-trigger {
+  border-color: var(--tn-accent);
+}
+
+.model-trigger-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.model-caret {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-right: 1.5px solid var(--tn-muted);
+  border-bottom: 1.5px solid var(--tn-muted);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 0.15s ease;
+}
+
+.model-picker.open .model-caret {
+  transform: rotate(-135deg) translateY(-2px);
+}
+
+.model-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.model-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  z-index: 30;
+  max-height: 260px;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--card-hairline);
+  border-radius: var(--radius-control);
+  background: var(--card-bg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+}
+
+.model-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--tn-muted);
+}
+
+.model-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--tn-text);
+  font-size: 13px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.model-option > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-option:hover {
+  background: rgba(127, 127, 127, 0.14);
+}
+
+.model-option.selected {
+  color: var(--tn-accent);
+  font-weight: 600;
+}
+
+.model-check {
+  flex: none;
+  font-size: 12px;
+  color: var(--tn-accent);
+  visibility: hidden;
+}
+
+.model-option.selected .model-check {
+  visibility: visible;
+}
+
+.model-custom {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--card-hairline);
+}
+
+.model-custom input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--card-hairline);
+  border-radius: 8px;
+  background: var(--card-bg);
+  color: var(--tn-text);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+}
+
+.model-custom input:focus {
+  border-color: var(--tn-accent);
+}
