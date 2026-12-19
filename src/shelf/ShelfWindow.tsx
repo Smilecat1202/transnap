@@ -19,6 +19,21 @@ interface HistoryItem {
 // "recent" is the time-ordered working list, "pinned" only shows favorites.
 type ShelfFilter = "recent" | "pinned";
 
+// A short-lived clone of a card that flies from the card's resting position to
+// the cursor when the user clicks to copy. The original card stays in flow;
+// only this overlay moves. `armed` flips on the next frame to start the motion.
+interface FlyClone {
+  key: number;
+  item: HistoryItem;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  dx: number;
+  dy: number;
+  armed: boolean;
+}
+
 // A standalone hex color value gets a real color swatch instead of plain text.
 const HEX_COLOR =
   /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -131,10 +146,20 @@ export default function ShelfWindow() {
   // The single expanded card. Only its id is needed; the detail region lives
   // inside the card itself rather than in a separate floating panel.
   const [focusId, setFocusId] = useState<string | null>(null);
+  // The clone currently flying toward the cursor, if any.
+  const [fly, setFly] = useState<FlyClone | null>(null);
 
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const listRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef(0);
+  const flyTimerRef = useRef(0);
+  // Mirror of focusId readable inside the polling closure without re-running
+  // the effect; used to keep the active card "sticky" across pointer jitter.
+  const focusIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    focusIdRef.current = focusId;
+  }, [focusId]);
 
   const registerCard = useCallback(
     (id: string, element: HTMLDivElement | null) => {
@@ -209,27 +234,42 @@ export default function ShelfWindow() {
   // (null once the pointer leaves). Hit-test the live card rectangles.
   useEffect(() => {
     const hitTest = (clientY: number): string | null => {
-      // Pick the card whose centre is nearest. Using centre distance rather
-      // than a strict in-rect test keeps a stable focus while the pointer
-      // crosses the 9px gaps between cards, so the accordion never flickers.
-      let hit: string | null = null;
-      let bestDistance = Infinity;
+      const rects: Array<{ id: string; top: number; bottom: number }> = [];
       cardRefs.current.forEach((card, id) => {
         const rect = card.getBoundingClientRect();
-        const center = rect.top + rect.height / 2;
+        rects.push({ id, top: rect.top, bottom: rect.bottom });
+      });
+      if (rects.length === 0) return null;
+      rects.sort((a, b) => a.top - b.top);
+
+      // 1. Strict in-rect hit: the pointer is physically inside a card.
+      // Cards never overlap in normal flow, so at most one can match.
+      const inside = rects.find((r) => clientY >= r.top && clientY <= r.bottom);
+      if (inside) return inside.id;
+
+      // 2. The pointer sits in a gap (or above/below). Keep the active card
+      // "sticky": hovering a gap never flips between neighbours, and only
+      // entering another card's rectangle switches focus. This removes the
+      // edge flicker where the accordion opened and closed in a tight loop.
+      const current = focusIdRef.current;
+      if (current && rects.some((r) => r.id === current)) return current;
+
+      // No active focus yet (pointer just entered): fall back to nearest centre.
+      let hit: string | null = null;
+      let bestDistance = Infinity;
+      for (const r of rects) {
+        const center = (r.top + r.bottom) / 2;
         const distance = Math.abs(center - clientY);
         if (distance < bestDistance) {
           bestDistance = distance;
-          hit = id;
+          hit = r.id;
         }
-      });
+      }
       return hit;
     };
 
     const apply = (clientY: number) => {
-      const hit = hitTest(clientY);
-      setFocusId(hit);
-      keepInView(hit);
+      setFocusId(hitTest(clientY));
     };
 
     const reset = () => {
@@ -253,18 +293,16 @@ export default function ShelfWindow() {
       void pointerPromise.then((unlisten) => unlisten());
       cancelAnimationFrame(rafRef.current);
     };
-  }, [open, keepInView]);
+  }, [open]);
 
-  // Re-keep the card in view once the expand animation settles, covering the
-  // case where the pointer rests while the card's height changes.
+  // Keep the focused card in view, but only after the expand animation has
+  // finished. Scrolling against an intermediate height moved the list several
+  // times per hover, which read as a bounce. One adjustment at the end keeps
+  // the card visible without fighting the transition.
   useEffect(() => {
     if (!focusId) return;
-    const raf = requestAnimationFrame(() => keepInView(focusId));
-    const timer = window.setTimeout(() => keepInView(focusId), 420);
-    return () => {
-      cancelAnimationFrame(raf);
-      window.clearTimeout(timer);
-    };
+    const timer = window.setTimeout(() => keepInView(focusId), 360);
+    return () => window.clearTimeout(timer);
   }, [focusId, keepInView]);
 
   // Reset the scroll position whenever the view changes.
@@ -282,7 +320,38 @@ export default function ShelfWindow() {
     [items, filter],
   );
 
-  const copyItem = async (item: HistoryItem) => {
+  // Spawn a clone of the card at its resting rectangle and send it to the
+  // cursor (a macOS "genie"-style confirmation). The original card never moves.
+  const launchFly = (item: HistoryItem, event: React.MouseEvent) => {
+    const card = cardRefs.current.get(item.id);
+    if (!card) return;
+    const rect = card.getBoundingClientRect();
+    window.clearTimeout(flyTimerRef.current);
+    const key = Date.now();
+    setFly({
+      key,
+      item,
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      dx: event.clientX - (rect.left + rect.width / 2),
+      dy: event.clientY - (rect.top + rect.height / 2),
+      armed: false,
+    });
+    // Paint the clone at its origin first, then arm on the next frame so the
+    // transition runs from the card toward the pointer rather than jumping.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setFly((current) =>
+          current && current.key === key ? { ...current, armed: true } : current,
+        );
+      });
+    });
+    flyTimerRef.current = window.setTimeout(() => setFly(null), 560);
+  };
+
+  const copyItem = async (item: HistoryItem, event: React.MouseEvent) => {
     try {
       if (item.kind === "text" && item.text) {
         await invoke("copy_text_to_clipboard", { text: item.text });
@@ -298,6 +367,7 @@ export default function ShelfWindow() {
       }
       setCopiedId(item.id);
       window.setTimeout(() => setCopiedId(""), 1100);
+      launchFly(item, event);
     } catch {
       // A backend clipboard write can still fail; clicking the card retries.
     }
@@ -404,7 +474,7 @@ export default function ShelfWindow() {
                 } ${item.pinned ? "is-pinned" : ""} ${
                   isFocus ? "is-focus" : ""
                 }`}
-                onClick={() => copyItem(item)}
+                onClick={(event) => copyItem(item, event)}
                 onDoubleClick={() => removeItem(item.id)}
                 title="单击复制 · 双击移除"
               >
@@ -482,6 +552,38 @@ export default function ShelfWindow() {
           })}
         </div>
       </div>
+
+      {fly && (
+        <div
+          className={`s-fly ${fly.armed ? "is-armed" : ""}`}
+          style={
+            {
+              left: fly.left,
+              top: fly.top,
+              width: fly.width,
+              height: fly.height,
+              "--fly-dx": `${fly.dx}px`,
+              "--fly-dy": `${fly.dy}px`,
+            } as React.CSSProperties
+          }
+        >
+          <div className="s-card-head">
+            <span className="s-card-icon">
+              {colorValueOf(fly.item.text) ? (
+                <span
+                  className="s-card-swatch"
+                  style={{
+                    background: colorValueOf(fly.item.text) ?? undefined,
+                  }}
+                />
+              ) : (
+                <TypeGlyph item={fly.item} />
+              )}
+            </span>
+            <span className="s-card-title">{deriveTitle(fly.item)}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

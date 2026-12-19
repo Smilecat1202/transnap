@@ -252,8 +252,10 @@
   position: relative;
   margin-top: 7px;
   overflow: hidden;
-  /* easeOutExpo: quick at first, then it settles gently. */
-  transition: max-height 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+  /* easeOutQuint: fast start, then a long gentle settle so neighbours glide
+     into place instead of arriving abruptly (the previous expo curve stalled
+     too hard once shorter content reached its real height). */
+  transition: max-height 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Compact: text shows two lines; image shows a short cropped strip. */
@@ -473,4 +475,37 @@
 
 .shelf-list::-webkit-scrollbar-thumb:hover {
   background: var(--tn-muted);
+}
+
+/* ---------- Copy "fly to cursor" clone ---------- */
+
+/* A fixed, non-interactive clone of the clicked card. It starts exactly over
+   the card's rectangle and, once armed, translates to the pointer while
+   shrinking and fading — a genie-style confirmation. Because it is out of
+   flow and pointer-events:none, the real card never moves or loses its spot. */
+.s-fly {
+  position: fixed;
+  z-index: 999;
+  padding: 8px 10px 9px;
+  border-radius: 12px;
+  background: var(--shelf-bg);
+  border: 1px solid
+    color-mix(in srgb, var(--tn-accent) 55%, transparent);
+  box-shadow:
+    0 10px 24px rgba(15, 23, 42, 0.22),
+    0 2px 6px rgba(15, 23, 42, 0.12);
+  pointer-events: none;
+  overflow: hidden;
+  transform-origin: center center;
+  transform: translate(0, 0) scale(1);
+  opacity: 1;
+  /* Ease toward the cursor: steady travel, gentle settle, fade as it shrinks. */
+  transition:
+    transform 0.48s cubic-bezier(0.5, 0, 0.9, 0.4),
+    opacity 0.48s ease-in;
+}
+
+.s-fly.is-armed {
+  transform: translate(var(--fly-dx), var(--fly-dy)) scale(0.18);
+  opacity: 0;
 }

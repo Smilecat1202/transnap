@@ -1422,6 +1422,8 @@ fn copy_as_plain_text() -> Result<String, String> {
 /// Write an arbitrary string (e.g. a picked HEX/RGB colour) to the clipboard.
 #[tauri::command]
 fn copy_text_to_clipboard(text: String) -> Result<(), String> {
+    // Mark before writing so the clipboard poll does not re-record our own text.
+    clipboard_watch::mark_self_text(&text);
     let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
     clipboard
         .set_text(text)

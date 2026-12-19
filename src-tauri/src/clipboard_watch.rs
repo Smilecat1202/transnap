@@ -89,6 +89,42 @@ fn take_self_image(fp: u64) -> bool {
     false
 }
 
+/// Fingerprints of text the app itself just wrote to the clipboard (e.g. the
+/// user clicking a shelf card to re-copy it). The watch loop skips these so
+/// re-copying inside the shelf does not add the same content again.
+static SELF_TEXT_FPS: Mutex<VecDeque<(u64, Instant)>> = Mutex::new(VecDeque::new());
+
+/// Remember that the app itself just put this string on the clipboard.
+pub fn mark_self_text(text: &str) {
+    let fp = fingerprint(text.as_bytes());
+    let now = Instant::now();
+    if let Ok(mut queue) = SELF_TEXT_FPS.lock() {
+        while let Some((_, marked_at)) = queue.front()
+            && now.duration_since(*marked_at) > SELF_SUPPRESS_WINDOW
+        {
+            queue.pop_front();
+        }
+        queue.push_back((fp, now));
+    }
+}
+
+/// Consumable check mirroring [`take_self_image`], but for text.
+fn take_self_text(fp: u64) -> bool {
+    let now = Instant::now();
+    if let Ok(mut queue) = SELF_TEXT_FPS.lock() {
+        while let Some((_, marked_at)) = queue.front()
+            && now.duration_since(*marked_at) > SELF_SUPPRESS_WINDOW
+        {
+            queue.pop_front();
+        }
+        if let Some(position) = queue.iter().position(|(candidate, _)| *candidate == fp) {
+            queue.remove(position);
+            return true;
+        }
+    }
+    false
+}
+
 fn frontmost_name() -> Option<String> {
     active_win_pos_rs::get_active_window()
         .ok()
@@ -197,7 +233,9 @@ fn watch_loop(app: AppHandle, running: Arc<AtomicBool>) {
             let current = fingerprint(text.as_bytes());
             if last_fingerprint != Some(current) {
                 last_fingerprint = Some(current);
-                if !should_skip(&app) {
+                // Skip text the app itself just wrote (e.g. re-copy from the
+                // shelf) so the same content is not recorded again.
+                if !take_self_text(current) && !should_skip(&app) {
                     let _ = crate::store::insert_text(&app, text, frontmost_name());
                 }
             }
