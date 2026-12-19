@@ -534,7 +534,10 @@ fn install_capture_focus_monitor(app: &AppHandle) {
                         && global.x < f.origin.x + f.size.width
                         && global.y >= f.origin.y
                         && global.y < f.origin.y + f.size.height;
-                    if inside && window.windowNumber() != key_num {
+                    // G58: only re-key a window that is already on-screen.
+                    // A hidden overlay must never be raised here, otherwise it
+                    // could be painted into a frame that is being grabbed.
+                    if inside && window.isVisible() && window.windowNumber() != key_num {
                         window.makeKeyAndOrderFront(None);
                         // Becoming key resets NSCursor; restore the crosshair.
                         objc2_app_kit::NSCursor::crosshairCursor().set();

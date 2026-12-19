@@ -221,7 +221,28 @@ fn capture_screencapturekit_impl() -> Result<Vec<RawScreen>, String> {
     // Always query the current shareable content; never reuse a stale snapshot.
     let content = SCShareableContent::get().map_err(|e| e.to_string())?;
 
+    let current_pid = std::process::id() as i32;
+
     let mut screens = Vec::with_capacity(monitors.len());
+
+    // G58: exclude every window owned by this process from the grab. The frozen
+    // frame must show the desktop exactly as it was, never our own overlays/
+    // panels. Relying on the overlays being hidden at grab time is fragile: a
+    // focus-monitor re-order or a not-yet-reset reused webview could otherwise
+    // paint the dim/red highlight into the captured frame. Excluding by PID is
+    // timing-independent, so the frame is correct under every ordering.
+    let all_windows = content.windows();
+    let self_windows: Vec<_> = all_windows
+        .iter()
+        .filter(|sc_window| {
+            sc_window
+                .owning_application()
+                .map(|app| app.process_id())
+                .unwrap_or(-1)
+                == current_pid
+        })
+        .collect();
+
     for (index, monitor) in monitors.iter().enumerate() {
         let meta = monitor_meta(monitor, index)?;
         let display_id = monitor.id().map_err(|e| e.to_string())?;
@@ -232,16 +253,17 @@ fn capture_screencapturekit_impl() -> Result<Vec<RawScreen>, String> {
             .find(|candidate| candidate.display_id() == display_id)
             .ok_or_else(|| format!("display {display_id} not found in shareable content"))?;
 
-        // No windows are excluded: the overlays stay hidden until the grab ends.
+        // Exclude all of this process's windows so the frozen frame never
+        // contains our own overlay/panel UI regardless of timing.
         let filter = SCContentFilter::create()
             .with_display(display)
-            .with_excluding_windows(&[])
+            .with_excluding_windows(&self_windows)
             .build()
             .map_err(|e| e.to_string())?;
 
         // macOS 26+ uses the modern screenshot API with ignoreShadows=false so
         // every window drop shadow is baked into the frozen frame. Older systems
-        // fall back to the legacy single-shot API, where that option does not exist.
+        // fall back to the legacy single-shot API, where that API is unavailable.
         let image = if keep_shadows {
             let configuration = SCScreenshotConfiguration::new()
                 .map_err(|e| e.to_string())?
