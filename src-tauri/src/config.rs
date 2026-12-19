@@ -60,6 +60,18 @@ pub struct AppSettings {
     /// Width (thickness) of the handle in logical points. The window and the
     /// visible bar share this width, so the hit area matches the bar.
     pub shelf_edge_thickness: f64,
+    /// Keys of tools the user has switched off. An empty list means every tool
+    /// is enabled. Storing the disabled set (rather than the enabled set) keeps
+    /// newly added tools on by default and stays compatible with old configs.
+    pub disabled_tools: Vec<String>,
+}
+
+impl AppSettings {
+    /// Whether a tool is enabled. A tool is enabled unless its key appears in
+    /// `disabled_tools`.
+    pub fn is_tool_enabled(&self, tool: &str) -> bool {
+        !self.disabled_tools.iter().any(|item| item == tool)
+    }
 }
 
 impl Default for AppSettings {
@@ -80,6 +92,7 @@ impl Default for AppSettings {
             shelf_edge_length: 80.0,
             shelf_edge_origin: 0.5,
             shelf_edge_thickness: 5.0,
+            disabled_tools: Vec::new(),
         }
     }
 }
@@ -147,4 +160,40 @@ pub fn save(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
         error.to_string()
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_settings_keep_every_tool_enabled() {
+        let settings = AppSettings::default();
+        assert!(settings.disabled_tools.is_empty());
+        for tool in ["capture", "ocr", "shelf", "history", "sleep"] {
+            assert!(settings.is_tool_enabled(tool), "默认应启用 {tool}");
+        }
+    }
+
+    #[test]
+    fn only_listed_tools_are_disabled() {
+        let settings = AppSettings {
+            disabled_tools: vec!["sleep".to_string(), "shelf".to_string()],
+            ..Default::default()
+        };
+        assert!(!settings.is_tool_enabled("sleep"));
+        assert!(!settings.is_tool_enabled("shelf"));
+        // 未列入禁用名单的工具保持启用。
+        assert!(settings.is_tool_enabled("capture"));
+        assert!(settings.is_tool_enabled("history"));
+    }
+
+    #[test]
+    fn legacy_config_without_disabled_tools_defaults_to_enabled() {
+        // 旧版本写出的 settings.json 没有 disabledTools 字段。
+        let legacy = r#"{"captureShortcut":"Cmd+Shift+X","theme":"dark"}"#;
+        let settings: AppSettings = serde_json::from_str(legacy).expect("旧配置应能反序列化");
+        assert!(settings.disabled_tools.is_empty());
+        assert!(settings.is_tool_enabled("capture"));
+    }
 }

@@ -100,6 +100,48 @@ const TOOLBOX: ToolEntry[] = [
   { key: "shelf", title: "置物架", desc: "常驻贴图与片段" },
 ];
 
+type AiPreset = {
+  id: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+};
+
+// OpenAI-compatible endpoints. Picking a preset fills the endpoint and model;
+// users can still edit either field freely afterwards.
+const AI_PRESETS: AiPreset[] = [
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-v4-flash",
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+  },
+  {
+    id: "qwen",
+    label: "通义千问",
+    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    model: "qwen-plus",
+  },
+  {
+    id: "zhipu",
+    label: "智谱 GLM",
+    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    model: "glm-4.5-flash",
+  },
+  {
+    id: "ollama",
+    label: "Ollama 本地",
+    baseUrl: "http://localhost:11434/v1",
+    model: "qwen2.5",
+  },
+];
+
 function ToolGlyph({ name }: { name: string }) {
   const common = {
     width: 22,
@@ -203,6 +245,8 @@ export default function SettingsPage() {
   const [newApp, setNewApp] = useState("");
   const [version, setVersion] = useState("");
   const [status, setStatus] = useState<SaveStatus>("idle");
+  const [apiKey, setApiKey] = useState("");
+  const [languages, setLanguages] = useState<[string, string][]>([]);
   const firstRun = useRef(true);
 
   useEffect(() => {
@@ -220,6 +264,10 @@ export default function SettingsPage() {
       .then(setSourceApps)
       .catch(() => {});
     getVersion().then(setVersion).catch(() => {});
+    invoke<string>("get_api_key").then(setApiKey).catch(() => {});
+    invoke<[string, string][]>("target_languages")
+      .then(setLanguages)
+      .catch(() => {});
   }, []);
 
   // Persist settings with a short debounce.
@@ -244,6 +292,30 @@ export default function SettingsPage() {
     (changes: Partial<AppSettings>) =>
       setSettings((prev) => (prev ? { ...prev, ...changes } : prev)),
     [],
+  );
+
+  // Write the key to the OS credential store when the field loses focus, so we
+  // don't hit the keychain on every keystroke. An empty value clears it.
+  const persistApiKey = useCallback(async () => {
+    try {
+      await invoke("save_api_key", { apiKey: apiKey.trim() });
+      toast.success(apiKey.trim() ? "Key 已保存" : "Key 已清除");
+    } catch (error) {
+      toast.error(`保存失败：${String(error)}`);
+    }
+  }, [apiKey]);
+
+  const applyPreset = useCallback(
+    (preset: AiPreset) => {
+      patch({
+        provider: {
+          baseUrl: preset.baseUrl,
+          model: preset.model,
+          apiKey,
+        },
+      });
+    },
+    [apiKey, patch],
   );
 
   const changeCaptureShortcut = useCallback(
@@ -458,6 +530,19 @@ export default function SettingsPage() {
     );
   };
 
+  // Flip a tool's enabled state. The disabled list is patched into settings and
+  // saved by the existing debounce, so the backend gate picks it up at once.
+  const toggleTool = (key: string) => {
+    const disabled = settings?.disabledTools ?? [];
+    const next = disabled.includes(key)
+      ? disabled.filter((item) => item !== key)
+      : [...disabled, key];
+    patch({ disabledTools: next });
+  };
+
+  const isToolOn = (key: string) =>
+    !(settings?.disabledTools ?? []).includes(key);
+
   const saveStateText: ReactNode = (
     <span className="content-save-state">
       {status === "saving" && "保存中…"}
@@ -502,22 +587,53 @@ export default function SettingsPage() {
               <>
                 {tab === "toolbox" && (
                   <div className="toolbox-grid">
-                    {TOOLBOX.map((entry) => (
-                      <button
-                        key={entry.key}
-                        type="button"
-                        className="tool-entry"
-                        onClick={() => launchTool(entry.key)}
-                      >
-                        <span className="tool-entry-icon">
-                          <ToolGlyph name={entry.key} />
-                        </span>
-                        <span className="tool-entry-text">
-                          <span className="tool-entry-title">{entry.title}</span>
-                          <span className="tool-entry-desc">{entry.desc}</span>
-                        </span>
-                      </button>
-                    ))}
+                    {TOOLBOX.map((entry) => {
+                      const on = isToolOn(entry.key);
+                      return (
+                        <div
+                          key={entry.key}
+                          className={`tool-entry ${on ? "" : "is-off"}`}
+                          role="button"
+                          tabIndex={on ? 0 : -1}
+                          aria-disabled={!on}
+                          onClick={() => on && launchTool(entry.key)}
+                          onKeyDown={(event) => {
+                            if (
+                              on &&
+                              (event.key === "Enter" || event.key === " ")
+                            ) {
+                              event.preventDefault();
+                              launchTool(entry.key);
+                            }
+                          }}
+                        >
+                          <span className="tool-entry-icon">
+                            <ToolGlyph name={entry.key} />
+                          </span>
+                          <span className="tool-entry-text">
+                            <span className="tool-entry-title">
+                              {entry.title}
+                            </span>
+                            <span className="tool-entry-desc">
+                              {entry.desc}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            className={`tool-switch ${on ? "on" : ""}`}
+                            role="switch"
+                            aria-checked={on}
+                            aria-label={`${entry.title}开关`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              toggleTool(entry.key);
+                            }}
+                          >
+                            <span className="tool-switch-knob" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -805,15 +921,101 @@ export default function SettingsPage() {
               </div>
             )}
 
-            {tab === "ai" && (
-              <div className="placeholder-card">
-                <span className="placeholder-badge">即将推出</span>
-                <h2>AI 能力</h2>
-                <p>
-                  文字识别（OCR）已在截图与工具中可用。AI 翻译、解释与追问将在后续版本加入，
-                  当前先把基础截图与剪贴板能力做扎实。
+            {tab === "ai" && settings && (
+              <section className="form-card ai-card">
+                <h2>AI 服务</h2>
+                <p className="card-desc">
+                  接入任意 OpenAI 兼容接口，用于截图翻译。API Key 只存系统钥匙串，不写入文件。
                 </p>
-              </div>
+
+                <div className="ai-presets">
+                  {AI_PRESETS.map((preset) => {
+                    const active =
+                      settings.provider.baseUrl === preset.baseUrl &&
+                      settings.provider.model === preset.model;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={active ? "active" : ""}
+                        onClick={() => applyPreset(preset)}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="ai-field">
+                  <label htmlFor="ai-base-url">接口地址</label>
+                  <input
+                    id="ai-base-url"
+                    type="text"
+                    spellCheck={false}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    value={settings.provider.baseUrl}
+                    onChange={(event) =>
+                      patch({
+                        provider: {
+                          ...settings.provider,
+                          baseUrl: event.target.value,
+                        },
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="ai-field">
+                  <label htmlFor="ai-model">模型</label>
+                  <input
+                    id="ai-model"
+                    type="text"
+                    spellCheck={false}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    value={settings.provider.model}
+                    onChange={(event) =>
+                      patch({
+                        provider: {
+                          ...settings.provider,
+                          model: event.target.value,
+                        },
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="ai-field">
+                  <label htmlFor="ai-key">API Key</label>
+                  <input
+                    id="ai-key"
+                    type="password"
+                    autoComplete="off"
+                    value={apiKey}
+                    onChange={(event) => setApiKey(event.target.value)}
+                    onBlur={persistApiKey}
+                    placeholder="粘贴后点击别处保存"
+                  />
+                </div>
+
+                <div className="ai-field">
+                  <label htmlFor="ai-target">翻译目标语言</label>
+                  <select
+                    id="ai-target"
+                    value={settings.targetLanguage}
+                    onChange={(event) =>
+                      patch({ targetLanguage: event.target.value })
+                    }
+                  >
+                    {languages.map(([code, name]) => (
+                      <option key={code} value={code}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </section>
             )}
 
             {tab === "about" && (

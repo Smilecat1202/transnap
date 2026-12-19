@@ -21,6 +21,7 @@ export interface AppSettings {
   shelfEdgeLength: number;
   shelfEdgeOrigin: number;
   shelfEdgeThickness: number;
+  disabledTools: string[];
 }
 
 export interface OcrBlock {

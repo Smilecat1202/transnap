@@ -52,6 +52,7 @@ import {
   IconSave,
   IconClose,
   IconOcr,
+  IconTranslate,
 } from "./icons";
 import "./capture.css";
 
@@ -82,7 +83,9 @@ type Phase =
   | "measuring"
   | "annotate"
   | "ocr"
-  | "ocr-result";
+  | "ocr-result"
+  | "translate"
+  | "translate-result";
 
 interface LogicalRect {
   x: number;
@@ -169,6 +172,12 @@ export default function CaptureOverlay() {
   const [ocrText, setOcrText] = useState("");
   const [ocrError, setOcrError] = useState("");
   const [ocrCopied, setOcrCopied] = useState(false);
+  const [translatePairs, setTranslatePairs] = useState<
+    { source: string; target: string }[]
+  >([]);
+  const [translateError, setTranslateError] = useState("");
+  const [translateCopied, setTranslateCopied] = useState(false);
+  const [translateStage, setTranslateStage] = useState("");
 
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameData = useRef<ImageData | null>(null);
@@ -1161,6 +1170,17 @@ export default function CaptureOverlay() {
     }
   }, [ocrText]);
 
+  const handleCopyTranslate = useCallback(async () => {
+    const text = translatePairs.map((pair) => pair.target).join("\n");
+    try {
+      await invoke("copy_text_to_clipboard", { text });
+      setTranslateCopied(true);
+      setTimeout(() => setTranslateCopied(false), 1500);
+    } catch (error) {
+      toast.error(`复制失败：${String(error)}`);
+    }
+  }, [translatePairs]);
+
   // Pin the current selection to the screen as an always-on-top window.
   // Declared before the keyboard effect so the P shortcut can call it.
   const handlePin = useCallback(async () => {
@@ -1558,6 +1578,65 @@ export default function CaptureOverlay() {
     }
   }, []);
 
+  // Run native OCR followed by AI translation over the current selection.
+  const handleTranslate = useCallback(async () => {
+    if (!pngBytes.current) return;
+    const png = Array.from(pngBytes.current);
+    setTranslateError("");
+    setTranslateCopied(false);
+    setTranslatePairs([]);
+    setTranslateStage("正在识别文字…");
+    setPhase("translate");
+
+    // Mirror the backend pipeline stage in the busy card.
+    const unlisten = await listen<{ stage: string }>(
+      "translate-progress",
+      (event) => {
+        switch (event.payload.stage) {
+          case "ocr":
+            setTranslateStage("正在识别文字…");
+            break;
+          case "connecting":
+            setTranslateStage("正在连接…");
+            break;
+          case "translating":
+            setTranslateStage("正在翻译…");
+            break;
+          default:
+            setTranslateStage("即将完成…");
+        }
+      },
+    );
+
+    try {
+      const result = await invoke<{
+        blocks: OcrBlock[];
+        translations: string[];
+      }>("translate_capture", { png });
+
+      const pairs = result.blocks
+        .map((block, index) => ({
+          source: block.text,
+          target: result.translations[index] ?? block.text,
+        }))
+        .filter((pair) => pair.source.trim().length > 0);
+
+      if (pairs.length === 0) {
+        setTranslateError("未识别到文字");
+        setPhase("selected");
+        return;
+      }
+      setTranslatePairs(pairs);
+      setPhase("translate-result");
+    } catch (error) {
+      setTranslateError(String(error));
+      setPhase("selected");
+      toast.error(`翻译失败：${String(error)}`);
+    } finally {
+      unlisten();
+    }
+  }, []);
+
   if (phase === "loading") {
     return (
       <div className="capture-loading">
@@ -1914,6 +1993,22 @@ export default function CaptureOverlay() {
               <IconOcr />
             </button>
           </Tooltip>
+          <Tooltip
+            label="翻译"
+            placement={toolbarPlacement.placeBelow ? "up" : "down"}
+          >
+            <button
+              type="button"
+              className="tool-btn"
+              aria-label="翻译"
+              onClick={() => {
+                exitSubTools();
+                void handleTranslate();
+              }}
+            >
+              <IconTranslate />
+            </button>
+          </Tooltip>
           <span className="capture-toolbar-divider" />
           {/* Close is placed first in the action group, far from the far-right
               copy button where the cursor rests, so an accidental press never
@@ -2026,6 +2121,60 @@ export default function CaptureOverlay() {
                 onClick={handleCopyOcr}
               >
                 {ocrCopied ? "已复制" : "复制文本"}
+              </button>
+              <button
+                type="button"
+                className="ocr-btn"
+                onClick={() => setPhase("selected")}
+              >
+                返回
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Translation in progress: same lightweight centered card as OCR. */}
+      {phase === "translate" && (
+        <div className="ocr-busy-mask">
+          <div className="ocr-panel ocr-busy">
+            <span className="ocr-spinner" />
+            <p>{translateStage || "正在翻译…"}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Translation result: source/target pairs, scrollable, copy targets. */}
+      {phase === "translate-result" && (
+        <div className="ocr-mask">
+          <div className="ocr-panel translate-panel">
+            <div className="ocr-head">
+              <h2>翻译</h2>
+              <button
+                type="button"
+                className="ocr-x"
+                onClick={() => setPhase("selected")}
+                aria-label="关闭"
+              >
+                <IconClose />
+              </button>
+            </div>
+            <div className="translate-list">
+              {translatePairs.map((pair, index) => (
+                <div key={index} className="translate-pair">
+                  <p className="translate-source">{pair.source}</p>
+                  <p className="translate-target">{pair.target}</p>
+                </div>
+              ))}
+            </div>
+            {translateError && <p className="ocr-error">{translateError}</p>}
+            <div className="ocr-actions">
+              <button
+                type="button"
+                className="ocr-btn primary"
+                onClick={handleCopyTranslate}
+              >
+                {translateCopied ? "已复制" : "复制译文"}
               </button>
               <button
                 type="button"

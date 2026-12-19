@@ -563,6 +563,55 @@ body {
   background: #2f5ce0;
 }
 
+/* Translation result panel */
+.translate-panel {
+  width: 460px;
+}
+
+.translate-list {
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.translate-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.translate-list::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 8px;
+}
+
+.translate-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.translate-pair {
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.translate-source {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #94a3b8;
+}
+
+.translate-target {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  font-weight: 600;
+  color: #0f172a;
+}
+
 /* ============================================================
    Dark theme overrides. Light theme keeps the white surfaces above.
    ============================================================ */
@@ -668,6 +717,23 @@ body {
 
 :root[data-theme="dark"] .ocr-btn.primary:hover {
   background: #5a7df0;
+}
+
+:root[data-theme="dark"] .translate-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+:root[data-theme="dark"] .translate-pair {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-theme="dark"] .translate-source {
+  color: #8b94a7;
+}
+
+:root[data-theme="dark"] .translate-target {
+  color: #e8ebf2;
 }
 
 .capture-error {

@@ -1125,6 +1125,10 @@ pub(crate) fn init_shelf(app: &AppHandle) {
 
 /// Tray / toolbox entry: ensure the resident windows exist, then expand.
 pub(crate) fn open_shelf_window(app: &AppHandle) {
+    if is_tool_disabled(app, "shelf") {
+        eprintln!("[transnap] shelf is disabled, ignoring request");
+        return;
+    }
     if app.get_webview_window("shelf").is_none() {
         create_edge_window(app);
         create_shelf_window(app);
@@ -1285,9 +1289,20 @@ fn set_native_theme(app: AppHandle, theme: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Load the current settings and report whether a tool has been switched off.
+/// Every tool entry point funnels through this so a disabled tool can never run
+/// from the tray, a shortcut or any other caller.
+fn is_tool_disabled(app: &AppHandle, tool: &str) -> bool {
+    !config::load(app).is_tool_enabled(tool)
+}
+
 /// Open one of the tool windows from the in-app toolbox.
 #[tauri::command]
 fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
+    // The overview page is the toolbox itself, not a switchable tool.
+    if tool != "overview" && is_tool_disabled(&app, &tool) {
+        return Err(format!("「{tool}」已关闭，请在工具箱中开启"));
+    }
     match tool.as_str() {
         "capture" => start_capture(&app),
         "shelf" => open_shelf_window(&app),
@@ -1985,6 +2000,10 @@ fn apply_native_theme(window: &tauri::WebviewWindow, theme: &str) {
 
 /// Open the clipboard history search window, recreating it if needed.
 pub(crate) fn open_history_window(app: &AppHandle) {
+    if is_tool_disabled(app, "history") {
+        eprintln!("[transnap] history is disabled, ignoring request");
+        return;
+    }
     #[cfg(target_os = "macos")]
     set_activation_policy_any_thread(app, true);
 
@@ -2019,6 +2038,10 @@ pub(crate) fn open_history_window(app: &AppHandle) {
 /// Open the standalone toolbox window (QR / batch / OCR), landing on `tab`.
 /// Reuses the window if it already exists and navigates to the requested tab.
 pub(crate) fn open_tools_window(app: &AppHandle, tab: &str) {
+    if tab != "overview" && is_tool_disabled(app, tab) {
+        eprintln!("[transnap] tool {tab} is disabled, ignoring request");
+        return;
+    }
     #[cfg(target_os = "macos")]
     set_activation_policy_any_thread(app, true);
 
@@ -2246,6 +2269,10 @@ fn shelf_preserved_window_ids(app: &AppHandle) -> Vec<u32> {
 }
 
 pub(crate) fn start_capture(app: &AppHandle) {
+    if is_tool_disabled(app, "capture") {
+        eprintln!("[transnap] capture is disabled, ignoring request");
+        return;
+    }
     let state = app.state::<capture::CaptureState>();
     let already = state.active.lock().map(|active| *active).unwrap_or(false);
     if already {
