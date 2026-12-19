@@ -243,68 +243,66 @@
   color: var(--tn-muted);
 }
 
-.s-card-summary {
-  margin-top: 5px;
+/* ---------- In-card body (single, natural expand) ---------- */
+
+/* The same body element is the compact preview and the expanded content:
+   only its max-height changes, so the preview grows into the full text/image
+   instead of swapping in a separate module. */
+.s-card-body {
+  position: relative;
+  margin-top: 7px;
+  overflow: hidden;
+  /* easeOutExpo: quick at first, then it settles gently. */
+  transition: max-height 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Compact: text shows two lines; image shows a short cropped strip. */
+.is-text-body {
+  /* line-height 1.45 × 2 = 2.9em. */
+  max-height: 2.9em;
+}
+
+.is-image-body {
+  max-height: 52px;
+}
+
+/* Expanded: cap the height and scroll inside; shorter content stays
+   auto-sized because max-height is only an upper bound. */
+.s-card.is-focus .is-text-body {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.s-card.is-focus .is-image-body {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.s-card-fulltext {
+  margin: 0;
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--tn-muted);
-  /* Two preview lines instead of a single hard-truncated one. */
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
-/* ---------- In-card detail region (accordion) ---------- */
-
-.s-card-detail {
-  display: grid;
-  grid-template-rows: 0fr;
-  /* Longer, ease-out (easeOutExpo): the bar moves fast at the start and
-     settles gently instead of snapping the neighbours down. */
-  transition: grid-template-rows 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+.s-card.is-focus .s-card-fulltext {
+  color: var(--tn-text);
 }
 
-.s-card.is-focus .s-card-detail {
-  grid-template-rows: 1fr;
-}
-
-.s-card-detail-inner {
-  position: relative;
-  min-height: 0;
-  overflow: hidden;
-}
-
+/* The image keeps its natural aspect ratio; the body clips it to a strip at
+   rest and reveals the whole image (scrollable for tall ones) on hover. */
 .s-card-media {
   display: block;
   width: 100%;
-  /* Follow the image's natural aspect ratio instead of a fixed 184px box. */
   height: auto;
-  /* Only cap the very tall images; the box itself grows with the content. */
-  max-height: 240px;
-  margin-top: 8px;
-  object-fit: contain;
   border-radius: 9px;
   background: rgba(15, 23, 42, 0.05);
 }
 
 :root[data-theme="dark"] .s-card-media {
   background: rgba(0, 0, 0, 0.3);
-}
-
-.s-card-text {
-  margin: 8px 0 0;
-  /* A subtle inset surface separates the full text from the card head. */
-  padding: 8px 10px 10px;
-  max-height: 220px;
-  overflow: auto;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--tn-text);
-  white-space: pre-wrap;
-  word-break: break-word;
-  background: var(--shelf-detail);
-  border-radius: 9px;
 }
 
 .s-card-loading {
@@ -318,11 +316,12 @@
   color: var(--tn-muted);
 }
 
-/* Favorite button floats over the detail body so it reads on any content. */
+/* Favorite button floats over the body's top-right corner; it only appears
+   once the card expands so the compact preview stays clean. */
 .s-fav {
   position: absolute;
-  top: 14px;
-  right: 6px;
+  top: 0;
+  right: 0;
   width: 26px;
   height: 26px;
   border: none;
@@ -332,8 +331,15 @@
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
-  transition: background 0.15s ease, transform 0.15s ease;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease, background 0.15s ease, transform 0.15s ease;
   z-index: 4;
+}
+
+.s-card.is-focus .s-fav {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .s-fav:hover {
@@ -444,9 +450,9 @@
   color: var(--tn-muted);
 }
 
-/* Reduced motion: drop the accordion expand animation. */
+/* Reduced motion: drop the body expand animation. */
 @media (prefers-reduced-motion: reduce) {
-  .s-card-detail {
+  .s-card-body {
     transition: none;
   }
 }

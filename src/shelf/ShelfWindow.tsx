@@ -64,20 +64,6 @@ function deriveTitle(item: HistoryItem): string {
   return first ?? "文本片段";
 }
 
-// Body preview. Only ordinary text snippets get a text summary (the content
-// itself); color cards and image cards stay clean. The CSS two-line clamp
-// decides how much fits, so long URLs and sentences keep their key content.
-function deriveSummary(item: HistoryItem): string {
-  if (item.kind !== "text" || colorValueOf(item.text)) {
-    return "";
-  }
-  return (item.text ?? "")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .join(" ");
-}
-
 function TypeGlyph({ item }: { item: HistoryItem }) {
   const common = {
     width: 16,
@@ -441,51 +427,52 @@ export default function ShelfWindow() {
                     {relativeTime(item.createdAt)}
                   </span>
                   {/* Color cards never expand, so their pin control lives in
-                      the head and swaps in for the timestamp on hover. */}
-                  <button
-                    type="button"
-                    className="s-fav-head"
-                    onClick={(event) => togglePin(event, item)}
-                    title={item.pinned ? "取消收藏" : "收藏（不过期）"}
-                    aria-label="收藏"
-                  >
-                    {item.pinned ? "★" : "☆"}
-                  </button>
+                      the head and swaps in for the timestamp on hover. Other
+                      cards keep their pin control inside the expanding body. */}
+                  {color && (
+                    <button
+                      type="button"
+                      className="s-fav-head"
+                      onClick={(event) => togglePin(event, item)}
+                      title={item.pinned ? "取消收藏" : "收藏（不过期）"}
+                      aria-label="收藏"
+                    >
+                      {item.pinned ? "★" : "☆"}
+                    </button>
+                  )}
                 </div>
 
-                {deriveSummary(item) && (
-                  <div className="s-card-summary">{deriveSummary(item)}</div>
-                )}
-
-                {/* In-card detail region. Always mounted so the grid-rows
-                    transition can grow/collapse it smoothly. A color card has
-                    no detail body, so its row stays at zero and it stays
-                    compact. */}
-                <div className="s-card-detail">
-                  <div className="s-card-detail-inner">
+                {/* One body per card. The same element shows the compact
+                    preview (clipped by a small max-height) and, on hover,
+                    expands in place to the full content — there is no separate
+                    detail module. Color cards have no body and stay compact. */}
+                {!color && (
+                  <div
+                    className={`s-card-body ${
+                      isImage ? "is-image-body" : "is-text-body"
+                    }`}
+                  >
                     {isImage ? (
                       <ShelfImage
                         file={item.imageFile as string}
                         className="s-card-media"
                       />
-                    ) : color ? null : (
-                      <p className="s-card-text">
+                    ) : (
+                      <p className="s-card-fulltext">
                         {item.text ?? item.ocrText ?? ""}
                       </p>
                     )}
 
-                    {!color && (
-                      <button
-                        className="s-fav"
-                        onClick={(event) => togglePin(event, item)}
-                        title={item.pinned ? "取消收藏" : "收藏（不过期）"}
-                        aria-label="收藏"
-                      >
-                        {item.pinned ? "★" : "☆"}
-                      </button>
-                    )}
+                    <button
+                      className="s-fav"
+                      onClick={(event) => togglePin(event, item)}
+                      title={item.pinned ? "取消收藏" : "收藏（不过期）"}
+                      aria-label="收藏"
+                    >
+                      {item.pinned ? "★" : "☆"}
+                    </button>
                   </div>
-                </div>
+                )}
 
                 {copiedId === item.id && (
                   <span className="s-copied-pill">✓ 已复制</span>

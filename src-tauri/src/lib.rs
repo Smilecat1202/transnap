@@ -1041,6 +1041,19 @@ fn point_in_frame(x: f64, y: f64, frame: (f64, f64, f64, f64)) -> bool {
 /// One global-cursor hit-test pass. Expands the panel when the cursor enters the
 /// edge handle, and collapses it the moment the cursor leaves the card column.
 fn shelf_poll_step(app: &AppHandle) {
+    // G59: while a capture overlay is active, leave the shelf exactly as it is.
+    // The full-screen overlay temporarily owns the pointer; treating that as a
+    // "leave" would collapse a shelf the user had open before capturing.
+    let capture_active = app
+        .state::<capture::CaptureState>()
+        .active
+        .lock()
+        .map(|active| *active)
+        .unwrap_or(false);
+    if capture_active {
+        return;
+    }
+
     let Some((mx, my)) = cursor_position() else {
         return;
     };
