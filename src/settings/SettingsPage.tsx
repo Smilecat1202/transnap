@@ -1424,6 +1424,33 @@ export default function SettingsPage() {
                   控制截图翻译的语言、风格与模型表现。
                 </p>
 
+                <div
+                  className={`model-banner ${
+                    settings.provider.model ? "" : "is-empty"
+                  }`}
+                >
+                  <div className="mb-info">
+                    <span className="mb-caption">当前模型</span>
+                    <span className="mb-value">
+                      {settings.provider.model
+                        ? `${
+                            presets.find(
+                              (preset) =>
+                                preset.id === settings.provider.providerId,
+                            )?.label ?? "自定义"
+                          } · ${settings.provider.model}`
+                        : "尚未配置模型"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => setTab("ai")}
+                  >
+                    {settings.provider.model ? "更换" : "去配置"}
+                  </button>
+                </div>
+
                 <div className="ai-field">
                   <label htmlFor="tr-source">源语言</label>
                   <select
