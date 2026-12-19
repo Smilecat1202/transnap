@@ -245,6 +245,12 @@ fn sort_items(items: &mut [HistoryItem]) {
     });
 }
 
+/// Newest-first only, ignoring pinned state. The shelf uses this so that
+/// favoriting a card does not reorder it — the card stays exactly where it was.
+fn sort_by_newest(items: &mut [HistoryItem]) {
+    items.sort_by_key(|item| std::cmp::Reverse(item.created_at));
+}
+
 /// List items, pinned first then newest first.
 #[tauri::command]
 pub fn list_items(app: AppHandle) -> Vec<HistoryItem> {
@@ -256,8 +262,8 @@ pub fn list_items(app: AppHandle) -> Vec<HistoryItem> {
 /// Recent non-pinned items shown on the shelf alongside every pinned item.
 const SHELF_RECENT_LIMIT: usize = 30;
 
-/// Select shelf items from an already-sorted (pinned first, newest first) list:
-/// keep every pinned item and only the first [`SHELF_RECENT_LIMIT`] non-pinned.
+/// Select shelf items from a newest-first list: keep every pinned item and only
+/// the first [`SHELF_RECENT_LIMIT`] non-pinned items, preserving time order.
 fn select_shelf_items(items: Vec<HistoryItem>) -> Vec<HistoryItem> {
     let mut shelf: Vec<HistoryItem> = Vec::new();
     let mut recent = 0usize;
@@ -278,8 +284,9 @@ fn select_shelf_items(items: Vec<HistoryItem>) -> Vec<HistoryItem> {
 #[tauri::command]
 pub fn list_shelf_items(app: AppHandle) -> Vec<HistoryItem> {
     let mut items = load_items(&app);
-    // sort_items already orders pinned first, then newest first.
-    sort_items(&mut items);
+    // Time order only, so pinning a card keeps it in place instead of jumping
+    // to a pinned group at the top.
+    sort_by_newest(&mut items);
     select_shelf_items(items)
 }
 
@@ -441,6 +448,23 @@ mod tests {
         ];
         let shelf = select_shelf_items(input);
         assert_eq!(shelf.len(), 3);
+    }
+
+    #[test]
+    fn shelf_keeps_time_order_with_pins_mixed_in() {
+        use super::select_shelf_items;
+        // Newest-first input with pinned items interleaved. Pinning must not
+        // pull a card to the top; the shelf order stays the time order.
+        let input: Vec<HistoryItem> = vec![
+            item("r0", false, 500),
+            item("p1", true, 400),
+            item("r1", false, 300),
+            item("p2", true, 200),
+            item("r2", false, 100),
+        ];
+        let shelf = select_shelf_items(input);
+        let ids: Vec<&str> = shelf.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["r0", "p1", "r1", "p2", "r2"]);
     }
 
     #[test]

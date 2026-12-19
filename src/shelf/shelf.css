@@ -480,6 +480,53 @@
   z-index: 5;
 }
 
+/* ---------- Pin feedback bubble (anchored beside the star) ---------- */
+
+/* Sits immediately to the left of the star button so the confirmation is
+   right where the user clicked, instead of at the bottom of the panel. */
+.s-pin-tip {
+  position: absolute;
+  right: 38px;
+  top: 42px;
+  z-index: 6;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  color: #fff;
+  background: rgba(15, 23, 42, 0.85);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.28);
+  animation: s-pin-tip-in 0.18s ease;
+}
+
+/* Favoriting reads in the accent color; canceling stays neutral. */
+.s-pin-tip.is-on {
+  background: var(--tn-accent);
+}
+
+/* Color cards keep the star in the head, so align the bubble there. */
+.is-color .s-pin-tip {
+  top: 6px;
+}
+
+:root[data-theme="dark"] .s-pin-tip.is-off {
+  background: rgba(226, 232, 240, 0.92);
+  color: #0f172a;
+}
+
+@keyframes s-pin-tip-in {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 /* ---------- Empty state ---------- */
 
 .shelf-empty {

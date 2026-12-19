@@ -166,11 +166,17 @@ export default function ShelfWindow() {
   const [focusId, setFocusId] = useState<string | null>(null);
   // The clone currently flying toward the cursor, if any.
   const [fly, setFly] = useState<FlyClone | null>(null);
+  // Brief "已收藏/已取消" bubble anchored to the card that was just toggled.
+  const [pinFeedback, setPinFeedback] = useState<{
+    id: string;
+    pinned: boolean;
+  } | null>(null);
 
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const listRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef(0);
   const flyTimerRef = useRef(0);
+  const pinTimerRef = useRef(0);
   // Mirror of focusId readable inside the polling closure without re-running
   // the effect; used to keep the active card "sticky" across pointer jitter.
   const focusIdRef = useRef<string | null>(null);
@@ -420,11 +426,11 @@ export default function ShelfWindow() {
     try {
       await invoke("set_item_pinned", { id: item.id, pinned: next });
       refresh();
-      if (next) {
-        toast.success("已加入收藏");
-      } else {
-        toast.info("已取消收藏");
-      }
+      // Anchor the feedback to the card itself so it stays beside the star the
+      // user just clicked, instead of flashing at the far bottom of the panel.
+      setPinFeedback({ id: item.id, pinned: next });
+      window.clearTimeout(pinTimerRef.current);
+      pinTimerRef.current = window.setTimeout(() => setPinFeedback(null), 1400);
     } catch (error) {
       toast.error(`操作失败：${String(error)}`);
     }
@@ -569,6 +575,17 @@ export default function ShelfWindow() {
 
                 {copiedId === item.id && (
                   <span className="s-copied-pill">✓ 已复制</span>
+                )}
+
+                {pinFeedback?.id === item.id && (
+                  <span
+                    className={`s-pin-tip ${
+                      pinFeedback.pinned ? "is-on" : "is-off"
+                    }`}
+                    role="status"
+                  >
+                    {pinFeedback.pinned ? "已收藏" : "已取消"}
+                  </span>
                 )}
               </div>
             );
