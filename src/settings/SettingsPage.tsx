@@ -235,6 +235,7 @@ export default function SettingsPage() {
   const [presets, setPresets] = useState<AiPreset[]>([]);
   const [modelOptions, setModelOptions] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [transStyles, setTransStyles] = useState<[string, string][]>([]);
   const [transDomains, setTransDomains] = useState<[string, string][]>([]);
   const firstRun = useRef(true);
@@ -990,120 +991,175 @@ export default function SettingsPage() {
             {tab === "ai" && settings && (
               <section className="form-card ai-card">
                 <h2>AI 模型</h2>
-                <p className="card-desc">
-                  选择预设服务商，或接入任意 OpenAI 兼容端点（含本地 Ollama）。API Key 经本地加密保存，读取不弹窗。
-                </p>
 
-                <div className="provider-grid">
-                  {presets.map((preset) => (
+                {!editing && (
+                  <>
+                    <p className="card-desc">
+                      当前接入的模型，用于截图翻译与 AI 解释。
+                    </p>
+                    <div className="current-provider">
+                      <div className="cp-row">
+                        <span className="cp-caption">服务商</span>
+                        <span className="cp-value">
+                          {presets.find(
+                            (preset) =>
+                              preset.id === settings.provider.providerId,
+                          )?.label ?? "自定义"}
+                        </span>
+                      </div>
+                      <div className="cp-row">
+                        <span className="cp-caption">模型</span>
+                        <span className="cp-value">
+                          {settings.provider.model || "未选择模型"}
+                        </span>
+                      </div>
+                    </div>
                     <button
-                      key={preset.id}
                       type="button"
-                      className={
-                        settings.provider.providerId === preset.id
-                          ? "provider-chip active"
-                          : "provider-chip"
-                      }
-                      onClick={() =>
-                        switchProvider(
-                          preset.id,
-                          preset.baseUrl,
-                          preset.defaultModel,
-                        )
-                      }
+                      className="primary-btn"
+                      onClick={() => setEditing(true)}
                     >
-                      {preset.label}
+                      编辑配置
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    className={
-                      settings.provider.providerId === "custom"
-                        ? "provider-chip active"
-                        : "provider-chip"
-                    }
-                    onClick={() => switchProvider("custom", "", "")}
-                  >
-                    自定义
-                  </button>
-                </div>
+                  </>
+                )}
 
-                <div className="ai-field">
-                  <label htmlFor="ai-base-url">接口地址</label>
-                  <input
-                    id="ai-base-url"
-                    type="text"
-                    spellCheck={false}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    readOnly={settings.provider.providerId !== "custom"}
-                    value={settings.provider.baseUrl}
-                    onChange={(event) =>
-                      patch({
-                        provider: {
-                          ...settings.provider,
-                          baseUrl: event.target.value,
-                        },
-                      })
-                    }
-                  />
-                  {settings.provider.providerId !== "custom" && (
-                    <span className="field-hint">预设服务商地址固定</span>
-                  )}
-                </div>
+                {editing && (
+                  <>
+                    <p className="card-desc">
+                      选择预设服务商，或接入任意 OpenAI 兼容端点（含本地 Ollama）。API Key 经本地加密保存，读取不弹窗。
+                    </p>
 
-                <div className="ai-field">
-                  <label htmlFor="ai-key">API Key</label>
-                  <input
-                    id="ai-key"
-                    type="password"
-                    autoComplete="off"
-                    value={apiKey}
-                    onChange={(event) => setApiKey(event.target.value)}
-                    onBlur={persistApiKey}
-                    placeholder="粘贴后点击别处保存"
-                  />
-                </div>
+                    <div className="provider-grid">
+                      {presets.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={
+                            settings.provider.providerId === preset.id
+                              ? "provider-chip active"
+                              : "provider-chip"
+                          }
+                          onClick={() =>
+                            switchProvider(
+                              preset.id,
+                              preset.baseUrl,
+                              preset.defaultModel,
+                            )
+                          }
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className={
+                          settings.provider.providerId === "custom"
+                            ? "provider-chip active"
+                            : "provider-chip"
+                        }
+                        onClick={() => switchProvider("custom", "", "")}
+                      >
+                        自定义
+                      </button>
+                    </div>
 
-                <div className="ai-field">
-                  <label htmlFor="ai-model">模型</label>
-                  <input
-                    id="ai-model"
-                    list="ai-model-options"
-                    type="text"
-                    spellCheck={false}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    value={settings.provider.model}
-                    onChange={(event) =>
-                      patch({
-                        provider: {
-                          ...settings.provider,
-                          model: event.target.value,
-                        },
-                      })
-                    }
-                    placeholder={
-                      modelOptions.length
-                        ? "选择或输入模型"
-                        : "先测试连接获取模型"
-                    }
-                  />
-                  <datalist id="ai-model-options">
-                    {modelOptions.map((model) => (
-                      <option key={model} value={model} />
-                    ))}
-                  </datalist>
-                </div>
+                    <div className="ai-field">
+                      <label htmlFor="ai-base-url">接口地址</label>
+                      <input
+                        id="ai-base-url"
+                        type="text"
+                        spellCheck={false}
+                        autoComplete="off"
+                        autoCapitalize="off"
+                        readOnly={
+                          settings.provider.providerId !== "custom"
+                        }
+                        value={settings.provider.baseUrl}
+                        onChange={(event) =>
+                          patch({
+                            provider: {
+                              ...settings.provider,
+                              baseUrl: event.target.value,
+                            },
+                          })
+                        }
+                      />
+                      {settings.provider.providerId !== "custom" && (
+                        <span className="field-hint">
+                          预设服务商地址固定
+                        </span>
+                      )}
+                    </div>
 
-                <button
-                  type="button"
-                  className="primary-btn"
-                  onClick={testConnection}
-                  disabled={testing}
-                >
-                  {testing ? "正在连接…" : "测试连接并选择模型"}
-                </button>
+                    <div className="ai-field">
+                      <label htmlFor="ai-key">API Key</label>
+                      <input
+                        id="ai-key"
+                        type="password"
+                        autoComplete="off"
+                        value={apiKey}
+                        onChange={(event) =>
+                          setApiKey(event.target.value)
+                        }
+                        onBlur={persistApiKey}
+                        placeholder="粘贴后点击别处保存"
+                      />
+                    </div>
+
+                    <div className="ai-field">
+                      <label htmlFor="ai-model">模型</label>
+                      <input
+                        id="ai-model"
+                        list="ai-model-options"
+                        type="text"
+                        spellCheck={false}
+                        autoComplete="off"
+                        autoCapitalize="off"
+                        value={settings.provider.model}
+                        onChange={(event) =>
+                          patch({
+                            provider: {
+                              ...settings.provider,
+                              model: event.target.value,
+                            },
+                          })
+                        }
+                        placeholder={
+                          modelOptions.length
+                            ? "选择或输入模型"
+                            : "先测试连接获取模型"
+                        }
+                      />
+                      <datalist id="ai-model-options">
+                        {modelOptions.map((model) => (
+                          <option key={model} value={model} />
+                        ))}
+                      </datalist>
+                    </div>
+
+                    <div className="btn-row">
+                      <button
+                        type="button"
+                        className="ghost-btn"
+                        onClick={testConnection}
+                        disabled={testing}
+                      >
+                        {testing ? "正在连接…" : "测试连接"}
+                      </button>
+                      <button
+                        type="button"
+                        className="primary-btn inline"
+                        onClick={async () => {
+                          await persistApiKey();
+                          setEditing(false);
+                        }}
+                      >
+                        完成
+                      </button>
+                    </div>
+                  </>
+                )}
               </section>
             )}
 
