@@ -46,6 +46,11 @@
   --nav-separator: rgba(15, 23, 42, 0.08);
   --track-off: rgba(120, 120, 128, 0.32);
 
+  /* Opaque popover surfaces — floating menus must stay fully readable rather
+     than inheriting the translucent card glass. */
+  --menu-bg: #ffffff;
+  --menu-input-bg: #f4f5f8;
+
   --radius-window: 14px;
   --radius-card: 14px;
   --radius-control: 11px;
@@ -81,6 +86,10 @@
     --control-border: rgba(255, 255, 0.2);
     --nav-separator: rgba(255, 255, 255, 0.1);
     --track-off: rgba(120, 120, 128, 0.32);
+
+    /* Opaque popover surfaces */
+    --menu-bg: #2b2e39;
+    --menu-input-bg: #23262f;
 }
 
 /* Fall back to near-opaque panels when the user reduces transparency */
