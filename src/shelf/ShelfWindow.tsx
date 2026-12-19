@@ -130,6 +130,24 @@ function ShelfImage({ file, className }: { file: string; className?: string }) {
   );
 }
 
+// Crisp vector star: outlined when not pinned, filled when pinned. Replaces the
+// old text glyph so the control stays sharp and needs no opaque blocking tile.
+function StarIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+    </svg>
+  );
+}
+
 const FILTERS: { key: ShelfFilter; label: string }[] = [
   { key: "recent", label: "最近" },
   { key: "pinned", label: "收藏" },
@@ -398,11 +416,17 @@ export default function ShelfWindow() {
     item: HistoryItem,
   ) => {
     event.stopPropagation();
+    const next = !item.pinned;
     try {
-      await invoke("set_item_pinned", { id: item.id, pinned: !item.pinned });
+      await invoke("set_item_pinned", { id: item.id, pinned: next });
       refresh();
-    } catch {
-      /* ignore */
+      if (next) {
+        toast.success("已加入收藏");
+      } else {
+        toast.info("已取消收藏");
+      }
+    } catch (error) {
+      toast.error(`操作失败：${String(error)}`);
     }
   };
 
@@ -501,12 +525,12 @@ export default function ShelfWindow() {
                   {color && (
                     <button
                       type="button"
-                      className="s-fav-head"
+                      className={`s-fav-head ${item.pinned ? "is-pinned" : ""}`}
                       onClick={(event) => togglePin(event, item)}
                       title={item.pinned ? "取消收藏" : "收藏（不过期）"}
                       aria-label="收藏"
                     >
-                      {item.pinned ? "★" : "☆"}
+                      <StarIcon filled={item.pinned} />
                     </button>
                   )}
                 </div>
@@ -533,12 +557,12 @@ export default function ShelfWindow() {
                     )}
 
                     <button
-                      className="s-fav"
+                      className={`s-fav ${item.pinned ? "is-pinned" : ""}`}
                       onClick={(event) => togglePin(event, item)}
                       title={item.pinned ? "取消收藏" : "收藏（不过期）"}
                       aria-label="收藏"
                     >
-                      {item.pinned ? "★" : "☆"}
+                      <StarIcon filled={item.pinned} />
                     </button>
                   </div>
                 )}

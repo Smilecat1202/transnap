@@ -312,25 +312,40 @@
   color: var(--tn-muted);
 }
 
-/* Favorite button floats over the body's top-right corner; it only appears
-   once the card expands so the compact preview stays clean. */
+/* Favorite control: a frosted glass circle with a crisp vector star, not an
+   opaque tile. The translucent blur keeps the content underneath readable and
+   only appears once the card expands. */
 .s-fav {
   position: absolute;
-  top: 0;
-  right: 0;
-  width: 26px;
-  height: 26px;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.5);
-  color: #fff;
-  font-size: 14px;
-  line-height: 1;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.72);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--tn-muted);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.15s ease, background 0.15s ease, transform 0.15s ease;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.14);
+  transition:
+    opacity 0.16s ease,
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.16s ease;
   z-index: 4;
+}
+
+.s-fav svg {
+  width: 15px;
+  height: 15px;
+  display: block;
 }
 
 .s-card.is-focus .s-fav {
@@ -339,8 +354,22 @@
 }
 
 .s-fav:hover {
-  background: rgba(15, 23, 42, 0.72);
-  transform: scale(1.08);
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--tn-accent);
+  transform: scale(1.07);
+}
+
+.s-fav:active {
+  transform: scale(0.92);
+}
+
+/* Pinned: the star fills in amber so the saved state reads at a glance. */
+.s-fav.is-pinned {
+  color: #f59e0b;
+}
+
+.s-fav.is-pinned:hover {
+  color: #d97706;
 }
 
 .s-fav:focus-visible {
@@ -348,40 +377,74 @@
   outline-offset: 1px;
 }
 
+:root[data-theme="dark"] .s-fav {
+  background: rgba(36, 38, 46, 0.72);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme="dark"] .s-fav:hover {
+  background: rgba(48, 50, 58, 0.94);
+}
+
+:root[data-theme="dark"] .s-fav.is-pinned {
+  color: #fbbf24;
+}
+
 /* ---------- Head pin control (color cards only) ---------- */
 
 /* Overlaid on the timestamp slot in the head; hidden until the card is
-   hovered so the timestamp stays visible at rest. */
+   hovered so the timestamp stays visible at rest. Transparent circle with a
+   vector star, matching the body control's visual language. */
 .s-fav-head {
   position: absolute;
   right: 0;
   top: 50%;
   transform: translateY(-50%);
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 7px;
-  background: var(--shelf-surface);
-  color: var(--tn-accent);
-  font-size: 14px;
-  line-height: 1;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--tn-muted);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.15s ease, background 0.15s ease;
+  transition:
+    opacity 0.16s ease,
+    background 0.16s ease,
+    color 0.16s ease;
   z-index: 3;
+}
+
+.s-fav-head svg {
+  width: 15px;
+  height: 15px;
+  display: block;
 }
 
 .s-fav-head:hover {
   background: var(--shelf-detail);
+  color: var(--tn-accent);
+}
+
+.s-fav-head.is-pinned {
+  color: #f59e0b;
+}
+
+.s-fav-head.is-pinned:hover {
+  color: #d97706;
 }
 
 .s-fav-head:focus-visible {
   outline: 2px solid var(--tn-accent);
   outline-offset: 1px;
+}
+
+:root[data-theme="dark"] .s-fav-head.is-pinned {
+  color: #fbbf24;
 }
 
 /* On a color card, swap the timestamp for the star while hovered. */
