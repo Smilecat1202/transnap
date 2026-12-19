@@ -1382,10 +1382,7 @@ fn save_api_key(app: AppHandle, provider_id: String, api_key: String) -> Result<
 /// request is made while editing. Transient failures use the shared retry.
 #[tauri::command]
 async fn list_provider_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
-    let url = reqwest::Url::parse(&base_url)
-        .map_err(|error| format!("invalid endpoint: {error}"))?
-        .join("models")
-        .map_err(|error| format!("invalid endpoint: {error}"))?;
+    let url = crate::http_util::join_endpoint(&base_url, "models")?;
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))

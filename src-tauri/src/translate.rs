@@ -57,10 +57,7 @@ pub async fn translate_blocks(
         ],
     });
 
-    let url = reqwest::Url::parse(&settings.provider.base_url)
-        .map_err(|error| format!("invalid endpoint: {error}"))?
-        .join("chat/completions")
-        .map_err(|error| format!("invalid endpoint: {error}"))?;
+    let url = crate::http_util::join_endpoint(&settings.provider.base_url, "chat/completions")?;
     let api_key = settings.provider.api_key.clone();
 
     // Retry transient gateway/network failures and normalize the final error.

@@ -104,9 +104,55 @@ async fn backoff(attempt: u32) {
     tokio::time::sleep(Duration::from_millis(RETRY_DELAYS_MS[attempt as usize])).await;
 }
 
+/// Join a provider base URL with an endpoint path without losing the base's
+/// trailing path segment. `Url::join` treats the last segment of a path as a
+/// file and replaces it, so `https://host/v1`.join("models") wrongly yields
+/// `https://host/models`. Normalizing the slashes makes the result identical
+/// whether the base ends in `/` or the path starts with one.
+pub fn join_endpoint(base_url: &str, path: &str) -> Result<reqwest::Url, String> {
+    let base = base_url.trim_end_matches('/');
+    let segment = path.trim_start_matches('/');
+    reqwest::Url::parse(&format!("{base}/{segment}"))
+        .map_err(|error| format!("invalid endpoint: {error}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn join_endpoint_keeps_base_path_segment() {
+        assert_eq!(
+            join_endpoint("https://api.agnes-ai.cn/v1", "models")
+                .unwrap()
+                .as_str(),
+            "https://api.agnes-ai.cn/v1/models",
+        );
+        assert_eq!(
+            join_endpoint("https://api.agnes-ai.cn/v1/", "/models")
+                .unwrap()
+                .as_str(),
+            "https://api.agnes-ai.cn/v1/models",
+        );
+        assert_eq!(
+            join_endpoint("https://api.agnes-ai.cn/v1", "chat/completions")
+                .unwrap()
+                .as_str(),
+            "https://api.agnes-ai.cn/v1/chat/completions",
+        );
+        assert_eq!(
+            join_endpoint("http://localhost:11434/v1", "models")
+                .unwrap()
+                .as_str(),
+            "http://localhost:11434/v1/models",
+        );
+        assert_eq!(
+            join_endpoint("https://api.example.com", "models")
+                .unwrap()
+                .as_str(),
+            "https://api.example.com/models",
+        );
+    }
 
     #[test]
     fn retries_gateway_and_rate_limit_statuses() {

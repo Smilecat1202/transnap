@@ -98,10 +98,8 @@ pub async fn explain_capture(
         "messages": messages,
     });
 
-    let endpoint = reqwest::Url::parse(&settings.provider.base_url)
-        .map_err(|error| format!("invalid endpoint: {error}"))?
-        .join("chat/completions")
-        .map_err(|error| format!("invalid endpoint: {error}"))?;
+    let endpoint =
+        crate::http_util::join_endpoint(&settings.provider.base_url, "chat/completions")?;
 
     let client = app_state_client()?;
     let api_key = settings.provider.api_key.clone();
