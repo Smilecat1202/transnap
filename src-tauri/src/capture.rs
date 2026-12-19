@@ -140,8 +140,10 @@ fn monitor_meta(monitor: &Monitor, index: usize) -> Result<ScreenMeta, String> {
 /// at the moment the hotkey was pressed. A fresh `SCShareableContent` is queried
 /// each time (never a cached snapshot) so the frame can never be stale.
 #[cfg(target_os = "macos")]
-pub fn capture_with_screencapturekit() -> Result<Vec<RawScreen>, String> {
-    capture_screencapturekit_impl()
+pub fn capture_with_screencapturekit(
+    preserved_window_ids: &[u32],
+) -> Result<Vec<RawScreen>, String> {
+    capture_screencapturekit_impl(preserved_window_ids)
 }
 
 /// xcap/CGWindowList grab. Used on non-macOS platforms and as the macOS
@@ -205,7 +207,7 @@ fn is_macos_26_or_later() -> bool {
 /// frozen frame keeps each window's drop shadow pixel-for-pixel. The legacy
 /// `capture_image` path remains for macOS 14/15, where that API is unavailable.
 #[cfg(target_os = "macos")]
-fn capture_screencapturekit_impl() -> Result<Vec<RawScreen>, String> {
+fn capture_screencapturekit_impl(preserved_window_ids: &[u32]) -> Result<Vec<RawScreen>, String> {
     use screencapturekit::screenshot_manager::{
         CGImageExt, SCScreenshotConfiguration, SCScreenshotManager,
     };
@@ -225,21 +227,21 @@ fn capture_screencapturekit_impl() -> Result<Vec<RawScreen>, String> {
 
     let mut screens = Vec::with_capacity(monitors.len());
 
-    // G58: exclude every window owned by this process from the grab. The frozen
-    // frame must show the desktop exactly as it was, never our own overlays/
-    // panels. Relying on the overlays being hidden at grab time is fragile: a
-    // focus-monitor re-order or a not-yet-reset reused webview could otherwise
-    // paint the dim/red highlight into the captured frame. Excluding by PID is
-    // timing-independent, so the frame is correct under every ordering.
+    // G58: exclude every window owned by this process from the grab, so the
+    // frozen frame never contains our own overlays/dim UI regardless of timing.
+    // G61: the shelf panel is the exception — when it is open it is part of the
+    // screen the user expects frozen, so its window ID is passed in and kept.
     let all_windows = content.windows();
     let self_windows: Vec<_> = all_windows
         .iter()
         .filter(|sc_window| {
-            sc_window
+            let is_self = sc_window
                 .owning_application()
                 .map(|app| app.process_id())
                 .unwrap_or(-1)
-                == current_pid
+                == current_pid;
+            let is_preserved = preserved_window_ids.contains(&sc_window.window_id());
+            is_self && !is_preserved
         })
         .collect();
 

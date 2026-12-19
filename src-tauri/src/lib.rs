@@ -2220,6 +2220,31 @@ fn encode_frame_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Str
     Ok(buf)
 }
 
+/// G61: window IDs of shelf panels that are open and therefore belong in the
+/// frozen frame rather than being excluded as tool UI. Reading the NSWindow
+/// number is read-only, so this is safe to call from the capture worker thread.
+#[cfg(target_os = "macos")]
+fn shelf_preserved_window_ids(app: &AppHandle) -> Vec<u32> {
+    if !app.state::<ShelfState>().is_open() {
+        return Vec::new();
+    }
+    let Some(panel) = app.get_webview_window("shelf") else {
+        return Vec::new();
+    };
+    // ns_window() resolves the pointer synchronously (no 'static closure), so we
+    // can read the window number right here on the worker thread. windowNumber
+    // is a read-only identifier, so calling it off the main thread is safe.
+    let Ok(ptr) = panel.ns_window() else {
+        return Vec::new();
+    };
+    use objc2_app_kit::NSWindow;
+    let ns_window = ptr as *mut NSWindow;
+    match unsafe { ns_window.as_ref() } {
+        Some(window) => vec![window.windowNumber() as u32],
+        None => Vec::new(),
+    }
+}
+
 pub(crate) fn start_capture(app: &AppHandle) {
     let state = app.state::<capture::CaptureState>();
     let already = state.active.lock().map(|active| *active).unwrap_or(false);
@@ -2268,7 +2293,9 @@ pub(crate) fn start_capture(app: &AppHandle) {
         let grab_result = {
             #[cfg(target_os = "macos")]
             {
-                match capture::capture_with_screencapturekit() {
+                // Keep an open shelf inside the frozen frame (G61).
+                let preserved = shelf_preserved_window_ids(&handle);
+                match capture::capture_with_screencapturekit(&preserved) {
                     Ok(screens) => Ok(screens),
                     Err(error) => {
                         eprintln!("[transnap] ScreenCaptureKit failed, xcap fallback: {error}");

@@ -74,12 +74,6 @@
   flex-shrink: 0;
 }
 
-.shelf-title {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
 /* Text button that clears the non-pinned items. A light red hover signals the
    destructive action without shouting it at rest. */
 .shelf-clear {

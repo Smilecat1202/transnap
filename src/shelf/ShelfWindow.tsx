@@ -410,7 +410,6 @@ export default function ShelfWindow() {
     <div className={`shelf-root ${open ? "is-open" : ""}`}>
       <div className="shelf-panel">
         <header className="shelf-header" data-tauri-drag-region>
-          <span className="shelf-title">置物架</span>
           <button
             type="button"
             className="shelf-clear"
