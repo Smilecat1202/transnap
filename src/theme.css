@@ -45,6 +45,9 @@
   --control-border: rgba(255, 255, 255, 0.75);
   --nav-separator: rgba(15, 23, 42, 0.08);
   --track-off: rgba(120, 120, 128, 0.32);
+  /* Native macOS switch: the on-state uses the system green rather than the
+     brand accent, matching System Settings toggles. */
+  --switch-on: #34c759;
 
   /* Opaque popover surfaces — floating menus must stay fully readable rather
      than inheriting the translucent card glass. */
@@ -86,6 +89,7 @@
     --control-border: rgba(255, 255, 0.2);
     --nav-separator: rgba(255, 255, 255, 0.1);
     --track-off: rgba(120, 120, 128, 0.32);
+    --switch-on: #30d158;
 
     /* Opaque popover surfaces */
     --menu-bg: #2b2e39;

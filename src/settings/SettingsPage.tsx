@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -10,6 +10,7 @@ import type { AppSettings } from "../capture/types";
 import { setThemePreference, type ThemePreference } from "../theme";
 import ShortcutRecorder from "./ShortcutRecorder";
 import { toast } from "../components/toast";
+import Switch from "../components/Switch";
 import "./settings.css";
 
 type TabKey =
@@ -206,9 +207,18 @@ export default function SettingsPage() {
   const [presets, setPresets] = useState<AiPreset[]>([]);
   const [modelOptions, setModelOptions] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
+  // Persistent inline error for the connection test (toasts alone disappear).
+  const [connectionError, setConnectionError] = useState("");
   const [editing, setEditing] = useState(false);
+  // Snapshot taken when entering edit mode, so Cancel can roll back.
+  const editSnapshot = useRef<{
+    settings: AppSettings;
+    apiKey: string;
+  } | null>(null);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [customModel, setCustomModel] = useState("");
+  // Keyboard highlight inside the model listbox (-1 = nothing highlighted).
+  const [activeModelIndex, setActiveModelIndex] = useState(-1);
   const [transStyles, setTransStyles] = useState<[string, string][]>([]);
   const [transDomains, setTransDomains] = useState<[string, string][]>([]);
   const [storagePaths, setStoragePaths] = useState<{
@@ -378,16 +388,47 @@ export default function SettingsPage() {
     [settings, apiKey, patch],
   );
 
+  // Roll every edit back to the snapshot taken on entry, then leave edit mode.
+  const cancelEdit = useCallback(async () => {
+    const snapshot = editSnapshot.current;
+    if (!snapshot) {
+      setEditing(false);
+      return;
+    }
+    // Restoring settings triggers the normal debounced save, persisting the
+    // original provider id / URL / model back to disk.
+    setSettings(snapshot.settings);
+    // The key lives in a separate vault, so restore it for the original
+    // provider explicitly.
+    try {
+      await invoke("save_api_key", {
+        providerId: snapshot.settings.provider.providerId,
+        apiKey: snapshot.apiKey.trim(),
+      });
+    } catch {
+      // Non-fatal: the settings rollback still stands.
+    }
+    setApiKey(snapshot.apiKey);
+    setConnectionError("");
+    setModelPickerOpen(false);
+    setModelOptions([]);
+    setActiveModelIndex(-1);
+    editSnapshot.current = null;
+    setEditing(false);
+  }, []);
+
   // Test the current endpoint and fetch the models it exposes. No request is
   // made anywhere else while editing.
   const testConnection = useCallback(async () => {
     if (!settings) return;
     const baseUrl = settings.provider.baseUrl.trim();
     if (!baseUrl) {
+      setConnectionError("请先填写接口地址");
       toast.error("请先填写接口地址");
       return;
     }
     setTesting(true);
+    setConnectionError("");
     try {
       const models = await invoke<string[]>("list_provider_models", {
         baseUrl,
@@ -397,14 +438,108 @@ export default function SettingsPage() {
       if (!models.includes(settings.provider.model)) {
         patch({ provider: { ...settings.provider, model: models[0] } });
       }
+      setConnectionError("");
       toast.success(`连接成功，获取到 ${models.length} 个模型`);
     } catch (error) {
+      const message = String(error);
       setModelOptions([]);
-      toast.error(String(error));
+      setConnectionError(message);
+      toast.error(message);
     } finally {
       setTesting(false);
     }
   }, [settings, apiKey, patch]);
+
+  // Open the model listbox and move the keyboard highlight onto the current
+  // model (or the first entry when the current one is not in the list).
+  const openModelPicker = useCallback(() => {
+    setCustomModel("");
+    if (settings) {
+      const idx = modelOptions.indexOf(settings.provider.model);
+      setActiveModelIndex(
+        idx >= 0 ? idx : modelOptions.length > 0 ? 0 : -1,
+      );
+    }
+    setModelPickerOpen(true);
+  }, [settings, modelOptions]);
+
+  const closeModelPicker = useCallback(() => {
+    setModelPickerOpen(false);
+    setActiveModelIndex(-1);
+  }, []);
+
+  const selectModel = useCallback(
+    (model: string) => {
+      if (!settings) return;
+      patch({ provider: { ...settings.provider, model } });
+      setModelPickerOpen(false);
+      setActiveModelIndex(-1);
+    },
+    [settings, patch],
+  );
+
+  // All keyboard interaction lives on the trigger button; the listbox is
+  // connected through aria-activedescendant while focus stays on the trigger.
+  const handleModelTriggerKeyDown = useCallback(
+    (event: KeyboardEvent) => {
+      const key = event.key;
+      if (!modelPickerOpen) {
+        if (
+          key === "ArrowDown" ||
+          key === "ArrowUp" ||
+          key === "Enter" ||
+          key === " "
+        ) {
+          event.preventDefault();
+          openModelPicker();
+        }
+        return;
+      }
+      switch (key) {
+        case "Escape":
+          event.preventDefault();
+          closeModelPicker();
+          break;
+        case "ArrowDown":
+          event.preventDefault();
+          setActiveModelIndex((i) =>
+            modelOptions.length > 0
+              ? Math.min(i + 1, modelOptions.length - 1)
+              : -1,
+          );
+          break;
+        case "ArrowUp":
+          event.preventDefault();
+          setActiveModelIndex((i) => Math.max(i - 1, 0));
+          break;
+        case "Home":
+          event.preventDefault();
+          setActiveModelIndex(modelOptions.length > 0 ? 0 : -1);
+          break;
+        case "End":
+          event.preventDefault();
+          setActiveModelIndex(modelOptions.length - 1);
+          break;
+        case "Enter":
+          event.preventDefault();
+          if (activeModelIndex >= 0 && modelOptions[activeModelIndex]) {
+            selectModel(modelOptions[activeModelIndex]);
+          }
+          break;
+        case "Tab":
+          closeModelPicker();
+          break;
+      }
+    },
+    [
+      modelPickerOpen,
+      modelOptions,
+      activeModelIndex,
+      openModelPicker,
+      closeModelPicker,
+      selectModel,
+    ],
+  );
 
   const changeCaptureShortcut = useCallback(
     (captureShortcut: string) => {
@@ -718,16 +853,16 @@ export default function SettingsPage() {
 
                     <section className="form-card">
                       <h2>启动方式</h2>
-                      <label className="toggle-row">
-                        <span>开机自动启动 Transnap</span>
-                        <input
-                          type="checkbox"
+                      <div className="setting-row">
+                        <span className="setting-label">
+                          开机自动启动 Transnap
+                        </span>
+                        <Switch
                           checked={autostart}
-                          onChange={(event) =>
-                            toggleAutostart(event.target.checked)
-                          }
+                          onChange={toggleAutostart}
+                          ariaLabel="开机自动启动 Transnap"
                         />
-                      </label>
+                      </div>
                     </section>
 
                     <section className="form-card">
@@ -885,41 +1020,43 @@ export default function SettingsPage() {
 
                     <section className="form-card">
                       <h2>截图偏好</h2>
-                      <label className="toggle-row">
-                        <span>快门音效</span>
-                        <input
-                          type="checkbox"
+                      <div className="setting-row">
+                        <span className="setting-label">快门音效</span>
+                        <Switch
                           checked={settings.captureShutterSound}
-                          onChange={(event) =>
-                            patch({ captureShutterSound: event.target.checked })
+                          onChange={(value) =>
+                            patch({ captureShutterSound: value })
                           }
+                          ariaLabel="快门音效"
                         />
-                      </label>
-                      <label className="toggle-row">
-                        <span>窗口截图保留阴影</span>
-                        <input
-                          type="checkbox"
+                      </div>
+                      <div className="setting-row">
+                        <span className="setting-label">
+                          窗口截图保留阴影
+                        </span>
+                        <Switch
                           checked={settings.captureKeepShadow}
-                          onChange={(event) =>
-                            patch({ captureKeepShadow: event.target.checked })
+                          onChange={(value) =>
+                            patch({ captureKeepShadow: value })
                           }
+                          ariaLabel="窗口截图保留阴影"
                         />
-                      </label>
+                      </div>
                       <p className="field-hint">
                         旧版系统可能不支持保留窗口阴影
                       </p>
-                      <label className="toggle-row">
-                        <span>记住上次标注工具</span>
-                        <input
-                          type="checkbox"
+                      <div className="setting-row">
+                        <span className="setting-label">
+                          记住上次标注工具
+                        </span>
+                        <Switch
                           checked={settings.rememberAnnotationTool}
-                          onChange={(event) =>
-                            patch({
-                              rememberAnnotationTool: event.target.checked,
-                            })
+                          onChange={(value) =>
+                            patch({ rememberAnnotationTool: value })
                           }
+                          ariaLabel="记住上次标注工具"
                         />
-                      </label>
+                      </div>
                     </section>
                   </div>
                 )}
@@ -931,30 +1068,28 @@ export default function SettingsPage() {
                   <p className="card-desc">
                     一键剥离字体、颜色和表格样式，直接粘贴干净文本
                   </p>
-                  <label className="toggle-row">
-                    <span>启用纯文本粘贴</span>
-                    <input
-                      type="checkbox"
+                  <div className="setting-row">
+                    <span className="setting-label">启用纯文本粘贴</span>
+                    <Switch
                       checked={settings.plainTextEnabled}
-                      onChange={(event) =>
-                        togglePlainText(event.target.checked)
-                      }
+                      onChange={togglePlainText}
+                      ariaLabel="启用纯文本粘贴"
                     />
-                  </label>
+                  </div>
                 </section>
 
                 <section className="form-card">
                   <h2>剪贴板历史</h2>
-                  <label className="toggle-row">
-                    <span>自动保存剪贴板历史（密码类应用自动忽略）</span>
-                    <input
-                      type="checkbox"
+                  <div className="setting-row">
+                    <span className="setting-label">
+                      自动保存剪贴板历史（密码类应用自动忽略）
+                    </span>
+                    <Switch
                       checked={watching}
-                      onChange={(event) =>
-                        toggleWatching(event.target.checked)
-                      }
+                      onChange={toggleWatching}
+                      ariaLabel="自动保存剪贴板历史"
                     />
-                  </label>
+                  </div>
                 </section>
 
                 <section className="form-card">
@@ -962,14 +1097,14 @@ export default function SettingsPage() {
                   <p className="card-desc">
                     暂停期间不记录任何内容，复制粘贴照常可用；重启后自动恢复
                   </p>
-                  <label className="toggle-row">
-                    <span>暂停记录到置物架</span>
-                    <input
-                      type="checkbox"
+                  <div className="setting-row">
+                    <span className="setting-label">暂停记录到置物架</span>
+                    <Switch
                       checked={paused}
-                      onChange={(event) => togglePaused(event.target.checked)}
+                      onChange={togglePaused}
+                      ariaLabel="暂停记录到置物架"
                     />
-                  </label>
+                  </div>
                 </section>
 
                 <section className="form-card">
@@ -1164,7 +1299,15 @@ export default function SettingsPage() {
                     <button
                       type="button"
                       className="primary-btn"
-                      onClick={() => setEditing(true)}
+                      onClick={() => {
+                        if (settings) {
+                          editSnapshot.current = {
+                            settings: JSON.parse(JSON.stringify(settings)),
+                            apiKey,
+                          };
+                        }
+                        setEditing(true);
+                      }}
                     >
                       编辑配置
                     </button>
@@ -1223,14 +1366,15 @@ export default function SettingsPage() {
                           settings.provider.providerId !== "custom"
                         }
                         value={settings.provider.baseUrl}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          setConnectionError("");
                           patch({
                             provider: {
                               ...settings.provider,
                               baseUrl: event.target.value,
                             },
-                          })
-                        }
+                          });
+                        }}
                       />
                       {settings.provider.providerId !== "custom" && (
                         <span className="field-hint">
@@ -1246,9 +1390,10 @@ export default function SettingsPage() {
                         type="password"
                         autoComplete="off"
                         value={apiKey}
-                        onChange={(event) =>
-                          setApiKey(event.target.value)
-                        }
+                        onChange={(event) => {
+                          setConnectionError("");
+                          setApiKey(event.target.value);
+                        }}
                         onBlur={persistApiKey}
                         placeholder="粘贴后点击别处保存"
                       />
@@ -1262,56 +1407,76 @@ export default function SettingsPage() {
                         }
                       >
                         <button
+                          id="ai-model"
                           type="button"
                           className="model-trigger"
+                          aria-haspopup="listbox"
+                          aria-expanded={modelPickerOpen}
+                          aria-controls="model-menu"
+                          aria-activedescendant={
+                            modelPickerOpen && activeModelIndex >= 0
+                              ? `model-opt-${activeModelIndex}`
+                              : undefined
+                          }
                           onClick={() => {
-                            setCustomModel("");
-                            setModelPickerOpen((open) => !open);
+                            if (modelPickerOpen) {
+                              closeModelPicker();
+                            } else {
+                              openModelPicker();
+                            }
                           }}
+                          onKeyDown={handleModelTriggerKeyDown}
                         >
                           <span className="model-trigger-value">
                             {settings.provider.model || "先测试连接获取模型"}
                           </span>
-                          <span className="model-caret" />
+                          <span className="model-caret" aria-hidden="true" />
                         </button>
                         {modelPickerOpen && (
                           <button
                             type="button"
+                            tabIndex={-1}
                             className="model-backdrop"
-                            onClick={() => setModelPickerOpen(false)}
+                            onClick={closeModelPicker}
                             aria-label="关闭"
                           />
                         )}
                         {modelPickerOpen && (
-                          <div className="model-menu">
+                          <div
+                            className="model-menu"
+                            id="model-menu"
+                            role="listbox"
+                            aria-label="模型列表"
+                          >
                             {modelOptions.length === 0 && (
-                              <div className="model-empty">
+                              <div className="model-empty" role="status">
                                 先点「测试连接」获取模型
                               </div>
                             )}
-                            {modelOptions.map((model) => (
-                              <button
-                                type="button"
+                            {modelOptions.map((model, index) => (
+                              <div
+                                role="option"
+                                id={`model-opt-${index}`}
                                 key={model}
+                                aria-selected={
+                                  model === settings.provider.model
+                                }
                                 className={
                                   "model-option" +
                                   (model === settings.provider.model
                                     ? " selected"
+                                    : "") +
+                                  (index === activeModelIndex
+                                    ? " active"
                                     : "")
                                 }
-                                onClick={() => {
-                                  patch({
-                                    provider: {
-                                      ...settings.provider,
-                                      model,
-                                    },
-                                  });
-                                  setModelPickerOpen(false);
-                                }}
+                                onClick={() => selectModel(model)}
                               >
                                 <span>{model}</span>
-                                <span className="model-check">✓</span>
-                              </button>
+                                <span className="model-check" aria-hidden="true">
+                                  ✓
+                                </span>
+                              </div>
                             ))}
                             <div className="model-custom">
                               <input
@@ -1326,13 +1491,7 @@ export default function SettingsPage() {
                                 onKeyDown={(event) => {
                                   const value = customModel.trim();
                                   if (event.key === "Enter" && value) {
-                                    patch({
-                                      provider: {
-                                        ...settings.provider,
-                                        model: value,
-                                      },
-                                    });
-                                    setModelPickerOpen(false);
+                                    selectModel(value);
                                   }
                                 }}
                               />
@@ -1353,15 +1512,29 @@ export default function SettingsPage() {
                       </button>
                       <button
                         type="button"
+                        className="text-btn"
+                        onClick={cancelEdit}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
                         className="primary-btn inline"
                         onClick={async () => {
                           await persistApiKey();
+                          editSnapshot.current = null;
                           setEditing(false);
                         }}
                       >
                         完成
                       </button>
                     </div>
+
+                    {connectionError && (
+                      <p className="inline-error" role="alert">
+                        {connectionError}
+                      </p>
+                    )}
                   </>
                 )}
               </section>
@@ -1588,21 +1761,15 @@ export default function SettingsPage() {
                         文本、安全、防休眠、重命名，默认隐藏
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings?.showAdvancedTools ?? false}
-                      className={`mini-switch ${
-                        settings?.showAdvancedTools ? "on" : ""
-                      }`}
-                      onClick={() =>
+                    <Switch
+                      checked={settings?.showAdvancedTools ?? false}
+                      onChange={() =>
                         patch({
                           showAdvancedTools: !settings?.showAdvancedTools,
                         })
                       }
-                    >
-                      <span className="mini-switch-knob" />
-                    </button>
+                      ariaLabel="显示高级工具"
+                    />
                   </div>
 
                   <div className="tool-manage-group">
@@ -1617,17 +1784,11 @@ export default function SettingsPage() {
                             {tool.desc}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={isToolEnabled(tool.key)}
-                          className={`mini-switch ${
-                            isToolEnabled(tool.key) ? "on" : ""
-                          }`}
-                          onClick={() => toggleToolEnabled(tool.key)}
-                        >
-                          <span className="mini-switch-knob" />
-                        </button>
+                        <Switch
+                          checked={isToolEnabled(tool.key)}
+                          onChange={() => toggleToolEnabled(tool.key)}
+                          ariaLabel={tool.label}
+                        />
                       </div>
                     ))}
                   </div>
@@ -1648,18 +1809,12 @@ export default function SettingsPage() {
                             {tool.desc}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={isToolEnabled(tool.key)}
+                        <Switch
+                          checked={isToolEnabled(tool.key)}
+                          onChange={() => toggleToolEnabled(tool.key)}
                           disabled={!settings?.showAdvancedTools}
-                          className={`mini-switch ${
-                            isToolEnabled(tool.key) ? "on" : ""
-                          }`}
-                          onClick={() => toggleToolEnabled(tool.key)}
-                        >
-                          <span className="mini-switch-knob" />
-                        </button>
+                          ariaLabel={tool.label}
+                        />
                       </div>
                     ))}
                     {!settings?.showAdvancedTools && (

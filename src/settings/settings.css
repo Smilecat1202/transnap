@@ -12,6 +12,19 @@ body {
   background: transparent;
 }
 
+/* Global keyboard focus ring. Applies only to keyboard navigation
+   (:focus-visible), so mouse users never see it. The Switch component has its
+   own ring and is excluded to avoid a double outline. */
+button:not(.tn-switch):focus-visible,
+[role="button"]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--tn-accent);
+  outline-offset: 2px;
+}
+
 /* Shell */
 
 .settings-shell {
@@ -203,44 +216,6 @@ body {
 
 /* Tool management */
 
-.mini-switch {
-  flex: none;
-  width: 40px;
-  height: 23px;
-  padding: 0;
-  border: none;
-  border-radius: 999px;
-  background: var(--tn-fill-strong, rgba(15, 23, 42, 0.18));
-  cursor: pointer;
-  transition: background 0.2s ease;
-}
-
-.mini-switch.on {
-  background: var(--tn-accent);
-}
-
-.mini-switch:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.mini-switch-knob {
-  position: relative;
-  display: block;
-  top: 2px;
-  left: 2px;
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.28);
-  transition: transform 0.2s cubic-bezier(0.34, 1.3, 0.64, 1);
-}
-
-.mini-switch.on .mini-switch-knob {
-  transform: translateX(17px);
-}
-
 .tool-manage-master {
   display: flex;
   align-items: center;
@@ -379,61 +354,24 @@ body {
   color: var(--tn-muted);
 }
 
-/* Toggles — iOS-style glass switches */
+/* Setting rows — label on the left, native Switch on the right */
 
-.toggle-row {
+.setting-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 16px;
   margin-top: 14px;
-  cursor: pointer;
 }
 
-.toggle-row:first-of-type {
+.setting-row:first-of-type {
   margin-top: 8px;
 }
 
-.toggle-row span {
+.setting-label {
   font-weight: 600;
   font-size: 13px;
-}
-
-.toggle-row input[type="checkbox"] {
-  -webkit-appearance: none;
-  appearance: none;
-  flex: none;
-  width: 42px;
-  height: 26px;
-  margin: 0;
-  border-radius: 999px;
-  background: var(--track-off);
-  border: 1px solid var(--control-border);
-  cursor: pointer;
-  position: relative;
-  transition: background 0.2s ease;
-}
-
-.toggle-row input[type="checkbox"]::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow:
-    0 2px 6px rgba(0, 0, 0, 0.28),
-    inset 0 1px 1px rgba(255, 255, 255, 0.9);
-  transition: transform 0.2s ease;
-}
-
-.toggle-row input[type="checkbox"]:checked {
-  background: var(--tn-accent);
-}
-
-.toggle-row input[type="checkbox"]:checked::after {
-  transform: translateX(16px);
+  color: var(--tn-text);
 }
 
 .field-hint {
@@ -1278,6 +1216,18 @@ body {
   margin-top: 0;
 }
 
+/* Persistent connection error shown under the action buttons. */
+.inline-error {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--tn-danger) 12%, transparent);
+  color: var(--tn-danger);
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
 .ghost-btn {
   flex: 1 1 auto;
   padding: 10px 16px;
@@ -1304,6 +1254,25 @@ body {
 .ghost-btn:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+/* Borderless secondary action (Cancel) in the edit button row. */
+.text-btn {
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--tn-muted);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.text-btn:hover {
+  background: rgba(127, 127, 127, 0.14);
 }
 
 /* Model picker — custom dropdown that shows every available model. */
@@ -1409,6 +1378,11 @@ body {
 
 .model-option:hover {
   background: rgba(127, 127, 127, 0.14);
+}
+
+/* Keyboard highlight driven by aria-activedescendant. */
+.model-option.active {
+  background: var(--tn-accent-soft);
 }
 
 .model-option.selected {

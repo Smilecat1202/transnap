@@ -28,3 +28,6 @@ pnpm-debug.log*
 .vscode/
 *.swp
 Thumbs.db
+
+# Design review tooling (local snapshots)
+.impeccable/

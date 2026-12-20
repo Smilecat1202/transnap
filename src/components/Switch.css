@@ -1,0 +1,59 @@
+/* Native macOS-style switch. Single source of truth for every toggle in the
+   app: role="switch" + aria-checked, with a visible keyboard focus ring. */
+
+.tn-switch {
+  flex: none;
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--track-off);
+  cursor: pointer;
+  position: relative;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: background-color 0.2s ease;
+}
+
+.tn-switch.is-on {
+  background: var(--switch-on);
+}
+
+.tn-switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tn-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.22),
+    0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  transition: transform 0.22s cubic-bezier(0.34, 1.25, 0.64, 1);
+  pointer-events: none;
+}
+
+.tn-switch.is-on .tn-switch-knob {
+  transform: translateX(16px);
+}
+
+/* Clear keyboard focus ring without affecting mouse users. */
+.tn-switch:focus-visible {
+  outline: 2px solid var(--tn-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tn-switch,
+  .tn-switch-knob {
+    transition: none;
+  }
+}
