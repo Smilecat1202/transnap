@@ -124,6 +124,55 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "about", label: "关于" },
 ];
 
+type AboutLinkId = "github" | "feedback" | "update";
+
+type AboutLink = {
+  id: AboutLinkId;
+  label: string;
+  hint: string;
+  url: string | null;
+};
+
+// Repository and feedback URLs are not configured yet. Keep them null so the
+// rows render in a disabled state; fill in a URL to activate the row.
+const ABOUT_LINKS: AboutLink[] = [
+  { id: "github", label: "GitHub 仓库", hint: "查看源码与 issue", url: null },
+  { id: "feedback", label: "问题反馈", hint: "报告缺陷与功能建议", url: null },
+  { id: "update", label: "检查更新", hint: "自动更新即将支持", url: null },
+];
+
+function AboutLinkIcon({ id }: { id: AboutLinkId }) {
+  const common = {
+    width: 18,
+    height: 18,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
+  if (id === "github") {
+    return (
+      <svg {...common} fill="currentColor" stroke="none">
+        <path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.48 0-.24-.01-.87-.01-1.7-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.62.07-.62 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.36-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.48A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z" />
+      </svg>
+    );
+  }
+  if (id === "feedback") {
+    return (
+      <svg {...common}>
+        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+    </svg>
+  );
+}
+
 type ToolEntry = { key: string; title: string; desc: string };
 
 const TOOLBOX: ToolEntry[] = [
@@ -1710,30 +1759,83 @@ export default function SettingsPage() {
             )}
 
             {tab === "about" && (
-              <section className="form-card about-card">
-                <h2>关于 Transnap</h2>
-                <dl className="about-list">
-                  <div>
-                    <dt>版本</dt>
-                    <dd>{version || "0.1.0"}</dd>
+              <div className="card-stack about-stack">
+                <section className="about-hero">
+                  <img
+                    className="about-logo"
+                    src={`${import.meta.env.BASE_URL}logo.png`}
+                    alt="Transnap"
+                  />
+                  <div className="about-title">
+                    <span className="about-name">Transnap</span>
+                    <span className="about-version">
+                      v{version || "0.1.0"}
+                    </span>
                   </div>
-                  <div>
-                    <dt>定位</dt>
-                    <dd>跨平台开源屏幕效率工具箱</dd>
+                  <p className="about-slogan">开源截图与屏幕效率工具</p>
+                </section>
+
+                <section className="form-card about-links">
+                  <h2>快捷入口</h2>
+                  <div className="about-link-list">
+                    {ABOUT_LINKS.map((link) => {
+                      const enabled = link.url !== null;
+                      return (
+                        <button
+                          key={link.id}
+                          type="button"
+                          className="about-link"
+                          disabled={!enabled}
+                          onClick={() => {
+                            if (link.url) {
+                              openUrl(link.url).catch((error) =>
+                                toast.error(`打开失败：${String(error)}`),
+                              );
+                            }
+                          }}
+                        >
+                          <span className="al-icon">
+                            <AboutLinkIcon id={link.id} />
+                          </span>
+                          <span className="al-meta">
+                            <span className="al-label">{link.label}</span>
+                            <span className="al-hint">{link.hint}</span>
+                          </span>
+                          {enabled ? (
+                            <span className="al-arrow" aria-hidden="true">
+                              ›
+                            </span>
+                          ) : (
+                            <span className="al-soon">即将开放</span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div>
-                    <dt>开源协议</dt>
-                    <dd>MIT License</dd>
-                  </div>
-                  <div>
-                    <dt>支持平台</dt>
-                    <dd>macOS / Windows</dd>
-                  </div>
-                </dl>
-                <p className="about-note">
-                  Transnap 先做可靠的截图、标注与剪贴板能力，AI 翻译等功能后续迭代。
+                </section>
+
+                <section className="form-card about-card">
+                  <h2>基本信息</h2>
+                  <dl className="about-list">
+                    <div>
+                      <dt>开源协议</dt>
+                      <dd>MIT License</dd>
+                    </div>
+                    <div>
+                      <dt>支持平台</dt>
+                      <dd>macOS / Windows</dd>
+                    </div>
+                    <div>
+                      <dt>技术栈</dt>
+                      <dd>Tauri + Rust + React</dd>
+                    </div>
+                  </dl>
+                </section>
+
+                <p className="about-foot">
+                  Transnap 是开源软件，基于 MIT 协议自由使用与分发。
                 </p>
-              </section>
+              </div>
             )}
               </>
             )}
