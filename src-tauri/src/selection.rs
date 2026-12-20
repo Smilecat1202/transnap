@@ -13,6 +13,11 @@
 /// selection holds non-text content such as files or images). A hard failure
 /// (e.g. the copy shortcut cannot be synthesised) is returned as an error.
 pub fn get_selected_text() -> Result<Option<String>, String> {
+    // Suppress the clipboard watcher for the whole borrow/restore so the
+    // intermediate selected text and the restored clipboard are never recorded
+    // as duplicate shelf entries (G91).
+    let _suppress = crate::clipboard_watch::SelectionSuppress::engage();
+
     #[cfg(target_os = "macos")]
     {
         macos::get_selected_text()

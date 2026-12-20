@@ -39,6 +39,57 @@ pub fn set_paused(paused: bool) {
     PAUSED.store(paused, Ordering::SeqCst);
 }
 
+// ---------------------------------------------------------------------------
+// Selection-borrow suppression (G91)
+//
+// The hotkey selection path synthesises copy, which briefly overwrites the
+// clipboard with the selected text, then restores the original clipboard. The
+// one-second poll below could otherwise catch the intermediate or restored
+// content and record it as a fresh shelf entry (the duplicate-item root cause).
+// A guard suppresses recording for the whole borrow plus a tail window that
+// covers at least one later poll, while the loop realigns its rolling baseline
+// to the restored content so nothing is re-recorded afterwards.
+// ---------------------------------------------------------------------------
+
+/// How long suppression stays active after the guard drops (the restore is
+/// already complete). Longer than the one-second poll interval guarantees at
+/// least one poll lands after the restore, letting the baseline realign.
+const SELECTION_SUPPRESS_TAIL: Duration = Duration::from_millis(1500);
+
+static SELECTION_SUPPRESS_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// RAII guard that suppresses clipboard recording for one selection
+/// borrow/restore cycle.
+pub struct SelectionSuppress {
+    _private: (),
+}
+
+impl SelectionSuppress {
+    pub fn engage() -> Self {
+        if let Ok(mut until) = SELECTION_SUPPRESS_UNTIL.lock() {
+            // Cover the whole borrow immediately; the real tail is set on drop.
+            *until = Some(Instant::now() + Duration::from_secs(2));
+        }
+        SelectionSuppress { _private: () }
+    }
+}
+
+impl Drop for SelectionSuppress {
+    fn drop(&mut self) {
+        if let Ok(mut until) = SELECTION_SUPPRESS_UNTIL.lock() {
+            *until = Some(Instant::now() + SELECTION_SUPPRESS_TAIL);
+        }
+    }
+}
+
+fn is_selection_suppressed(now: Instant) -> bool {
+    if let Ok(until) = SELECTION_SUPPRESS_UNTIL.lock() {
+        matches!(*until, Some(deadline) if now < deadline)
+    } else {
+        false
+    }
+}
+
 fn fingerprint(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
@@ -227,6 +278,18 @@ fn watch_loop(app: AppHandle, running: Arc<AtomicBool>) {
     while running.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(1000));
 
+        // While a selection borrow/restore is in flight, never record. Realign
+        // the rolling baseline to the current clipboard so the restored content
+        // is not treated as a new entry once suppression ends.
+        if is_selection_suppressed(Instant::now()) {
+            if let Ok(text) = clipboard.get_text() {
+                last_fingerprint = Some(fingerprint(text.as_bytes()));
+            } else if let Ok(image) = clipboard.get_image() {
+                last_fingerprint = Some(fingerprint(&image.bytes));
+            }
+            continue;
+        }
+
         // Plain text first; when it is not text, try an image. Both paths
         // dedupe through the rolling fingerprint.
         if let Ok(text) = clipboard.get_text() {
@@ -311,4 +374,30 @@ pub fn read_clipboard_for_pin() -> Result<ClipboardPinContent, String> {
     }
 
     Ok(ClipboardPinContent::Empty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_suppress_lifecycle() {
+        // Start from a clean global state.
+        if let Ok(mut until) = SELECTION_SUPPRESS_UNTIL.lock() {
+            *until = None;
+        }
+        assert!(!is_selection_suppressed(Instant::now()));
+
+        // Recording is suppressed for the whole borrow.
+        let guard = SelectionSuppress::engage();
+        assert!(is_selection_suppressed(Instant::now()));
+
+        // The tail window keeps suppression active immediately after drop.
+        drop(guard);
+        assert!(is_selection_suppressed(Instant::now()));
+
+        // Once the tail window passes, suppression clears.
+        let later = Instant::now() + SELECTION_SUPPRESS_TAIL + Duration::from_millis(20);
+        assert!(!is_selection_suppressed(later));
+    }
 }
