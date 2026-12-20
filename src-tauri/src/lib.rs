@@ -2348,7 +2348,7 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
 
         #[cfg(target_os = "macos")]
         window.with_webview(|webview| {
-            use objc2_app_kit::{NSFloatingWindowLevel, NSWindow, NSWindowCollectionBehavior};
+            use objc2_app_kit::{NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior};
             unsafe {
                 let ns_window_ptr = webview.ns_window() as *mut NSWindow;
                 // Allow this borderless overlay to become key so the WebView gets
@@ -2357,8 +2357,12 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
                 // Install the opaque native still-frame layer beneath the webview.
                 install_native_frame_layer(ns_window_ptr);
                 let ns_window = &*ns_window_ptr;
-                // Above the menu bar and Dock so the overlay covers everything.
-                ns_window.setLevel(NSFloatingWindowLevel);
+                // The still frame already paints the menu bar and status bar, so the
+                // real ones (main menu level 24, status level 25) must be hidden
+                // behind this window; otherwise they show through and double up on
+                // the painted menu bar. One point above the status bar covers both
+                // while staying far below the screen-saver level.
+                ns_window.setLevel(NSStatusWindowLevel + 1);
                 ns_window.setCollectionBehavior(
                     NSWindowCollectionBehavior::CanJoinAllSpaces
                         | NSWindowCollectionBehavior::Stationary
