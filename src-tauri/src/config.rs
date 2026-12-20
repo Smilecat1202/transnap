@@ -128,6 +128,10 @@ pub struct AppSettings {
     pub plain_text_shortcut: String,
     /// Whether the plain-text paste shortcut is active.
     pub plain_text_enabled: bool,
+    /// Global shortcut that translates the currently selected text.
+    pub selection_shortcut: String,
+    /// Whether the selection-translation shortcut is active.
+    pub selection_enabled: bool,
     /// Whether the clipboard watcher runs automatically (including after restart).
     pub clipboard_watch_enabled: bool,
     /// BCP-47 style target language code.
@@ -203,6 +207,10 @@ impl Default for AppSettings {
             // Alt (not Shift) avoids colliding with the history shortcut above.
             plain_text_shortcut: "CommandOrControl+Alt+V".to_string(),
             plain_text_enabled: true,
+            // T for Translate; Alt keeps it clear of the browser's
+            // reopen-tab shortcut and the other capture accelerators.
+            selection_shortcut: "CommandOrControl+Alt+T".to_string(),
+            selection_enabled: true,
             // Off by default: recording clipboard history is opt-in for privacy.
             clipboard_watch_enabled: false,
             target_language: "zh-Hans".to_string(),

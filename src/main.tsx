@@ -7,6 +7,7 @@ import ShelfWindow from "./shelf/ShelfWindow";
 import EdgeWindow from "./edge/EdgeWindow";
 import HistoryWindow from "./history/HistoryWindow";
 import ToolsWindow from "./tools/ToolsWindow";
+import SelectionWindow from "./selection/SelectionWindow";
 import { initTheme } from "./theme";
 import "./theme.css";
 import "./index.css";
@@ -20,10 +21,13 @@ const isShelfWindow = hash.startsWith("#/shelf");
 const isEdgeWindow = hash.startsWith("#/edge");
 const isHistoryWindow = hash.startsWith("#/history");
 const isToolsWindow = hash.startsWith("#/tools");
+const isSelectionWindow = hash.startsWith("#/selection");
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {isToolsWindow ? (
+    {isSelectionWindow ? (
+      <SelectionWindow />
+    ) : isToolsWindow ? (
       <ToolsWindow />
     ) : isHistoryWindow ? (
       <HistoryWindow />

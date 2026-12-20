@@ -1508,6 +1508,7 @@ fn reset_settings(
         &old.capture_shortcut,
         &old.history_shortcut,
         &old.plain_text_shortcut,
+        &old.selection_shortcut,
     ] {
         if let Ok(shortcut) = accelerator.parse::<Shortcut>() {
             let _ = app.global_shortcut().unregister(shortcut);
@@ -1517,6 +1518,7 @@ fn reset_settings(
         &default.capture_shortcut,
         &default.history_shortcut,
         &default.plain_text_shortcut,
+        &default.selection_shortcut,
     ] {
         if let Ok(shortcut) = accelerator.parse::<Shortcut>() {
             let _ = app.global_shortcut().register(shortcut);
@@ -1961,6 +1963,56 @@ fn set_plain_text_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
     config::save(&app, &settings)
 }
 
+/// Persist a new selection-translation accelerator and make it live when the
+/// feature is enabled. A conflict keeps the saved choice for later activation.
+#[tauri::command]
+fn update_selection_shortcut(
+    app: AppHandle,
+    shortcut: String,
+) -> Result<ShortcutUpdateResult, String> {
+    let _: Shortcut = shortcut
+        .parse::<Shortcut>()
+        .map_err(|error| error.to_string())?;
+
+    let mut settings = config::load(&app);
+    let was_enabled = settings.selection_enabled;
+    let old_shortcut = settings.selection_shortcut.clone();
+    settings.selection_shortcut = shortcut.clone();
+    config::save(&app, &settings)?;
+
+    if !was_enabled {
+        return Ok(ShortcutUpdateResult {
+            registered: false,
+            message: "划词翻译快捷键已保存".to_string(),
+        });
+    }
+
+    match replace_shortcut(&app, &old_shortcut, &shortcut) {
+        Ok(()) => Ok(ShortcutUpdateResult {
+            registered: true,
+            message: "划词翻译快捷键已更新".to_string(),
+        }),
+        Err(error) => Ok(ShortcutUpdateResult {
+            registered: false,
+            message: format!("已保存，但该快捷键当前被其他应用占用，关闭冲突软件后生效（{error}）"),
+        }),
+    }
+}
+
+/// Enable or disable selection translation, registering or unregistering the
+/// accelerator and persisting the toggle.
+#[tauri::command]
+fn set_selection_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut settings = config::load(&app);
+    if enabled {
+        register_accelerator(&app, &settings.selection_shortcut);
+    } else if let Ok(shortcut) = settings.selection_shortcut.parse::<Shortcut>() {
+        let _ = app.global_shortcut().unregister(shortcut);
+    }
+    settings.selection_enabled = enabled;
+    config::save(&app, &settings)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Set when launched by the login-item (the autostart plugin passes
@@ -2035,6 +2087,7 @@ pub fn run() {
         .manage(clipboard_watch::ClipboardWatcher::default())
         .manage(explain::ExplainState::default())
         .manage(ShelfState::new())
+        .manage(SelectionResultState::default())
         .setup(move |app| {
             let settings = config::load(app.handle());
             // Move a pre-multi-key bare envelope into the provider map once.
@@ -2051,6 +2104,9 @@ pub fn run() {
             register_accelerator(app.handle(), &settings.history_shortcut);
             if settings.plain_text_enabled {
                 register_accelerator(app.handle(), &settings.plain_text_shortcut);
+            }
+            if settings.selection_enabled {
+                register_accelerator(app.handle(), &settings.selection_shortcut);
             }
             // Fixed shortcut for hiding and showing all pin windows.
             register_accelerator(app.handle(), TOGGLE_PINS_ACCELERATOR);
@@ -2137,6 +2193,7 @@ pub fn run() {
             copy_png_to_clipboard,
             recognize_text,
             get_selected_text,
+            get_selection_result,
             update_native_frame,
             translate_capture,
             translate_text,
@@ -2188,6 +2245,8 @@ pub fn run() {
             update_history_shortcut,
             update_plain_text_shortcut,
             set_plain_text_enabled,
+            update_selection_shortcut,
+            set_selection_enabled,
             generate_qr,
             decode_qr,
             save_image_to_pictures,
@@ -2278,6 +2337,95 @@ fn register_accelerator(app: &AppHandle, accelerator: &str) {
     }
 }
 
+/// Result of a selection-translation run, handed to the floating window. A
+/// failed/empty capture still opens the window with `error` set so the user
+/// gets feedback rather than silence.
+#[derive(Clone, serde::Serialize)]
+struct SelectionResult {
+    source: String,
+    target: Option<String>,
+    error: Option<String>,
+}
+
+/// Hotkey entry: capture the selected text, translate it, then present the
+/// result in the single floating window. The blocking clipboard borrow and the
+/// network call run off the shortcut callback thread.
+fn run_selection_translation(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let captured = tauri::async_runtime::spawn_blocking(selection::get_selected_text)
+            .await
+            .map_err(|error| format!("取词任务失败: {error}"))
+            .and_then(|inner| inner);
+
+        let source = match captured {
+            Ok(Some(text)) if !text.trim().is_empty() => text,
+            Ok(_) => {
+                open_selection_window(
+                    &app,
+                    SelectionResult {
+                        source: String::new(),
+                        target: None,
+                        error: Some("没有选中文字".to_string()),
+                    },
+                );
+                return;
+            }
+            Err(error) => {
+                open_selection_window(
+                    &app,
+                    SelectionResult {
+                        source: String::new(),
+                        target: None,
+                        error: Some(error),
+                    },
+                );
+                return;
+            }
+        };
+
+        let mut settings = config::load(&app);
+        settings.provider.api_key =
+            secrets::load_api_key(&app, &settings.provider.provider_id);
+
+        let client = match reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+        {
+            Ok(client) => client,
+            Err(error) => {
+                open_selection_window(
+                    &app,
+                    SelectionResult {
+                        source,
+                        target: None,
+                        error: Some(error.to_string()),
+                    },
+                );
+                return;
+            }
+        };
+
+        match translate::translate_text(&client, &source, &settings).await {
+            Ok(target) => open_selection_window(
+                &app,
+                SelectionResult {
+                    source,
+                    target: Some(target),
+                    error: None,
+                },
+            ),
+            Err(error) => open_selection_window(
+                &app,
+                SelectionResult {
+                    source,
+                    target: None,
+                    error: Some(error),
+                },
+            ),
+        }
+    });
+}
+
 fn handle_shortcut(
     app: &AppHandle,
     shortcut: &Shortcut,
@@ -2305,6 +2453,14 @@ fn handle_shortcut(
         if let Err(error) = paste::sanitize_and_paste() {
             eprintln!("[transnap] plain-text paste failed: {error}");
         }
+        return;
+    }
+
+    if settings.selection_enabled
+        && let Ok(selection) = settings.selection_shortcut.parse::<Shortcut>()
+        && shortcut == &selection
+    {
+        run_selection_translation(app.clone());
         return;
     }
 
@@ -2414,6 +2570,109 @@ pub(crate) fn open_history_window(app: &AppHandle) {
         }
         Err(error) => eprintln!("[transnap] failed to open history window: {error}"),
     }
+}
+
+/// Label and logical size of the single selection-translation window.
+const SELECTION_WINDOW_LABEL: &str = "selection";
+const SELECTION_WINDOW_WIDTH: f64 = 420.0;
+const SELECTION_WINDOW_HEIGHT: f64 = 380.0;
+
+/// Holds the latest selection payload. A new window pulls it on mount (the emit
+/// can race the webview's listener), and a reused window refreshes via event.
+#[derive(Default)]
+struct SelectionResultState(std::sync::Mutex<Option<SelectionResult>>);
+
+/// Open (or reuse) the floating selection window and present `result`. The
+/// window is positioned near the cursor, flipping to the other side when it
+/// would overflow the screen edge.
+fn open_selection_window(app: &AppHandle, result: SelectionResult) {
+    #[cfg(target_os = "macos")]
+    set_activation_policy_any_thread(app, true);
+
+    let store = app.state::<SelectionResultState>();
+    *store
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(result.clone());
+
+    if let Some(existing) = app.get_webview_window(SELECTION_WINDOW_LABEL) {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        let _ = app.emit_to(SELECTION_WINDOW_LABEL, "selection-result", result);
+        return;
+    }
+
+    let (pos_x, pos_y) = selection_window_position(app);
+    let theme = config::load(app).theme;
+    let handle = app.clone();
+    let payload = result.clone();
+
+    // Window creation and the native vibrancy must run on the main thread; this
+    // is invoked from an async task, so hop over explicitly.
+    let _ = app.run_on_main_thread(move || {
+        let build = apply_glass(WebviewWindowBuilder::new(
+            &handle,
+            SELECTION_WINDOW_LABEL,
+            WebviewUrl::App("index.html#/selection".into()),
+        ))
+        .title("划词翻译")
+        .inner_size(SELECTION_WINDOW_WIDTH, SELECTION_WINDOW_HEIGHT)
+        .position(pos_x, pos_y)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .build();
+
+        match build {
+            Ok(window) => {
+                apply_window_material(&window);
+                // Resolve the appearance so WKWebView reports the correct
+                // `prefers-color-scheme` rather than defaulting to light.
+                apply_native_theme(&window, &theme);
+                let _ = window.set_focus();
+                let _ = handle.emit_to(SELECTION_WINDOW_LABEL, "selection-result", payload);
+            }
+            Err(error) => eprintln!("[transnap] failed to open selection window: {error}"),
+        }
+    });
+}
+
+/// Compute a logical window position just below-right of the cursor, clamped
+/// inside the primary monitor and flipped across the cursor when not enough
+/// room remains on that side.
+fn selection_window_position(app: &AppHandle) -> (f64, f64) {
+    let Some((mx, my)) = cursor_position() else {
+        return (120.0, 120.0);
+    };
+
+    let mut x = mx + 16.0;
+    let mut y = my + 16.0;
+
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let logical_width = monitor.size().width as f64 / scale;
+        let logical_height = monitor.size().height as f64 / scale;
+
+        if x + SELECTION_WINDOW_WIDTH > logical_width - 8.0 {
+            x = mx - SELECTION_WINDOW_WIDTH - 16.0;
+        }
+        if y + SELECTION_WINDOW_HEIGHT > logical_height - 8.0 {
+            y = my - SELECTION_WINDOW_HEIGHT - 16.0;
+        }
+    }
+
+    (x.max(8.0), y.max(8.0))
+}
+
+/// Return the latest selection payload, used by a freshly created window to
+/// pull its content without relying on the startup emit timing.
+#[tauri::command]
+fn get_selection_result(app: AppHandle) -> Option<SelectionResult> {
+    app.state::<SelectionResultState>()
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 /// Open the standalone toolbox window (QR / batch / OCR), landing on `tab`.
@@ -2678,6 +2937,15 @@ fn preserved_window_ids(app: &AppHandle) -> Vec<u32> {
     if let Some(main) = app.get_webview_window("main")
         && main.is_visible().unwrap_or(false)
         && let Some(number) = window_number_of(app, "main")
+    {
+        ids.push(number);
+    }
+
+    // Keep the selection-translation popover inside the frozen frame too, so
+    // triggering a capture no longer makes it disappear.
+    if let Some(selection) = app.get_webview_window("selection")
+        && selection.is_visible().unwrap_or(false)
+        && let Some(number) = window_number_of(app, "selection")
     {
         ids.push(number);
     }

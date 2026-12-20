@@ -1,0 +1,168 @@
+/* Selection translation window — compact glass surface. */
+
+.selection-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  margin: 0;
+  overflow: hidden;
+  border-radius: var(--radius-window);
+  /* Opaque fallback so the pane stays readable even if the native vibrancy
+     fails to render; the slight transparency keeps a hint of depth. */
+  background: rgba(248, 249, 251, 0.94);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 0 0 0.5px var(--glass-hairline),
+    inset 0 0 0 1px var(--glass-rim);
+  color: var(--tn-text);
+}
+
+@media (prefers-color-scheme: dark) {
+  .selection-root {
+    background: rgba(26, 28, 36, 0.94);
+  }
+}
+
+.selection-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 40px 16px 8px;
+  user-select: none;
+}
+
+.selection-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tn-muted);
+  letter-spacing: 0.2px;
+}
+
+.selection-close {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--tn-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.selection-close:hover {
+  background: var(--tn-accent-soft);
+  color: var(--tn-text);
+}
+
+.selection-pane {
+  padding: 6px 16px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.selection-label {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tn-muted);
+}
+
+.selection-text {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: var(--control-bg);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-y: auto;
+  word-break: break-word;
+}
+
+.selection-text.source {
+  color: var(--tn-muted);
+  max-height: 110px;
+}
+
+.selection-text.target {
+  color: var(--tn-text);
+  flex: 1;
+}
+
+.selection-loading {
+  color: var(--tn-muted);
+}
+
+.selection-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px 16px;
+}
+
+.selection-lang {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  background: var(--control-bg);
+  color: var(--tn-text);
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
+}
+
+.selection-btn {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  background: var(--control-bg);
+  color: var(--tn-text);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.selection-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.selection-btn.ghost {
+  color: var(--tn-muted);
+}
+
+.selection-btn.primary {
+  border-color: var(--tn-accent);
+  background: var(--tn-accent);
+  color: #fff;
+}
+
+.selection-btn.primary:disabled {
+  opacity: 0.45;
+}
+
+.selection-error {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 16px;
+  text-align: center;
+}
+
+.selection-error-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--tn-danger);
+  line-height: 1.5;
+}
