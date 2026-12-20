@@ -11,6 +11,7 @@ mod pin;
 mod qr;
 mod rename;
 mod secrets;
+mod selection;
 mod sleep;
 mod store;
 mod translate;
@@ -855,6 +856,16 @@ fn copy_png_to_clipboard(png: Vec<u8>) -> Result<(), String> {
 #[tauri::command]
 async fn recognize_text(png: Vec<u8>) -> Result<Vec<ocr::OcrBlock>, String> {
     tauri::async_runtime::spawn_blocking(move || ocr::recognize_text_png(&png))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Fetch the text currently selected in the frontmost application, restoring
+/// the user's original clipboard afterwards. The borrow/restore cycle runs on
+/// the blocking pool so its polling never freezes the UI thread.
+#[tauri::command]
+async fn get_selected_text() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(selection::get_selected_text)
         .await
         .map_err(|error| error.to_string())?
 }
@@ -2109,6 +2120,7 @@ pub fn run() {
             copy_capture_png,
             copy_png_to_clipboard,
             recognize_text,
+            get_selected_text,
             update_native_frame,
             translate_capture,
             get_settings,
