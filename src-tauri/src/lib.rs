@@ -934,6 +934,22 @@ async fn translate_capture(app: AppHandle, png: Vec<u8>) -> Result<TranslationRe
     })
 }
 
+/// Translate a single text segment (hotkey selection / input translation) and
+/// return the translated string. API keys are loaded from the vault just like
+/// the capture translation path.
+#[tauri::command]
+async fn translate_text(app: AppHandle, text: String) -> Result<String, String> {
+    let mut settings = config::load(&app);
+    settings.provider.api_key = secrets::load_api_key(&app, &settings.provider.provider_id);
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|error| error.to_string())?;
+
+    translate::translate_text(&client, &text, &settings).await
+}
+
 /// Cancel the capture session (Esc or toolbar close): hide every overlay
 /// window without destroying them and drop the current frames.
 #[tauri::command]
@@ -2123,6 +2139,7 @@ pub fn run() {
             get_selected_text,
             update_native_frame,
             translate_capture,
+            translate_text,
             get_settings,
             save_settings,
             get_storage_paths,

@@ -279,15 +279,14 @@ mod macos {
         let started_at = Instant::now();
         let mut selected: Option<String> = None;
         loop {
-            if pasteboard.changeCount() != change_count_before {
-                if let Some(string) =
+            if pasteboard.changeCount() != change_count_before
+                && let Some(string) =
                     pasteboard.stringForType(unsafe { NSPasteboardTypeString })
-                {
-                    let text = string.to_string();
-                    if !text.is_empty() {
-                        selected = Some(text);
-                        break;
-                    }
+            {
+                let text = string.to_string();
+                if !text.is_empty() {
+                    selected = Some(text);
+                    break;
                 }
             }
             if started_at.elapsed() >= COPY_TIMEOUT {
