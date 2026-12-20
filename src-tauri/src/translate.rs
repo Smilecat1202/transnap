@@ -172,6 +172,63 @@ pub async fn translate_text(
     Ok(strip_fence(content).unwrap_or_else(|| content.trim().to_string()))
 }
 
+/// Rewrite or explain a single plain-text segment for the selection action bar.
+/// `mode` is `"polish"` (improve fluency while keeping meaning and language) or
+/// `"explain"` (clarify the meaning, translating first when it is foreign).
+pub async fn rewrite_text(
+    client: &reqwest::Client,
+    text: &str,
+    mode: &str,
+    settings: &AppSettings,
+) -> Result<String, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("没有可处理的内容".to_string());
+    }
+
+    let system_prompt = match mode {
+        "polish" => "You are a professional writing editor. Improve the user's text so it reads \
+             more fluently and naturally while keeping the original meaning, language and tone. \
+             Fix grammar and wording only. Return only the rewritten text with no explanations or markdown.",
+        _ => "You are a helpful tutor. Explain the meaning of the user's text clearly and concisely \
+             in the user's language. If the text is in a foreign language, first give an accurate \
+             translation and then explain it. Return plain text with no markdown.",
+    };
+
+    let body = serde_json::json!({
+        "model": settings.provider.model,
+        "temperature": settings.translation_temperature,
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": trimmed },
+        ],
+    });
+
+    let url = crate::http_util::join_endpoint(&settings.provider.base_url, "chat/completions")?;
+    let api_key = settings.provider.api_key.clone();
+
+    let response = crate::http_util::send_with_retry(|| {
+        let mut request = client.post(url.clone());
+        if !api_key.is_empty() {
+            request = request.bearer_auth(&api_key);
+        }
+        request.json(&body)
+    })
+    .await?;
+
+    let parsed: Value = response
+        .json()
+        .await
+        .map_err(|error| format!("invalid response JSON: {error}"))?;
+
+    let content = parsed
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+        .ok_or("response missing choices[0].message.content")?;
+
+    Ok(strip_fence(content).unwrap_or_else(|| content.trim().to_string()))
+}
+
 /// Parse the model's JSON array, tolerating surrounding prose or markdown
 /// fences and extracting the first balanced array.
 fn parse_translation_array(content: &str) -> Result<Vec<Value>, String> {

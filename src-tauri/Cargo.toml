@@ -80,6 +80,9 @@ objc2-app-kit = { version = "0.3.2", features = [
     "NSImage",
     "NSPasteboard",
     "NSPasteboardItem",
+    "NSApplication",
+    "NSStatusBar",
+    "NSPanel",
 ] }
 objc2-vision = "0.3.2"
 objc2-foundation = "0.3.2"

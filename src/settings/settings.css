@@ -354,6 +354,11 @@ textarea:focus-visible,
   color: var(--tn-muted);
 }
 
+.shortcut-enable-row {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+
 /* Setting rows — label on the left, native Switch on the right */
 
 .setting-row {

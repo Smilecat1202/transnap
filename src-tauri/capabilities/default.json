@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capabilities for the main window, capture overlay and pin windows",
-  "windows": ["main", "capture-*", "shelf", "history", "tools", "pin-*"],
+  "windows": ["main", "capture-*", "shelf", "history", "tools", "pin-*", "selection-bar"],
   "permissions": [
     "core:default",
     "core:window:allow-set-size",
@@ -11,7 +11,10 @@
     "opener:default",
     {
       "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "x-apple.systempreferences:*" }]
+      "allow": [
+        { "url": "x-apple.systempreferences:*" },
+        { "url": "https://www.google.com/search*" }
+      ]
     },
     "dialog:default",
     "autostart:allow-enable",

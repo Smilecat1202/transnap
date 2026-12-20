@@ -627,6 +627,46 @@ export default function SettingsPage() {
       .catch((error) => toast.error(`设置失败：${String(error)}`));
   };
 
+  const changeSelectionShortcut = useCallback(
+    (selectionShortcut: string) => {
+      if (!settings) return;
+      if (
+        selectionShortcut === settings.captureShortcut ||
+        selectionShortcut === settings.historyShortcut ||
+        selectionShortcut === settings.plainTextShortcut
+      ) {
+        toast.error("该快捷键已被其他功能占用");
+        return;
+      }
+      invoke<{ registered: boolean; message: string }>(
+        "update_selection_shortcut",
+        { shortcut: selectionShortcut },
+      )
+        .then((result) => {
+          patch({ selectionShortcut });
+          if (result.registered) {
+            toast.success(result.message);
+          } else {
+            toast.info(result.message);
+          }
+        })
+        .catch((error) => toast.error(`快捷键设置失败：${String(error)}`));
+    },
+    [patch, settings],
+  );
+
+  const toggleSelection = (enabled: boolean) => {
+    invoke("set_selection_enabled", { enabled })
+      .then(() => patch({ selectionEnabled: enabled }))
+      .catch((error) => toast.error(`设置失败：${String(error)}`));
+  };
+
+  const toggleSelectionBar = (enabled: boolean) => {
+    invoke("set_selection_bar_enabled", { enabled })
+      .then(() => patch({ selectionBarEnabled: enabled }))
+      .catch((error) => toast.error(`设置失败：${String(error)}`));
+  };
+
   const toggleAutostart = (checked: boolean) => {
     setAutostart(checked);
     const action = checked ? enable() : disable();
@@ -944,6 +984,38 @@ export default function SettingsPage() {
                           onChange={changePlainTextShortcut}
                           disabled={!settings.plainTextEnabled}
                         />
+                      </div>
+
+                      <div className="shortcut-group">
+                        <div className="shortcut-group-head">
+                          <span className="shortcut-group-title">划词翻译</span>
+                          <span className="shortcut-group-desc">
+                            选中文字后触发，自动翻译并在光标附近弹出结果
+                          </span>
+                        </div>
+                        <div className="setting-row shortcut-enable-row">
+                          <span className="setting-label">启用划词翻译</span>
+                          <Switch
+                            checked={settings.selectionEnabled}
+                            onChange={toggleSelection}
+                            ariaLabel="启用划词翻译"
+                          />
+                        </div>
+                        <ShortcutRecorder
+                          current={settings.selectionShortcut}
+                          onChange={changeSelectionShortcut}
+                          disabled={!settings.selectionEnabled}
+                        />
+                        <div className="setting-row shortcut-enable-row">
+                          <span className="setting-label">
+                            选中文字后显示工具条
+                          </span>
+                          <Switch
+                            checked={settings.selectionBarEnabled}
+                            onChange={toggleSelectionBar}
+                            ariaLabel="选中文字后显示工具条"
+                          />
+                        </div>
                       </div>
                     </section>
                   </div>

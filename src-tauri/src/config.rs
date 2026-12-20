@@ -132,6 +132,8 @@ pub struct AppSettings {
     pub selection_shortcut: String,
     /// Whether the selection-translation shortcut is active.
     pub selection_enabled: bool,
+    /// Whether selecting text automatically shows the clickable action bar.
+    pub selection_bar_enabled: bool,
     /// Whether the clipboard watcher runs automatically (including after restart).
     pub clipboard_watch_enabled: bool,
     /// BCP-47 style target language code.
@@ -211,6 +213,7 @@ impl Default for AppSettings {
             // reopen-tab shortcut and the other capture accelerators.
             selection_shortcut: "CommandOrControl+Alt+T".to_string(),
             selection_enabled: true,
+            selection_bar_enabled: true,
             // Off by default: recording clipboard history is opt-in for privacy.
             clipboard_watch_enabled: false,
             target_language: "zh-Hans".to_string(),
