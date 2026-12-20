@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
@@ -14,7 +15,6 @@ import "./settings.css";
 type TabKey =
   | "general"
   | "shortcuts"
-  | "toolbox"
   | "capture"
   | "clipboard"
   | "ai"
@@ -47,16 +47,6 @@ function Icon({ name }: { name: TabKey }) {
       <svg {...common}>
         <rect x="2.5" y="6" width="19" height="12" rx="2" />
         <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
-      </svg>
-    );
-  }
-  if (name === "toolbox") {
-    return (
-      <svg {...common}>
-        <rect x="3" y="3" width="7" height="7" rx="1.6" />
-        <rect x="14" y="3" width="7" height="7" rx="1.6" />
-        <rect x="3" y="14" width="7" height="7" rx="1.6" />
-        <rect x="14" y="14" width="7" height="7" rx="1.6" />
       </svg>
     );
   }
@@ -115,7 +105,6 @@ function Icon({ name }: { name: TabKey }) {
 const TABS: { key: TabKey; label: string }[] = [
   { key: "general", label: "通用" },
   { key: "shortcuts", label: "快捷键" },
-  { key: "toolbox", label: "工具箱" },
   { key: "capture", label: "截图" },
   { key: "clipboard", label: "剪贴板" },
   { key: "ai", label: "AI 模型" },
@@ -173,21 +162,6 @@ function AboutLinkIcon({ id }: { id: AboutLinkId }) {
   );
 }
 
-type ToolEntry = { key: string; title: string; desc: string };
-
-const TOOLBOX: ToolEntry[] = [
-  { key: "capture", title: "截图", desc: "框选、标注、贴图，松手即复制" },
-  { key: "ocr", title: "文字识别", desc: "提取截图里的文字" },
-  { key: "qr", title: "二维码", desc: "生成与识别二维码" },
-  { key: "batch", title: "图片批处理", desc: "压缩、转格式、改尺寸" },
-  { key: "text", title: "文本工具", desc: "JSON、Base64、大小写、简繁" },
-  { key: "security", title: "安全工具", desc: "密码生成、文件哈希校验" },
-  { key: "sleep", title: "防休眠", desc: "阻止系统睡眠，可定时" },
-  { key: "rename", title: "批量重命名", desc: "规则化批量改名，可预览" },
-  { key: "history", title: "历史记录", desc: "查找复制过的内容" },
-  { key: "shelf", title: "置物架", desc: "常驻贴图与片段" },
-];
-
 // Built-in providers are loaded from the backend `ai_presets` command so the
 // endpoint list has a single source of truth. The editable custom entry is
 // added separately in the UI.
@@ -198,98 +172,20 @@ interface AiPreset {
   defaultModel: string;
 }
 
-function ToolGlyph({ name }: { name: string }) {
-  const common = {
-    width: 22,
-    height: 22,
-    viewBox: "0 0 24 24",
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: 1.8,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
-  };
-  if (name === "capture") {
-    return (
-      <svg {...common}>
-        <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
-        <circle cx="12" cy="12" r="3" />
-      </svg>
-    );
-  }
-  if (name === "ocr") {
-    return (
-      <svg {...common}>
-        <path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2" />
-        <path d="M8 10h8M8 14h5" />
-      </svg>
-    );
-  }
-  if (name === "qr") {
-    return (
-      <svg {...common}>
-        <rect x="4" y="4" width="6" height="6" rx="1" />
-        <path d="M14 4h6v6h-6zM4 14h6v6H4z" />
-        <path d="M14 14h2v2h-2zM18 18h2v2h-2z" />
-      </svg>
-    );
-  }
-  if (name === "batch") {
-    return (
-      <svg {...common}>
-        <rect x="3" y="5" width="18" height="14" rx="2" />
-        <path d="M3 10h18M8 5v14" />
-      </svg>
-    );
-  }
-  if (name === "history") {
-    return (
-      <svg {...common}>
-        <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-        <path d="M3 4v4h4" />
-        <path d="M12 8v4l3 2" />
-      </svg>
-    );
-  }
-  if (name === "text") {
-    return (
-      <svg {...common}>
-        <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13 5l-2 14" />
-      </svg>
-    );
-  }
-  if (name === "security") {
-    return (
-      <svg {...common}>
-        <path d="M12 3l7 3v5c0 4.5-3 7.6-7 9-4-1.4-7-4.5-7-9V6l7-3z" />
-        <circle cx="12" cy="10.5" r="1.6" />
-        <path d="M12 12v3" />
-      </svg>
-    );
-  }
-  if (name === "sleep") {
-    return (
-      <svg {...common}>
-        <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z" />
-      </svg>
-    );
-  }
-  if (name === "rename") {
-    return (
-      <svg {...common}>
-        <path d="M14 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-        <path d="M14 4v4h4" />
-        <path d="M9 14l4-4 2 2-4 4H9z" />
-      </svg>
-    );
-  }
-  return (
-    <svg {...common}>
-      <path d="M4 4h16v5H4zM4 13h16v7H4z" />
-      <path d="M8 9v4M16 9v4" />
-    </svg>
-  );
-}
+type ManagedTool = { key: string; label: string; desc: string };
+
+const CORE_MANAGED_TOOLS: ManagedTool[] = [
+  { key: "qr", label: "二维码", desc: "生成与识别" },
+  { key: "batch", label: "图片批处理", desc: "压缩、转格式、改尺寸" },
+  { key: "ocr", label: "文字识别", desc: "提取图片文字" },
+];
+
+const ADVANCED_MANAGED_TOOLS: ManagedTool[] = [
+  { key: "text", label: "文本工具", desc: "JSON、Base64、简繁等" },
+  { key: "security", label: "安全工具", desc: "密码生成、哈希校验" },
+  { key: "sleep", label: "防休眠", desc: "阻止系统睡眠" },
+  { key: "rename", label: "批量重命名", desc: "规则化批量改名" },
+];
 
 export default function SettingsPage() {
   const [tab, setTab] = useState<TabKey>("general");
@@ -369,6 +265,28 @@ export default function SettingsPage() {
     invoke<{ configDir: string; quickSaveDir: string }>("get_storage_paths")
       .then(setStoragePaths)
       .catch(() => {});
+
+    // Keep in sync when another window (e.g. the tool overview) changes
+    // settings. Ignore broadcasts whose content matches what we already show,
+    // otherwise our own save would echo back and loop forever.
+    const unlistenPromise = listen<AppSettings>(
+      "settings-changed",
+      (event) => {
+        setSettings((prev) => {
+          if (
+            prev &&
+            JSON.stringify(prev) === JSON.stringify(event.payload)
+          ) {
+            return prev;
+          }
+          return event.payload;
+        });
+      },
+    );
+
+    return () => {
+      unlistenPromise.then((unlisten) => unlisten());
+    };
   }, []);
 
   // Load the API key for the active provider and reset model-test state whenever
@@ -405,6 +323,18 @@ export default function SettingsPage() {
       setSettings((prev) => (prev ? { ...prev, ...changes } : prev)),
     [],
   );
+
+  // Flip a single tool's enabled state by patching the disabled list.
+  const toggleToolEnabled = (key: string) => {
+    const disabled = settings?.disabledTools ?? [];
+    const next = disabled.includes(key)
+      ? disabled.filter((item) => item !== key)
+      : [...disabled, key];
+    patch({ disabledTools: next });
+  };
+
+  const isToolEnabled = (key: string) =>
+    !(settings?.disabledTools ?? []).includes(key);
 
   // Persist the key for the active provider when the field loses focus, so we
   // don't write on every keystroke. An empty value clears just that entry.
@@ -713,25 +643,6 @@ export default function SettingsPage() {
     void getCurrentWindow().startDragging();
   }, []);
 
-  const launchTool = (key: string) => {
-    invoke("open_tool", { tool: key }).catch((error) =>
-      toast.error(`打开失败：${String(error)}`),
-    );
-  };
-
-  // Flip a tool's enabled state. The disabled list is patched into settings and
-  // saved by the existing debounce, so the backend gate picks it up at once.
-  const toggleTool = (key: string) => {
-    const disabled = settings?.disabledTools ?? [];
-    const next = disabled.includes(key)
-      ? disabled.filter((item) => item !== key)
-      : [...disabled, key];
-    patch({ disabledTools: next });
-  };
-
-  const isToolOn = (key: string) =>
-    !(settings?.disabledTools ?? []).includes(key);
-
   const saveStateText: ReactNode = (
     <span className="content-save-state">
       {status === "saving" && "保存中…"}
@@ -930,58 +841,6 @@ export default function SettingsPage() {
                         />
                       </div>
                     </section>
-                  </div>
-                )}
-
-                {tab === "toolbox" && (
-                  <div className="toolbox-grid">
-                    {TOOLBOX.map((entry) => {
-                      const on = isToolOn(entry.key);
-                      return (
-                        <div
-                          key={entry.key}
-                          className={`tool-entry ${on ? "" : "is-off"}`}
-                          role="button"
-                          tabIndex={on ? 0 : -1}
-                          aria-disabled={!on}
-                          onClick={() => on && launchTool(entry.key)}
-                          onKeyDown={(event) => {
-                            if (
-                              on &&
-                              (event.key === "Enter" || event.key === " ")
-                            ) {
-                              event.preventDefault();
-                              launchTool(entry.key);
-                            }
-                          }}
-                        >
-                          <span className="tool-entry-icon">
-                            <ToolGlyph name={entry.key} />
-                          </span>
-                          <span className="tool-entry-text">
-                            <span className="tool-entry-title">
-                              {entry.title}
-                            </span>
-                            <span className="tool-entry-desc">
-                              {entry.desc}
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            className={`tool-switch ${on ? "on" : ""}`}
-                            role="switch"
-                            aria-checked={on}
-                            aria-label={`${entry.title}开关`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              toggleTool(entry.key);
-                            }}
-                          >
-                            <span className="tool-switch-knob" />
-                          </button>
-                        </div>
-                      );
-                    })}
                   </div>
                 )}
 
@@ -1713,6 +1572,101 @@ export default function SettingsPage() {
                         打开
                       </button>
                     </div>
+                  </div>
+                </section>
+
+                <section className="form-card">
+                  <h2>工具管理</h2>
+                  <p className="card-desc">
+                    选择启动器中显示的工具，关闭后入口不再出现
+                  </p>
+
+                  <div className="tool-manage-master">
+                    <div className="tool-manage-meta">
+                      <span className="tool-manage-label">显示高级工具</span>
+                      <span className="tool-manage-desc">
+                        文本、安全、防休眠、重命名，默认隐藏
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings?.showAdvancedTools ?? false}
+                      className={`mini-switch ${
+                        settings?.showAdvancedTools ? "on" : ""
+                      }`}
+                      onClick={() =>
+                        patch({
+                          showAdvancedTools: !settings?.showAdvancedTools,
+                        })
+                      }
+                    >
+                      <span className="mini-switch-knob" />
+                    </button>
+                  </div>
+
+                  <div className="tool-manage-group">
+                    <span className="tool-manage-group-title">常用工具</span>
+                    {CORE_MANAGED_TOOLS.map((tool) => (
+                      <div className="tool-manage-row" key={tool.key}>
+                        <div className="tool-manage-meta">
+                          <span className="tool-manage-label">
+                            {tool.label}
+                          </span>
+                          <span className="tool-manage-desc">
+                            {tool.desc}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isToolEnabled(tool.key)}
+                          className={`mini-switch ${
+                            isToolEnabled(tool.key) ? "on" : ""
+                          }`}
+                          onClick={() => toggleToolEnabled(tool.key)}
+                        >
+                          <span className="mini-switch-knob" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div
+                    className={`tool-manage-group ${
+                      settings?.showAdvancedTools ? "" : "is-locked"
+                    }`}
+                  >
+                    <span className="tool-manage-group-title">高级工具</span>
+                    {ADVANCED_MANAGED_TOOLS.map((tool) => (
+                      <div className="tool-manage-row" key={tool.key}>
+                        <div className="tool-manage-meta">
+                          <span className="tool-manage-label">
+                            {tool.label}
+                          </span>
+                          <span className="tool-manage-desc">
+                            {tool.desc}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isToolEnabled(tool.key)}
+                          disabled={!settings?.showAdvancedTools}
+                          className={`mini-switch ${
+                            isToolEnabled(tool.key) ? "on" : ""
+                          }`}
+                          onClick={() => toggleToolEnabled(tool.key)}
+                        >
+                          <span className="mini-switch-knob" />
+                        </button>
+                      </div>
+                    ))}
+                    {!settings?.showAdvancedTools && (
+                      <p className="tool-manage-hint">
+                        开启上方「显示高级工具」后可调整
+                      </p>
+                    )}
                   </div>
                 </section>
 

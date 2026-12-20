@@ -815,3 +815,25 @@
   line-height: 1.5;
   color: var(--tn-muted);
 }
+
+.overview-more {
+  margin-top: 12px;
+  width: 100%;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--tn-accent);
+  background: var(--tn-accent-soft);
+  border: 1px dashed var(--tn-accent);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.overview-more:hover:not(:disabled) {
+  background: var(--card-bg);
+}
+
+.overview-more:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

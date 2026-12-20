@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { formatAccelerator } from "./accelerator";
 import type { AppSettings } from "../capture/types";
 
@@ -47,10 +48,13 @@ const MOUSE_KEYS: { keys: string; label: string }[] = [
   { keys: "右键", label: "取消截图" },
 ];
 
-const TOOLS: { key: string; label: string; desc: string }[] = [
+const CORE_TOOLS: { key: string; label: string; desc: string }[] = [
   { key: "qr", label: "二维码", desc: "文本或链接生成二维码，识别图片中的码" },
   { key: "batch", label: "图片批处理", desc: "批量转换格式、压缩、调整尺寸" },
   { key: "ocr", label: "文字识别", desc: "离线 OCR，提取图片中的文字" },
+];
+
+const ADVANCED_TOOLS: { key: string; label: string; desc: string }[] = [
   { key: "text", label: "文本工具", desc: "JSON、Base64、URL、命名、简繁" },
   { key: "security", label: "安全工具", desc: "密码生成与文件哈希校验" },
   { key: "sleep", label: "防休眠", desc: "阻止系统睡眠或屏幕熄灭" },
@@ -59,18 +63,46 @@ const TOOLS: { key: string; label: string; desc: string }[] = [
 
 export default function OverviewTool({ onNavigate }: OverviewToolProps) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [revealing, setRevealing] = useState(false);
 
   useEffect(() => {
+    let unlisten: (() => void) | undefined;
     let alive = true;
+
     invoke<AppSettings>("get_settings")
       .then((value) => {
         if (alive) setSettings(value);
       })
       .catch(() => undefined);
+
+    listen<AppSettings>("settings-changed", (event) => {
+      if (alive) setSettings(event.payload);
+    }).then((cleanup) => {
+      unlisten = cleanup;
+    });
+
     return () => {
       alive = false;
+      unlisten?.();
     };
   }, []);
+
+  const revealAdvanced = async () => {
+    setRevealing(true);
+    try {
+      const current = await invoke<AppSettings>("get_settings");
+      await invoke("save_settings", {
+        settings: { ...current, showAdvancedTools: true },
+      });
+    } finally {
+      setRevealing(false);
+    }
+  };
+
+  const showAdvanced = settings?.showAdvancedTools ?? false;
+  const visibleTools = showAdvanced
+    ? [...CORE_TOOLS, ...ADVANCED_TOOLS]
+    : CORE_TOOLS;
 
   return (
     <div className="tool-body overview-body">
@@ -120,7 +152,7 @@ export default function OverviewTool({ onNavigate }: OverviewToolProps) {
       <section className="tool-card">
         <h2>小工具</h2>
         <div className="overview-tool-grid">
-          {TOOLS.map((tool) => (
+          {visibleTools.map((tool) => (
             <button
               key={tool.key}
               type="button"
@@ -132,6 +164,16 @@ export default function OverviewTool({ onNavigate }: OverviewToolProps) {
             </button>
           ))}
         </div>
+        {!showAdvanced && (
+          <button
+            type="button"
+            className="overview-more"
+            disabled={revealing}
+            onClick={() => void revealAdvanced()}
+          >
+            {revealing ? "开启中…" : "显示更多工具（文本 / 安全 / 防休眠 / 重命名）"}
+          </button>
+        )}
       </section>
     </div>
   );

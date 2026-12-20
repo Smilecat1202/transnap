@@ -1291,7 +1291,10 @@ fn get_settings(app: AppHandle) -> config::AppSettings {
 /// Persist the application settings.
 #[tauri::command]
 fn save_settings(app: AppHandle, settings: config::AppSettings) -> Result<(), String> {
-    config::save(&app, &settings)
+    config::save(&app, &settings)?;
+    // Let other windows (e.g. the tool launcher) refresh at once.
+    let _ = app.emit("settings-changed", &settings);
+    Ok(())
 }
 
 /// Filesystem locations shown on the Advanced tab.
@@ -1424,9 +1427,15 @@ fn is_tool_disabled(app: &AppHandle, tool: &str) -> bool {
 /// Open one of the tool windows from the in-app toolbox.
 #[tauri::command]
 fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
-    // The overview page is the toolbox itself, not a switchable tool.
-    if tool != "overview" && is_tool_disabled(&app, &tool) {
-        return Err(format!("「{tool}」已关闭，请在工具箱中开启"));
+    // The overview page is the launcher itself, not a switchable tool.
+    if tool != "overview" {
+        let settings = config::load(&app);
+        if !settings.is_tool_enabled(&tool) {
+            return Err(format!("「{tool}」已关闭，请在工具管理中开启"));
+        }
+        if !settings.is_tool_visible(&tool) {
+            return Err(format!("「{tool}」当前未显示，请在工具管理中开启高级工具"));
+        }
     }
     match tool.as_str() {
         "capture" => start_capture(&app),
@@ -2272,9 +2281,16 @@ pub(crate) fn open_history_window(app: &AppHandle) {
 /// Open the standalone toolbox window (QR / batch / OCR), landing on `tab`.
 /// Reuses the window if it already exists and navigates to the requested tab.
 pub(crate) fn open_tools_window(app: &AppHandle, tab: &str) {
-    if tab != "overview" && is_tool_disabled(app, tab) {
-        eprintln!("[transnap] tool {tab} is disabled, ignoring request");
-        return;
+    if tab != "overview" {
+        let settings = config::load(app);
+        if !settings.is_tool_enabled(tab) {
+            eprintln!("[transnap] tool {tab} is disabled, ignoring request");
+            return;
+        }
+        if !settings.is_tool_visible(tab) {
+            eprintln!("[transnap] tool {tab} is hidden, ignoring request");
+            return;
+        }
     }
     #[cfg(target_os = "macos")]
     set_activation_policy_any_thread(app, true);
