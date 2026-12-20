@@ -4,28 +4,9 @@ use serde::Serialize;
 use tauri::Manager;
 use xcap::Monitor;
 
-#[cfg(target_os = "macos")]
-#[link(name = "ApplicationServices", kind = "framework")]
-unsafe extern "C" {
-    fn AXIsProcessTrusted() -> bool;
-}
-
-/// Whether the app is trusted under Accessibility (System Settings > Privacy &
-/// Security > Accessibility). Query-only; never presents a prompt.
-#[cfg(target_os = "macos")]
-pub fn accessibility_access_granted() -> bool {
-    // SAFETY: `AXIsProcessTrusted` takes no arguments and returns a Boolean.
-    unsafe { AXIsProcessTrusted() }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn accessibility_access_granted() -> bool {
-    true
-}
-
-/// Query-only screen capture permission check. Unlike
-/// `ensure_screen_capture_access`, this never triggers a system prompt, so the
-/// settings page can poll status without bouncing the user into a dialog.
+/// Query-only screen capture permission check. This never triggers a system
+/// prompt, so the settings page can poll status without bouncing the user into
+/// a dialog.
 #[cfg(target_os = "macos")]
 pub fn screen_capture_access_granted() -> bool {
     type AccessFn = unsafe extern "C" fn() -> bool;
@@ -143,10 +124,6 @@ pub struct CaptureState {
     /// Monotonic session id; incremented on every start so a stale watchdog can
     /// tell a finished/replaced session apart from the one it is guarding.
     pub generation: Mutex<u64>,
-    /// Windows that belong to the current Space, in real front-to-back order.
-    /// Built once before the overlay is shown (via Accessibility probing) so
-    /// runtime hit-testing is pure geometry and other-Space windows are gone.
-    pub current_space_windows: Mutex<Vec<WindowRect>>,
 }
 
 /// Custom scheme used to stream raw frames to the webview without JSON.
@@ -603,125 +580,6 @@ fn is_eligible_window(window: &xcap::Window, current_pid: u32, width: u32, heigh
         return false;
     }
     true
-}
-
-/// Return the single frontmost window under a global (y-down) point, or null
-/// when the point is not over a recognisable application window. The candidate
-/// set was already filtered to the current Space before the overlay appeared,
-/// so this is a pure front-to-back geometry lookup.
-#[cfg(target_os = "macos")]
-#[tauri::command]
-pub fn hit_test_window(
-    state: tauri::State<'_, CaptureState>,
-    x: f64,
-    y: f64,
-) -> Result<Option<WindowRect>, String> {
-    let windows = state
-        .current_space_windows
-        .lock()
-        .map(|windows| windows.clone())
-        .unwrap_or_default();
-    let hit = windows.into_iter().find(|r| point_in_rect(r, x, y));
-    Ok(hit)
-}
-
-/// Whether a y-down global point lies inside a window rectangle.
-fn point_in_rect(r: &WindowRect, x: f64, y: f64) -> bool {
-    x >= r.x as f64
-        && x < (r.x + r.width as i32) as f64
-        && y >= r.y as f64
-        && y < (r.y + r.height as i32) as f64
-}
-
-/// Build y-down sample points spread across a window: centre, 18% inset points,
-/// near-edge points and edge midpoints, so a window largely covered by a higher
-/// window can still be probed on whatever strip it exposes.
-fn window_sample_points(cg_x: i32, cg_y: i32, width: u32, height: u32) -> Vec<(i32, i32)> {
-    let cx = cg_x + width as i32 / 2;
-    let cy = cg_y + height as i32 / 2;
-    let inset_x = (width as f64 * 0.18) as i32;
-    let inset_y = (height as f64 * 0.18) as i32;
-    let edge_x = (width as f64 * 0.05).max(8.0) as i32;
-    let edge_y = (height as f64 * 0.05).max(8.0) as i32;
-    let right = cg_x + width as i32;
-    let bottom = cg_y + height as i32;
-    vec![
-        (cx, cy),
-        (cg_x + inset_x, cg_y + inset_y),
-        (right - inset_x, cg_y + inset_y),
-        (cg_x + inset_x, bottom - inset_y),
-        (right - inset_x, bottom - inset_y),
-        (cg_x + edge_x, cg_y + edge_y),
-        (right - edge_x, cg_y + edge_y),
-        (cg_x + edge_x, bottom - edge_y),
-        (right - edge_x, bottom - edge_y),
-        (cx, cg_y + edge_y),
-        (cx, bottom - edge_y),
-        (cg_x + edge_x, cy),
-        (right - edge_x, cy),
-    ]
-}
-
-/// Enumerate every eligible window and decide whether it belongs to the current
-/// Space. Our own windows are kept directly (they are the windows the user just
-/// opened and necessarily live in the active Space). Every other window is probed
-/// through the Accessibility hit-test, but only at points not covered by one of
-/// our own higher windows: an in-process AX query that would resolve to our own
-/// window returns kAXErrorNotImplemented, and a window can only be picked where
-/// it is actually visible anyway. Front-to-back order is preserved. Must run
-/// before the overlay is shown.
-#[cfg(target_os = "macos")]
-pub fn build_current_space_windows() -> Result<Vec<WindowRect>, String> {
-    let current_pid = std::process::id();
-
-    // First pass: collect eligible windows, separating our own from others.
-    let mut self_rects: Vec<WindowRect> = Vec::new();
-    let mut others: Vec<(i32, WindowRect)> = Vec::new();
-    for window in xcap::Window::all().map_err(|e| e.to_string())? {
-        let width = window.width().map_err(|e| e.to_string())?;
-        let height = window.height().map_err(|e| e.to_string())?;
-        let pid = window.pid().unwrap_or(0);
-        if !is_eligible_window(&window, current_pid, width, height) {
-            continue;
-        }
-        let cg_x = window.x().map_err(|e| e.to_string())?;
-        let cg_y = window.y().map_err(|e| e.to_string())?;
-        let rect = WindowRect {
-            x: cg_x,
-            y: cg_y,
-            width,
-            height,
-            layer: 0,
-        };
-        if pid == current_pid {
-            self_rects.push(rect);
-        } else {
-            others.push((pid as i32, rect));
-        }
-    }
-
-    let mut kept: Vec<WindowRect> = self_rects.clone();
-
-    // Second pass: probe each other window only at its exposed points.
-    for (pid, rect) in others {
-        let mut keep = false;
-        for (sx, sy) in window_sample_points(rect.x, rect.y, rect.width, rect.height) {
-            if self_rects
-                .iter()
-                .any(|sr| point_in_rect(sr, sx as f64, sy as f64))
-            {
-                continue; // covered by our own window; AX self-hit is unavailable
-            }
-            if crate::ax_space::pid_at_cg_point(sx as f32, sy as f32) == Some(pid) {
-                keep = true;
-                break;
-            }
-        }
-        if keep {
-            kept.push(rect);
-        }
-    }
-    Ok(kept)
 }
 
 #[cfg(target_os = "macos")]

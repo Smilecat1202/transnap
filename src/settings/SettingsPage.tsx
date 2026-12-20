@@ -198,7 +198,6 @@ export default function SettingsPage() {
   const [newApp, setNewApp] = useState("");
   const [version, setVersion] = useState("");
   const [permissions, setPermissions] = useState<{
-    accessibility: boolean;
     screenRecording: boolean;
   } | null>(null);
   const [status, setStatus] = useState<SaveStatus>("idle");
@@ -244,9 +243,7 @@ export default function SettingsPage() {
       .then(setSourceApps)
       .catch(() => {});
     getVersion().then(setVersion).catch(() => {});
-    invoke<{ accessibility: boolean; screenRecording: boolean }>(
-      "permission_status",
-    )
+    invoke<{ screenRecording: boolean }>("permission_status")
       .then(setPermissions)
       .catch(() => {});
     invoke<[string, string, string, string][]>("ai_presets")
@@ -640,9 +637,7 @@ export default function SettingsPage() {
   };
 
   const refreshPermissions = useCallback(() => {
-    invoke<{ accessibility: boolean; screenRecording: boolean }>(
-      "permission_status",
-    )
+    invoke<{ screenRecording: boolean }>("permission_status")
       .then(setPermissions)
       .catch(() => {});
   }, []);
@@ -868,34 +863,9 @@ export default function SettingsPage() {
                     <section className="form-card">
                       <h2>权限状态</h2>
                       <p className="card-desc">
-                        以下权限支撑截屏、窗口识别、贴图与文字识别，掉权会导致对应功能失效
+                        屏幕录制权限支撑截屏、贴图、文字识别与翻译，掉权会导致对应功能失效
                       </p>
                       <div className="perm-list">
-                        <div className="perm-row">
-                          <div className="perm-meta">
-                            <span className="perm-name">辅助功能</span>
-                            <span className="perm-use">
-                              自动框选窗口、纯文本粘贴
-                            </span>
-                          </div>
-                          {permissions?.accessibility ? (
-                            <span className="perm-badge ok">已授权</span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="perm-badge missing"
-                              onClick={() =>
-                                openUrl(
-                                  "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AccessibilityApps",
-                                ).catch((error) =>
-                                  toast.error(`打开失败：${String(error)}`),
-                                )
-                              }
-                            >
-                              去开启
-                            </button>
-                          )}
-                        </div>
                         <div className="perm-row">
                           <div className="perm-meta">
                             <span className="perm-name">屏幕录制</span>

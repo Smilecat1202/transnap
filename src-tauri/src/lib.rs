@@ -1,4 +1,3 @@
-mod ax_space;
 mod batch;
 mod capture;
 mod clipboard_watch;
@@ -1455,19 +1454,18 @@ fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
 }
 
 /// List selectable target languages as `(code, display name)` pairs.
-/// Current state of the two macOS permissions Transnap depends on. Query-only:
-/// neither check prompts the user, so the settings page can poll it freely.
+/// Current state of the macOS screen-recording permission Transnap depends on.
+/// Query-only: the check never prompts the user, so the settings page can poll
+/// it freely.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PermissionStatus {
-    accessibility: bool,
     screen_recording: bool,
 }
 
 #[tauri::command]
 fn permission_status() -> PermissionStatus {
     PermissionStatus {
-        accessibility: capture::accessibility_access_granted(),
         screen_recording: capture::screen_capture_access_granted(),
     }
 }
@@ -1995,7 +1993,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             capture::get_capture_meta,
             capture::get_window_rects,
-            capture::hit_test_window,
             save_capture_png,
             quick_save_capture,
             copy_capture_png,
@@ -2549,20 +2546,6 @@ pub(crate) fn start_capture(app: &AppHandle) {
     }
     if let Ok(mut active) = state.active.lock() {
         *active = true;
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        // Probe windows before any overlay is shown, so the Accessibility
-        // hit-test sees the real desktop and the list is limited to this Space.
-        match capture::build_current_space_windows() {
-            Ok(windows) => {
-                if let Ok(mut slot) = state.current_space_windows.lock() {
-                    *slot = windows;
-                }
-            }
-            Err(error) => eprintln!("[transnap] build current-space windows failed: {error}"),
-        }
     }
 
     let generation = state

@@ -56,11 +56,6 @@ import {
 } from "./icons";
 import "./capture.css";
 
-// macOS uses the native accessibility hit-test per cursor move; other platforms
-// keep the pre-enumerated rectangle list with local geometry.
-const IS_MAC =
-  typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
-
 interface ScreenMeta {
   index: number;
   x: number;
@@ -876,30 +871,14 @@ export default function CaptureOverlay() {
             const globalX = point.x + screen.x;
             const globalY = point.y + screen.y;
 
-            const resolveLocal = async (): Promise<LogicalRect | null> => {
-              if (IS_MAC) {
-                // System hit-test: the one frontmost window at this point in the
-                // current Space, occlusion and other Spaces handled natively.
-                const global = await invoke<GlobalRect | null>(
-                  "hit_test_window",
-                  { x: globalX, y: globalY },
-                );
-                if (!global) return null;
-                return {
-                  x: global.x - screen.x,
-                  y: global.y - screen.y,
-                  width: global.width,
-                  height: global.height,
-                };
-              }
-              return detectWindow(
+            const resolveLocal = async (): Promise<LogicalRect | null> =>
+              detectWindow(
                 windowRects,
                 globalX,
                 globalY,
                 screen.x,
                 screen.y,
               );
-            };
 
             const seq = ++hitSeqRef.current;
             resolveLocal()
