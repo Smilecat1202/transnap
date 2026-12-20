@@ -1104,6 +1104,76 @@ body {
   background: var(--tn-accent-soft);
 }
 
+/* Advanced tab: storage paths */
+.path-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.path-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--card-hairline);
+  border-radius: var(--radius-control);
+  background: var(--menu-input-bg);
+}
+
+.path-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.path-label {
+  font-size: 12px;
+  color: var(--tn-muted);
+}
+
+.path-text {
+  font-size: 12.5px;
+  color: var(--tn-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Advanced tab: reset confirmation */
+.confirm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--tn-danger) 30%, transparent);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--tn-danger) 8%, transparent);
+}
+
+.confirm-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tn-text);
+}
+
+.confirm-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.confirm-actions .danger-btn,
+.confirm-actions .ghost-btn {
+  flex: none;
+  margin-top: 0;
+}
+
 /* Edit-mode action row */
 .btn-row {
   display: flex;

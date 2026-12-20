@@ -1294,6 +1294,109 @@ fn save_settings(app: AppHandle, settings: config::AppSettings) -> Result<(), St
     config::save(&app, &settings)
 }
 
+/// Filesystem locations shown on the Advanced tab.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StoragePaths {
+    config_dir: String,
+    quick_save_dir: String,
+}
+
+/// Report the config directory and the quick-save directory so the Advanced tab
+/// can display them and reveal them in the file manager.
+#[tauri::command]
+fn get_storage_paths(app: AppHandle) -> Result<StoragePaths, String> {
+    let config_dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| error.to_string())?;
+    let quick_save_dir = quick_save_dir(&app)?;
+    Ok(StoragePaths {
+        config_dir: config_dir.to_string_lossy().into_owned(),
+        quick_save_dir: quick_save_dir.to_string_lossy().into_owned(),
+    })
+}
+
+/// Open a directory in the native file manager. A plain `open` treats the
+/// config directory (whose name ends in `.app`) as a bundle and tries to launch
+/// it, so the Finder window is rooted explicitly at the target folder. Rooting
+/// at the folder also works for an empty directory (`full_path` left as none).
+#[tauri::command]
+fn open_directory(path: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::rc::Retained;
+        use objc2_app_kit::NSWorkspace;
+        use objc2_foundation::NSString;
+        use std::path::Path;
+
+        let root = NSString::from_str(&path);
+        let mut selected: Option<Retained<NSString>> = None;
+        if let Ok(entries) = std::fs::read_dir(Path::new(&path))
+            && let Some(entry) = entries.flatten().next()
+        {
+            selected = Some(NSString::from_str(&entry.path().to_string_lossy()));
+        }
+        let opened = NSWorkspace::sharedWorkspace()
+            .selectFile_inFileViewerRootedAtPath(selected.as_deref(), &root);
+        if opened {
+            Ok(())
+        } else {
+            Err("无法打开目录".to_string())
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Err("当前平台暂不支持打开目录".to_string())
+    }
+}
+
+/// Reset every preference to its built-in default. The encrypted credential
+/// vault, clipboard history and saved images are intentionally left untouched.
+#[tauri::command]
+fn reset_settings(
+    app: AppHandle,
+    watcher: tauri::State<'_, clipboard_watch::ClipboardWatcher>,
+) -> Result<config::AppSettings, String> {
+    let old = config::load(&app);
+    let default = config::AppSettings::default();
+
+    // Clear the old accelerators first, then register the defaults. Unregister
+    // errors are ignored because a shortcut may not currently be registered.
+    for accelerator in [
+        &old.capture_shortcut,
+        &old.history_shortcut,
+        &old.plain_text_shortcut,
+    ] {
+        if let Ok(shortcut) = accelerator.parse::<Shortcut>() {
+            let _ = app.global_shortcut().unregister(shortcut);
+        }
+    }
+    for accelerator in [
+        &default.capture_shortcut,
+        &default.history_shortcut,
+        &default.plain_text_shortcut,
+    ] {
+        if let Ok(shortcut) = accelerator.parse::<Shortcut>() {
+            let _ = app.global_shortcut().register(shortcut);
+        }
+    }
+
+    // Clipboard watching is off by default.
+    if old.clipboard_watch_enabled {
+        let _ = watcher.stop();
+    }
+
+    // Apply the default appearance to every window.
+    for window in app.webview_windows().values() {
+        apply_native_theme(window, &default.theme);
+    }
+
+    config::save(&app, &default)?;
+    Ok(default)
+}
+
 /// Play the native shutter sound. The frontend only calls this when the user
 /// has enabled the shutter-sound preference.
 #[tauri::command]
@@ -1893,6 +1996,9 @@ pub fn run() {
             translate_capture,
             get_settings,
             save_settings,
+            get_storage_paths,
+            open_directory,
+            reset_settings,
             play_shutter_sound,
             permission_status,
             target_languages,

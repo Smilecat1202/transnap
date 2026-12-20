@@ -19,6 +19,7 @@ type TabKey =
   | "clipboard"
   | "ai"
   | "translate"
+  | "advanced"
   | "about";
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 
@@ -93,6 +94,16 @@ function Icon({ name }: { name: TabKey }) {
       </svg>
     );
   }
+  if (name === "advanced") {
+    return (
+      <svg {...common}>
+        <path d="M4 7h20M4 12h20M4 17h20" />
+        <circle cx="9" cy="7" r="2.3" />
+        <circle cx="15" cy="12" r="2.3" />
+        <circle cx="7" cy="17" r="2.3" />
+      </svg>
+    );
+  }
   return (
     <svg {...common}>
       <circle cx="12" cy="12" r="9" />
@@ -109,6 +120,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "clipboard", label: "剪贴板" },
   { key: "ai", label: "AI 模型" },
   { key: "translate", label: "翻译" },
+  { key: "advanced", label: "高级" },
   { key: "about", label: "关于" },
 ];
 
@@ -254,6 +266,12 @@ export default function SettingsPage() {
   const [customModel, setCustomModel] = useState("");
   const [transStyles, setTransStyles] = useState<[string, string][]>([]);
   const [transDomains, setTransDomains] = useState<[string, string][]>([]);
+  const [storagePaths, setStoragePaths] = useState<{
+    configDir: string;
+    quickSaveDir: string;
+  } | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const firstRun = useRef(true);
 
   useEffect(() => {
@@ -298,6 +316,9 @@ export default function SettingsPage() {
       .catch(() => {});
     invoke<[string, string][]>("target_languages")
       .then(setLanguages)
+      .catch(() => {});
+    invoke<{ configDir: string; quickSaveDir: string }>("get_storage_paths")
+      .then(setStoragePaths)
       .catch(() => {});
   }, []);
 
@@ -621,6 +642,23 @@ export default function SettingsPage() {
     setThemePreference(theme);
     patch({ theme });
   }, [patch]);
+
+  // Reset all preferences to defaults after an in-card confirmation. The backend
+  // leaves the key vault, history and saved images untouched.
+  const handleReset = useCallback(async () => {
+    setResetting(true);
+    try {
+      const reset = await invoke<AppSettings>("reset_settings");
+      setSettings(reset);
+      setThemePreference(reset.theme as ThemePreference);
+      setConfirmReset(false);
+      toast.success("已恢复默认设置");
+    } catch (error) {
+      toast.error(`恢复失败：${String(error)}`);
+    } finally {
+      setResetting(false);
+    }
+  }, []);
 
   const beginDrag = useCallback(() => {
     void getCurrentWindow().startDragging();
@@ -1568,6 +1606,103 @@ export default function SettingsPage() {
                   />
                 </div>
               </section>
+            )}
+
+            {tab === "advanced" && (
+              <div className="card-stack">
+                <section className="form-card">
+                  <h2>存储位置</h2>
+                  <p className="card-desc">
+                    设置、贴图与快速保存的文件都在这些目录
+                  </p>
+                  <div className="path-list">
+                    <div className="path-row">
+                      <div className="path-meta">
+                        <span className="path-label">数据目录</span>
+                        <span className="path-text">
+                          {storagePaths?.configDir ?? "…"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={() =>
+                          storagePaths &&
+                            invoke("open_directory", {
+                              path: storagePaths.configDir,
+                            }).catch((error) =>
+                              toast.error(`打开失败：${String(error)}`),
+                            )
+                        }
+                      >
+                        打开
+                      </button>
+                    </div>
+                    <div className="path-row">
+                      <div className="path-meta">
+                        <span className="path-label">快速保存</span>
+                        <span className="path-text">
+                          {storagePaths?.quickSaveDir ?? "…"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={() =>
+                          storagePaths &&
+                            invoke("open_directory", {
+                              path: storagePaths.quickSaveDir,
+                            }).catch((error) =>
+                              toast.error(`打开失败：${String(error)}`),
+                            )
+                        }
+                      >
+                        打开
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="form-card">
+                  <h2>恢复默认</h2>
+                  <p className="card-desc">
+                    所有设置项恢复为默认值。API key、历史记录和已保存的图片不会被删除
+                  </p>
+                  {confirmReset ? (
+                    <div className="confirm-row">
+                      <span className="confirm-text">
+                        确定要恢复默认设置吗？
+                      </span>
+                      <div className="confirm-actions">
+                        <button
+                          type="button"
+                          className="danger-btn"
+                          disabled={resetting}
+                          onClick={handleReset}
+                        >
+                          {resetting ? "恢复中…" : "确认恢复"}
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost-btn"
+                          disabled={resetting}
+                          onClick={() => setConfirmReset(false)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="danger-btn"
+                      onClick={() => setConfirmReset(true)}
+                    >
+                      恢复默认设置
+                    </button>
+                  )}
+                </section>
+              </div>
             )}
 
             {tab === "about" && (
