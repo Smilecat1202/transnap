@@ -193,6 +193,21 @@ fn set_arrow_cursor(app: &AppHandle) {
 #[cfg(target_os = "macos")]
 static FOCUS_MONITOR: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
 
+/// Whether the eraser tool is active. The focus monitor otherwise forces the
+/// crosshair on every mouse move, which would double up with the eraser's
+/// DOM-followed glyph. While this is set, the monitor keeps the native pointer
+/// transparent *inside* the canvas so only the eraser glyph is visible.
+#[cfg(target_os = "macos")]
+static ERASER_CURSOR_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the pointer is currently inside the annotation canvas while the
+/// eraser is active. Outside the canvas the native crosshair is restored, so
+/// leaving the region never leaves the pointer missing.
+#[cfg(target_os = "macos")]
+static ERASER_POINTER_INSIDE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// A full-screen overlay only receives mouse events while it is the key window.
 /// With one overlay per display, moving the pointer to another screen leaves
 /// that window non-key and it gets no move/hover events, so the crosshair and
@@ -468,16 +483,67 @@ fn ns_event_key(event: &objc2_app_kit::NSEvent) -> String {
 }
 
 #[cfg(target_os = "macos")]
+mod gcd {
+    use block2::Block;
+    use core::ffi::c_void;
+
+    // `dispatch_get_main_queue()` is a header-inline function that returns the
+    // `_dispatch_main_q` global, so we reference that symbol directly. Both
+    // symbols live in libSystem.
+    #[link(name = "System")]
+    unsafe extern "C" {
+        static _dispatch_main_q: c_void;
+        pub fn dispatch_async(queue: *const c_void, block: &Block<dyn Fn()>);
+    }
+
+    pub fn main_queue() -> *const c_void {
+        // The extern static is a valid dispatch queue object; we only take its
+        // address (no dereference), so no unsafe block is required.
+        core::ptr::addr_of!(_dispatch_main_q)
+    }
+}
+
+/// Build a fully transparent 1x1 cursor. While the eraser is active inside the
+/// canvas we force this so the native pointer stays invisible even at the
+/// canvas edges where WebKit drops `cursor: none` and falls back to the arrow.
+/// `set` is stateless, so repeating it never accumulates a count unlike
+/// `NSCursor::hide`. Must run on the main thread.
+#[cfg(target_os = "macos")]
+fn make_transparent_cursor() -> objc2::rc::Retained<objc2_app_kit::NSCursor> {
+    use objc2::AnyThread;
+    use objc2_app_kit::{NSCursor, NSImage};
+    use objc2_foundation::{NSPoint, NSSize};
+    let transparent_image =
+        NSImage::initWithSize(NSImage::alloc(), NSSize::new(1.0, 1.0));
+    NSCursor::initWithImage_hotSpot(
+        NSCursor::alloc(),
+        &transparent_image,
+        NSPoint::new(0.0, 0.0),
+    )
+}
+
+#[cfg(target_os = "macos")]
 fn install_capture_focus_monitor(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         use block2::RcBlock;
         use objc2::rc::Retained;
         use objc2::runtime::AnyObject;
-        use objc2_app_kit::{NSEvent, NSEventMask};
+        use objc2_app_kit::{NSEvent, NSEventMask, NSCursor};
         use std::ptr::NonNull;
 
         remove_capture_focus_monitor_locked();
+
+        let invisible_cursor: Retained<NSCursor> = make_transparent_cursor();
+
+        // Reused block that re-applies the transparent cursor after the current
+        // event finishes. Dispatched to the main queue so it runs *after*
+        // WKWebView has handled the move (and possibly fallen back to the
+        // arrow at the edge), guaranteeing the pointer ends up invisible.
+        let apply_invisible = RcBlock::new({
+            let cursor = invisible_cursor.clone();
+            move || cursor.set()
+        });
 
         let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
             let event = unsafe { event.as_ref() };
@@ -516,12 +582,31 @@ fn install_capture_focus_monitor(app: &AppHandle) {
                     }
                 }
             }
-            // Push the crosshair on every move/drag so it can never depend on
-            // the one-shot ordering timing or a CSS cursor update.
+            // Force the right cursor on every move/drag so it never depends on
+            // one-shot ordering or a CSS cursor update. The eraser forces the
+            // transparent cursor only while inside the canvas (WebKit otherwise
+            // falls back to the arrow at the edges); every other case keeps the
+            // crosshair, so leaving the region restores a visible pointer.
             if event.r#type() == objc2_app_kit::NSEventType::MouseMoved
                 || event.r#type() == objc2_app_kit::NSEventType::LeftMouseDragged
             {
-                objc2_app_kit::NSCursor::crosshairCursor().set();
+                let eraser_inside = ERASER_CURSOR_ACTIVE
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    && ERASER_POINTER_INSIDE.load(std::sync::atomic::Ordering::SeqCst);
+                if eraser_inside {
+                    // Re-apply after WKWebView finishes with this event, since
+                    // it may have reset the pointer to the arrow at the edge.
+                    // SAFETY: main queue is a valid queue and apply_invisible a
+                    // valid Objective-C block; dispatch retains it until run.
+                    unsafe {
+                        gcd::dispatch_async(
+                            gcd::main_queue(),
+                            &apply_invisible,
+                        );
+                    }
+                } else {
+                    NSCursor::crosshairCursor().set();
+                }
             }
             let global = NSEvent::mouseLocation();
             if let Some(mtm) = objc2::MainThreadMarker::new() {
@@ -583,6 +668,32 @@ fn remove_capture_focus_monitor_locked() {
 fn remove_capture_focus_monitor(app: &AppHandle) {
     let _ = app.run_on_main_thread(remove_capture_focus_monitor_locked);
 }
+
+/// Set the native cursor while the eraser tool is active. When `active` and
+/// `inside` are both true the pointer is made transparent (the DOM eraser glyph
+/// is the only visible cursor); otherwise the crosshair is restored. Using
+/// stateless `set` (rather than `NSCursor::hide`) keeps the pointer balanced no
+/// matter how often the pointer crosses the canvas edge. Runs on the main
+/// thread because it touches NSCursor.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn set_eraser_cursor(app: AppHandle, active: bool, inside: bool) {
+    ERASER_CURSOR_ACTIVE.store(active, std::sync::atomic::Ordering::SeqCst);
+    ERASER_POINTER_INSIDE.store(inside, std::sync::atomic::Ordering::SeqCst);
+    let _ = app.run_on_main_thread(move || {
+        if active && inside {
+            make_transparent_cursor().set();
+        } else {
+            objc2_app_kit::NSCursor::crosshairCursor().set();
+        }
+    });
+}
+
+/// Non-macOS stub: cursor hiding is handled by the platform's own CSS/cursor
+/// path, so this command is a no-op elsewhere.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn set_eraser_cursor(_active: bool, _inside: bool) {}
 
 /// Default directory for quick saves: `<Pictures>/Transnap`, created on demand.
 fn quick_save_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -2060,7 +2171,8 @@ pub fn run() {
             explain::explain_capture,
             set_native_theme,
             open_tool,
-            update_shelf_edge
+            update_shelf_edge,
+            set_eraser_cursor
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -2397,7 +2509,17 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
 /// Hide every overlay window and release the current frames.
 pub(crate) fn dismiss_capture(app: &AppHandle) {
     #[cfg(target_os = "macos")]
-    remove_capture_focus_monitor(app);
+    {
+        remove_capture_focus_monitor(app);
+        // Reset the eraser flags and bring a visible pointer back so the next
+        // session never starts with a hidden cursor, regardless of which tool
+        // was active on exit.
+        ERASER_CURSOR_ACTIVE.swap(false, std::sync::atomic::Ordering::SeqCst);
+        ERASER_POINTER_INSIDE.swap(false, std::sync::atomic::Ordering::SeqCst);
+        let _ = app.run_on_main_thread(|| {
+            objc2_app_kit::NSCursor::crosshairCursor().set();
+        });
+    }
 
     for (label, window) in app.webview_windows() {
         if label.starts_with("capture-") {

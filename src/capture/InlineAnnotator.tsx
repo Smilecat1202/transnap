@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
 import {
   BLUR_RADII,
   COLORS,
@@ -59,13 +60,23 @@ const STROKE_OPTIONS: { id: StrokeWeight; label: string }[] = [
   { id: "thick", label: "粗" },
 ];
 
-// A small rubber glyph with a dark outline so it stays visible on both light
+// A compact rubber glyph with a dark outline so it stays visible on both light
 // and dark frames. A PNG data URI is used instead of SVG because WebKit's
-// rendering of SVG cursor URLs is unreliable; the 48px image stays crisp on
-// Retina, and the hotspot (12,12) sits at the eraser's working corner.
+// rendering of SVG cursor URLs is unreliable. The 28px image is small enough to
+// stay unobtrusive.
+//
+// We do NOT use the PNG as a CSS `cursor: url(...)`. WebKit drops a custom
+// cursor image and falls back to the keyword whenever the cursor rect leaves
+// the frame's visible content rect (WebKit bug #328595 and friends), which
+// made the eraser flicker to an arrow/crosshair near the selection edges.
+// Instead the native cursor is hidden (`cursor: none`) while a normal <img>
+// element is positioned under the pointer. DOM elements have no such edge
+// restriction, so the eraser stays stable everywhere. The hotspot below is
+// the glyph's bottom-left working tip and is used to offset the <img>.
 const ERASER_PNG =
-  "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAABO0lEQVR4nO2ZLRLCMBBGw3eBStwKJI77HwKHROCQPQFMXac0TfYnyTKznyVN32tSyC4pRSKRSESRU2qc6Xz9lMbM74eYA2kwPGdc1xVYQ72e9+w4utxUK4GR8NvPJSuBkfAWEhgNr5WAB3iNBLzASyXgCV4iAW/wXAl4hOdIwCt8rQQ8w9dIwDt86X74B/ij4J/hqwS2e259enQvMGWevCcJcOBHSlDmfuDu+RESdFD0QPLC9pSgQsWW3UKcSqqVBFWUm6rDXEsJqqyV1cfpFhLEKPRNChpLCWJ2KcxKSgsJErRYsgISCI0ECftDPwLri3tJkKK5tbsCPSWoVWeuhwQp4YsvcUsJC/iqb6EWElbwS6ov1hY1e/KzEp71O2C5Etv5NGFPovkzwhp+iWgiCwmrBwDtBJFIJA3NF+w6+va2VfCKAAAAAElFTkSuQmCC";
-const ERASER_CURSOR = `url("data:image/png;base64,${ERASER_PNG}") 12 12, default`;
+  "iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAYAAAByDd+UAAAAm0lEQVR4nGNgGAWjYLADRloaLq9p/h/Gfnj9JNguFlpbhA6YGGho2c2LR8EYWZyFVr66CbUIHbDQyyKKEw2pFqnrW5PvQ3yJApdFZPkQ3aKSOcfAdE+KFVZfqiNZRlG2gFlErK8eQi0jKw5hvkS2FOZDdIBsEQzQJOM/xGIR1TI+uu8e4rGM7GyBLZUSsohqQUqsRaNgFIyCwQMAab8+ftGetY8AAAAASUVORK5CYII=";
+const ERASER_HOTSPOT_X = 11;
+const ERASER_HOTSPOT_Y = 14;
 
 const TEXT_OPTIONS: { id: TextSize; label: string }[] = [
   { id: "small", label: "小" },
@@ -107,6 +118,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   ) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const eraserCursorRef = useRef<HTMLImageElement>(null);
   // True while an input method (e.g. Pinyin) holds an active composition. The
   // controlled value must not be written during it or the IME candidate gets
   // interrupted and the pinyin letters are inserted raw, repeatedly.
@@ -383,6 +395,14 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     };
   };
 
+  // Position the DOM-followed eraser glyph so its hotspot sits on the pointer.
+  // A transform (GPU-composited) keeps it in lockstep without layout work.
+  const moveEraserCursor = (clientX: number, clientY: number) => {
+    const el = eraserCursorRef.current;
+    if (!el) return;
+    el.style.transform = `translate3d(${clientX - ERASER_HOTSPOT_X}px, ${clientY - ERASER_HOTSPOT_Y}px, 0)`;
+  };
+
   const commitShape = (shape: Shape) => {
     shapesRef.current.push(shape);
     redoRef.current = [];
@@ -472,6 +492,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
 
   const handlePointerMove = (event: ReactPointerEvent) => {
     const point = toCanvasPoint(event);
+    moveEraserCursor(event.clientX, event.clientY);
 
     // Eraser: highlight the topmost shape under the cursor so the user knows
     // exactly which annotation a press will delete.
@@ -748,6 +769,34 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
+  // Follow the pointer at the window level so the eraser stays attached even when
+  // the move's target is another element (e.g. near the canvas edge). The canvas
+  // React handler only fires while the pointer is over the canvas itself.
+  useEffect(() => {
+    if (tool !== "eraser") return;
+    const onMove = (event: PointerEvent) => {
+      moveEraserCursor(event.clientX, event.clientY);
+    };
+    window.addEventListener("pointermove", onMove, true);
+    return () => window.removeEventListener("pointermove", onMove, true);
+  }, [tool]);
+
+  // Make the native cursor transparent while the eraser is active inside the
+  // canvas; the DOM eraser glyph is the only visible cursor. The focus monitor
+  // otherwise re-applies the crosshair on every move, which would double up
+  // with the glyph. Restoring on cleanup covers switching tools or unmounting.
+  useEffect(() => {
+    if (tool !== "eraser") return;
+    invoke("set_eraser_cursor", { active: true, inside: true }).catch(
+      () => undefined,
+    );
+    return () => {
+      invoke("set_eraser_cursor", { active: false, inside: false }).catch(
+        () => undefined,
+      );
+    };
+  }, [tool]);
+
   // Clear hover affordances when leaving the relevant tool.
   useEffect(() => {
     if (tool !== "text") setHoverText(false);
@@ -759,7 +808,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
 
   const canvasCursor =
     tool === "eraser"
-      ? ERASER_CURSOR
+      ? // Hidden: the DOM-followed eraser glyph stands in for the native cursor.
+        "none"
       : tool === "text"
         ? // Grabbing while dragging; grab (move) when hovering a label;
           // otherwise the text caret for starting a new label.
@@ -783,11 +833,31 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerEnter={() => {
+            // Eraser: hide the native pointer again when re-entering the canvas.
+            if (tool === "eraser") {
+              invoke("set_eraser_cursor", { active: true, inside: true }).catch(
+                () => undefined,
+              );
+            }
+          }}
           onPointerLeave={() => {
             setHoverText(false);
             if (eraserHoverRef.current >= 0) {
               eraserHoverRef.current = -1;
               repaint();
+            }
+            // Eraser: restore the native crosshair outside the canvas so the
+            // pointer is never left missing.
+            if (tool === "eraser") {
+              invoke("set_eraser_cursor", { active: true, inside: false }).catch(
+                () => undefined,
+              );
+            }
+            // Park the followed glyph; the native cursor reapplies outside.
+            if (eraserCursorRef.current) {
+              eraserCursorRef.current.style.transform =
+                "translate3d(-100px,-100px,0)";
             }
           }}
         />
@@ -1025,6 +1095,26 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
           </button>
         </Tooltip>
         </div>
+      )}
+      {tool === "eraser" && (
+        <img
+          ref={eraserCursorRef}
+          src={`data:image/png;base64,${ERASER_PNG}`}
+          alt=""
+          draggable={false}
+          style={{
+            position: "fixed",
+            left: 0,
+            top: 0,
+            width: 28,
+            height: 28,
+            zIndex: 9999,
+            pointerEvents: "none",
+            // Parked off-screen until the first pointer move positions it.
+            transform: "translate3d(-100px,-100px,0)",
+            willChange: "transform",
+          }}
+        />
       )}
     </div>
   );
