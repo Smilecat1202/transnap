@@ -791,7 +791,9 @@ export default function SettingsPage() {
                               className="perm-badge missing"
                               onClick={() =>
                                 openUrl(
-                                  "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+                                  "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AccessibilityApps",
+                                ).catch((error) =>
+                                  toast.error(`打开失败：${String(error)}`),
                                 )
                               }
                             >
@@ -814,7 +816,9 @@ export default function SettingsPage() {
                               className="perm-badge missing"
                               onClick={() =>
                                 openUrl(
-                                  "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+                                  "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture",
+                                ).catch((error) =>
+                                  toast.error(`打开失败：${String(error)}`),
                                 )
                               }
                             >
