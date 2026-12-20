@@ -60,16 +60,12 @@ const STROKE_OPTIONS: { id: StrokeWeight; label: string }[] = [
 ];
 
 // A small rubber glyph with a dark outline so it stays visible on both light
-// and dark frames; the hotspot (6,6) sits at the eraser's working corner.
-const ERASER_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
-  '<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21Z" ' +
-  'fill="#f1f5f9" stroke="#0f172a" stroke-width="1.6" stroke-linejoin="round"/>' +
-  '<path d="M22 21H7" stroke="#0f172a" stroke-width="1.6"/>' +
-  '<path d="m5 11 9 9" stroke="#0f172a" stroke-width="1.4"/></svg>';
-const ERASER_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
-  ERASER_SVG,
-)}") 6 6, default`;
+// and dark frames. A PNG data URI is used instead of SVG because WebKit's
+// rendering of SVG cursor URLs is unreliable; the 48px image stays crisp on
+// Retina, and the hotspot (12,12) sits at the eraser's working corner.
+const ERASER_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAABO0lEQVR4nO2ZLRLCMBBGw3eBStwKJI77HwKHROCQPQFMXac0TfYnyTKznyVN32tSyC4pRSKRSESRU2qc6Xz9lMbM74eYA2kwPGdc1xVYQ72e9+w4utxUK4GR8NvPJSuBkfAWEhgNr5WAB3iNBLzASyXgCV4iAW/wXAl4hOdIwCt8rQQ8w9dIwDt86X74B/ij4J/hqwS2e259enQvMGWevCcJcOBHSlDmfuDu+RESdFD0QPLC9pSgQsWW3UKcSqqVBFWUm6rDXEsJqqyV1cfpFhLEKPRNChpLCWJ2KcxKSgsJErRYsgISCI0ECftDPwLri3tJkKK5tbsCPSWoVWeuhwQp4YsvcUsJC/iqb6EWElbwS6ov1hY1e/KzEp71O2C5Etv5NGFPovkzwhp+iWgiCwmrBwDtBJFIJA3NF+w6+va2VfCKAAAAAElFTkSuQmCC";
+const ERASER_CURSOR = `url("data:image/png;base64,${ERASER_PNG}") 12 12, default`;
 
 const TEXT_OPTIONS: { id: TextSize; label: string }[] = [
   { id: "small", label: "小" },

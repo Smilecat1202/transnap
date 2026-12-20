@@ -1,3 +1,5 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -45,6 +47,25 @@ fn now_millis() -> u64 {
 fn new_id() -> String {
     let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("{}-{}", now_millis(), sequence)
+}
+
+/// Stable runtime hash of stored bytes, used only for in-memory content
+/// comparison (never persisted), so cross-version stability is irrelevant.
+fn content_hash(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Index of an existing text item whose trimmed content matches, if any.
+/// Kept as a pure function so the dedupe rule is unit-testable without a handle.
+fn find_text_index(items: &[HistoryItem], trimmed: &str) -> Option<usize> {
+    items.iter().position(|item| {
+        item.text
+            .as_deref()
+            .map(|value| value.trim() == trimmed)
+            .unwrap_or(false)
+    })
 }
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -100,11 +121,44 @@ pub fn insert_image(
 ) -> Result<HistoryItem, String> {
     prune_expired(app);
 
-    let id = new_id();
     let dir = data_dir(app)?;
     let images_dir = dir.join(IMAGES_DIR);
     std::fs::create_dir_all(&images_dir).map_err(|error| error.to_string())?;
 
+    // Content-level dedupe: an identical picture reuses the existing file and
+    // record, refreshing only its timestamp so it returns to the top. Files of
+    // different length cannot match, so only equal-length candidates are hashed.
+    let incoming_hash = content_hash(&png);
+    let existing_items = load_items(app);
+    let duplicate_id = existing_items
+        .iter()
+        .filter(|item| item.kind == "image")
+        .find_map(|candidate| {
+            let file = candidate.image_file.as_ref()?;
+            let path = images_dir.join(file);
+            let metadata = std::fs::metadata(&path).ok()?;
+            if metadata.len() as usize != png.len() {
+                return None;
+            }
+            let bytes = std::fs::read(&path).ok()?;
+            (content_hash(&bytes) == incoming_hash).then_some(candidate.id.clone())
+        });
+
+    if let Some(duplicate_id) = duplicate_id {
+        let now = now_millis();
+        let mut items = existing_items;
+        let record = items
+            .iter_mut()
+            .find(|item| item.id == duplicate_id)
+            .expect("duplicate record exists");
+        record.created_at = now;
+        record.source_app = source_app;
+        let updated = record.clone();
+        persist_items(app, &items)?;
+        return Ok(updated);
+    }
+
+    let id = new_id();
     let image_file = format!("{id}.png");
     std::fs::write(images_dir.join(&image_file), &png).map_err(|error| error.to_string())?;
 
@@ -176,10 +230,24 @@ pub fn insert_text(
     }
 
     prune_expired(app);
+    let now = now_millis();
+    let mut items = load_items(app);
+
+    // Content-level dedupe: identical text reuses the existing record and just
+    // returns to the top by refreshing its timestamp; pinned state is preserved.
+    if let Some(index) = find_text_index(&items, trimmed) {
+        let record = &mut items[index];
+        record.created_at = now;
+        record.source_app = source_app;
+        let updated = record.clone();
+        persist_items(app, &items)?;
+        return Ok(updated);
+    }
+
     let item = HistoryItem {
         id: new_id(),
         kind: "text".to_string(),
-        created_at: now_millis(),
+        created_at: now,
         source_app,
         text: Some(trimmed.to_string()),
         ocr_text: None,
@@ -187,7 +255,6 @@ pub fn insert_text(
         pinned: false,
     };
 
-    let mut items = load_items(app);
     items.push(item.clone());
     persist_items(app, &items)?;
     Ok(item)
@@ -492,5 +559,19 @@ mod tests {
         blank.source_app = Some("   ".to_string());
         let apps = distinct_source_apps(&[first, second, blank]);
         assert_eq!(apps, vec!["Safari".to_string()]);
+    }
+
+    #[test]
+    fn text_dedupe_matches_trimmed_existing() {
+        use super::find_text_index;
+        let mut first = item("a", false, 300);
+        first.text = Some("  hello world  ".to_string());
+        let mut second = item("b", false, 200);
+        second.text = Some("other".to_string());
+        let items = vec![first, second];
+        // Identical content ignoring surrounding whitespace hits the first item.
+        assert_eq!(find_text_index(&items, "hello world"), Some(0));
+        // Different content is not treated as a duplicate.
+        assert_eq!(find_text_index(&items, "missing"), None);
     }
 }

@@ -755,7 +755,13 @@ export default function CaptureOverlay() {
         );
         const hex = rgbToHex(px.r, px.g, px.b);
         invoke("copy_text_to_clipboard", { text: hex })
-          .then(() => toast.success(`已复制 ${hex}`))
+          .then(() => {
+            toast.success(`已复制 ${hex}`);
+            // Persist the colour to the shelf. copy_text_to_clipboard marks the
+            // clipboard as self-written so the watcher would skip it, hence the
+            // explicit insert.
+            invoke("add_text_item", { text: hex }).catch(() => undefined);
+          })
           .catch(() => toast.error("复制失败"));
         hideMagnifier();
         setPixelInfo(null);
@@ -1026,6 +1032,64 @@ export default function CaptureOverlay() {
     }
   };
 
+  // Composite an annotated region PNG back into the full-frame pixel buffer so
+  // the magnifier and colour picker show and can sample the annotations too,
+  // not just the original frame.
+  const mergePngIntoFrame = useCallback(
+    async (png: Uint8Array<ArrayBuffer>) => {
+      const data = frameData.current;
+      const region = rectRef.current;
+      if (!data || !region || !meta) return;
+      const scale = meta.scaleFactor;
+      const ox = Math.round(region.x * scale);
+      const oy = Math.round(region.y * scale);
+
+      const url = URL.createObjectURL(new Blob([png], { type: "image/png" }));
+      try {
+        const img = new Image();
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = reject;
+          img.src = url;
+        });
+        const tmp = document.createElement("canvas");
+        tmp.width = img.naturalWidth;
+        tmp.height = img.naturalHeight;
+        const context = tmp.getContext("2d");
+        if (!context) return;
+        context.drawImage(img, 0, 0);
+        const patch = context.getImageData(0, 0, tmp.width, tmp.height);
+
+        for (let y = 0; y < patch.height; y++) {
+          const dy = oy + y;
+          if (dy < 0 || dy >= data.height) continue;
+          const sourceIndex = y * patch.width * 4;
+          if (ox >= 0 && ox + patch.width <= data.width) {
+            // Fast path: copy the whole row in one typed-array set.
+            data.data.set(
+              patch.data.subarray(sourceIndex, sourceIndex + patch.width * 4),
+              (dy * data.width + ox) * 4,
+            );
+          } else {
+            for (let x = 0; x < patch.width; x++) {
+              const dx = ox + x;
+              if (dx < 0 || dx >= data.width) continue;
+              const ti = sourceIndex + x * 4;
+              const di = (dy * data.width + dx) * 4;
+              data.data[di] = patch.data[ti];
+              data.data[di + 1] = patch.data[ti + 1];
+              data.data[di + 2] = patch.data[ti + 2];
+              data.data[di + 3] = patch.data[ti + 3];
+            }
+          }
+        }
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    },
+    [meta],
+  );
+
   // Bake a committed annotation PNG into the selection data and the native
   // full-screen frame. Idempotent: a repeat call (e.g. from the unmount
   // cleanup after an explicit leave) is a no-op.
@@ -1034,6 +1098,8 @@ export default function CaptureOverlay() {
       if (annotateFlushedRef.current) return;
       annotateFlushedRef.current = true;
       pngBytes.current = png;
+      // Keep the pixel buffer in sync so picking/magnifier include annotations.
+      await mergePngIntoFrame(png);
       setImageUrl((url) => {
         if (url) URL.revokeObjectURL(url);
         return URL.createObjectURL(
@@ -1052,7 +1118,7 @@ export default function CaptureOverlay() {
         toast.error(`更新画面失败：${String(error)}`);
       }
     },
-    [composeFullFrame],
+    [composeFullFrame, mergePngIntoFrame],
   );
 
   // Leave the annotator for another phase without a visible flicker: the
