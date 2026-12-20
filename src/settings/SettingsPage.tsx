@@ -773,14 +773,14 @@ export default function SettingsPage() {
                     <section className="form-card">
                       <h2>权限状态</h2>
                       <p className="card-desc">
-                        截屏、窗口识别与全局快捷键依赖以下权限，掉权会导致功能失效
+                        以下权限支撑截屏、窗口识别、贴图与文字识别，掉权会导致对应功能失效
                       </p>
                       <div className="perm-list">
                         <div className="perm-row">
                           <div className="perm-meta">
                             <span className="perm-name">辅助功能</span>
                             <span className="perm-use">
-                              窗口识别、全局快捷键与点击
+                              自动框选窗口、纯文本粘贴
                             </span>
                           </div>
                           {permissions?.accessibility ? (
@@ -805,7 +805,7 @@ export default function SettingsPage() {
                           <div className="perm-meta">
                             <span className="perm-name">屏幕录制</span>
                             <span className="perm-use">
-                              截屏、窗口贴图与文字识别
+                              截屏、贴图、文字识别与翻译
                             </span>
                           </div>
                           {permissions?.screenRecording ? (
