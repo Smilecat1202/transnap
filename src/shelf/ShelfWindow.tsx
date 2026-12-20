@@ -439,11 +439,10 @@ export default function ShelfWindow() {
   return (
     <div className={`shelf-root ${open ? "is-open" : ""}`}>
       <div className="shelf-panel">
-        <header className="shelf-header" data-tauri-drag-region>
+        <header className="shelf-header">
           <button
             type="button"
             className="shelf-clear"
-            data-tauri-drag-region="false"
             onClick={clearShelf}
           >
             清空
@@ -452,7 +451,6 @@ export default function ShelfWindow() {
             type="button"
             className="shelf-close"
             aria-label="关闭置物架"
-            data-tauri-drag-region="false"
             onClick={() => invoke("shelf_close")}
           >
             ×
