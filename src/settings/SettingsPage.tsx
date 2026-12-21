@@ -82,9 +82,12 @@ function Icon({ name }: { name: TabKey }) {
   if (name === "translate") {
     return (
       <svg {...common}>
-        <path d="M4 5h7M9 3v2c0 4-2 7-5 8" />
-        <path d="M5 9c0 2.5 2.5 5 6 6" />
-        <path d="M13 19l2.5-5 2.5 5M14 17.5h3" />
+        <circle cx="7" cy="5" r="0.9" fill="currentColor" stroke="none" />
+        <path d="M4 8.5h6" />
+        <path d="M7 8.5C6.3 11.5 4.8 13.5 3.2 15" />
+        <path d="M7 8.5C7.7 11.5 9.2 13.5 10.8 15" />
+        <path d="M14 15l3-9 3 9" />
+        <path d="M15.3 12h3.4" />
       </svg>
     );
   }
