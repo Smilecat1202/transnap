@@ -620,6 +620,46 @@ body {
   color: #0f172a;
 }
 
+/* QR decode result panel */
+.qr-result-panel {
+  width: 440px;
+}
+
+.qr-result-list {
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.qr-result-item {
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.qr-result-text {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  word-break: break-all;
+  color: #0f172a;
+}
+
+.qr-result-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.qr-result-actions .ocr-btn {
+  padding: 7px 14px;
+  font-size: 13px;
+}
+
 /* ============================================================
    Dark theme overrides. Light theme keeps the white surfaces above.
    ============================================================ */
@@ -741,6 +781,15 @@ body {
 }
 
 :root[data-theme="dark"] .translate-target {
+  color: #e8ebf2;
+}
+
+:root[data-theme="dark"] .qr-result-item {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-theme="dark"] .qr-result-text {
   color: #e8ebf2;
 }
 

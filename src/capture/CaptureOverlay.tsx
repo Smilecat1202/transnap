@@ -10,6 +10,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "../components/toast";
 import Tooltip from "../components/Tooltip";
 import InlineAnnotator from "./InlineAnnotator";
@@ -53,6 +54,7 @@ import {
   IconClose,
   IconOcr,
   IconTranslate,
+  IconQr,
 } from "./icons";
 import "./capture.css";
 
@@ -80,7 +82,8 @@ type Phase =
   | "ocr"
   | "ocr-result"
   | "translate"
-  | "translate-result";
+  | "translate-result"
+  | "qr-result";
 
 /// Modal result/busy panels that own the pointer while open. The canvas must
 /// ignore every pointer event in these phases: otherwise the pointerdown that
@@ -92,6 +95,7 @@ const PANEL_PHASES: ReadonlySet<Phase> = new Set([
   "ocr-result",
   "translate",
   "translate-result",
+  "qr-result",
 ]);
 
 interface LogicalRect {
@@ -185,6 +189,13 @@ export default function CaptureOverlay() {
   const [translateError, setTranslateError] = useState("");
   const [translateCopied, setTranslateCopied] = useState(false);
   const [translateStage, setTranslateStage] = useState("");
+  // QR codes detected in the current selection; empty means no code, so the
+  // toolbar entry stays hidden.
+  const [qrPayloads, setQrPayloads] = useState<string[]>([]);
+  // Tracks the exact PNG object already inspected, so returning from a modal
+  // panel to "selected" does not re-run detection on the unchanged image.
+  const qrCheckedPng = useRef<Uint8Array | null>(null);
+  const qrDetectSeq = useRef(0);
 
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameData = useRef<ImageData | null>(null);
@@ -1727,6 +1738,39 @@ export default function CaptureOverlay() {
     }
   }, []);
 
+  const isQrHttp = (value: string) => /^https?:\/\//i.test(value);
+
+  const handleCopyQrItem = useCallback(async (value: string) => {
+    try {
+      await invoke("copy_text_to_clipboard", { text: value });
+      toast.success("已复制");
+    } catch {
+      toast.error("复制失败");
+    }
+  }, []);
+
+  // Auto-detect QR codes once the selection settles. Runs only when entering
+  // "selected" with a freshly encoded PNG; returning from a modal panel reuses
+  // the same PNG object and therefore skips a redundant decode.
+  useEffect(() => {
+    if (phase !== "selected") return;
+    const png = pngBytes.current;
+    if (!png || qrCheckedPng.current === png) return;
+
+    qrCheckedPng.current = png;
+    const seq = (qrDetectSeq.current += 1);
+    setQrPayloads([]);
+
+    invoke<string[]>("decode_qr", { png: Array.from(png) })
+      .then((payloads) => {
+        if (seq !== qrDetectSeq.current) return;
+        setQrPayloads(payloads);
+      })
+      .catch(() => {
+        if (seq === qrDetectSeq.current) setQrPayloads([]);
+      });
+  }, [phase]);
+
   // Run native OCR followed by AI translation over the current selection.
   const handleTranslate = useCallback(async () => {
     if (!pngBytes.current) return;
@@ -2142,6 +2186,24 @@ export default function CaptureOverlay() {
               <IconOcr />
             </button>
           </Tooltip>
+          {qrPayloads.length > 0 && (
+            <Tooltip
+              label="二维码"
+              placement={toolbarPlacement.placeBelow ? "up" : "down"}
+            >
+              <button
+                type="button"
+                className="tool-btn"
+                aria-label="二维码"
+                onClick={() => {
+                  exitSubTools();
+                  setPhase("qr-result");
+                }}
+              >
+                <IconQr />
+              </button>
+            </Tooltip>
+          )}
           <Tooltip
             label="翻译"
             placement={toolbarPlacement.placeBelow ? "up" : "down"}
@@ -2325,6 +2387,58 @@ export default function CaptureOverlay() {
               >
                 {translateCopied ? "已复制" : "复制译文"}
               </button>
+              <button
+                type="button"
+                className="ocr-btn"
+                onClick={() => setPhase("selected")}
+              >
+                返回
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {phase === "qr-result" && (
+        <div className="ocr-mask">
+          <div className="ocr-panel qr-result-panel">
+            <div className="ocr-head">
+              <h2>二维码</h2>
+              <button
+                type="button"
+                className="ocr-x"
+                onClick={() => setPhase("selected")}
+                aria-label="关闭"
+              >
+                <IconClose />
+              </button>
+            </div>
+            <div className="qr-result-list">
+              {qrPayloads.map((item, index) => (
+                <div key={index} className="qr-result-item">
+                  <p className="qr-result-text">{item}</p>
+                  <div className="qr-result-actions">
+                    <button
+                      type="button"
+                      className="ocr-btn"
+                      onClick={() => void handleCopyQrItem(item)}
+                    >
+                      复制
+                    </button>
+                    {isQrHttp(item) && (
+                      <button
+                        type="button"
+                        className="ocr-btn primary"
+                        onClick={() => void openUrl(item)}
+                      >
+                        打开链接
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="ocr-actions">
               <button
                 type="button"
                 className="ocr-btn"
