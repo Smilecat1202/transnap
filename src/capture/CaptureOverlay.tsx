@@ -13,6 +13,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "../components/toast";
 import Tooltip from "../components/Tooltip";
+import BoyenoteButton from "../components/BoyenoteButton";
 import InlineAnnotator from "./InlineAnnotator";
 import type { InlineAnnotatorHandle } from "./InlineAnnotator";
 import ErrorBoundary from "./ErrorBoundary";
@@ -200,6 +201,9 @@ export default function CaptureOverlay() {
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameData = useRef<ImageData | null>(null);
   const pngBytes = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  // Whether the current region's PNG has finished encoding. The toolbar renders
+  // immediately on release; actions that need the bytes enable once this flips.
+  const [pngReady, setPngReady] = useState(false);
   const dragging = useRef(false);
   const startPoint = useRef({ x: 0, y: 0 });
   // State (not a ref): switching tools while already in the annotate phase must
@@ -646,6 +650,7 @@ export default function CaptureOverlay() {
       rectRef.current = region;
       setDetectedRect(null);
       setMeasureLine(null);
+      setPngReady(false);
       setPhase("selected");
 
       encodeSeq.current += 1;
@@ -658,6 +663,7 @@ export default function CaptureOverlay() {
           if (url) URL.revokeObjectURL(url);
           return URL.createObjectURL(new Blob([png], { type: "image/png" }));
         });
+        setPngReady(true);
       } catch {
         /* non-fatal: the recalled border still shows */
       }
@@ -955,6 +961,7 @@ export default function CaptureOverlay() {
         });
         // Same region, just corrected: do not add another shelf item.
         setPhase("selected");
+        setPngReady(true);
       } catch (error) {
         if (seq === encodeSeq.current)
           toast.error(`生成截图失败：${String(error)}`);
@@ -974,6 +981,8 @@ export default function CaptureOverlay() {
       if (detected && autoDetect) {
         setRect(detected);
         commitToHistory(detected);
+        setPngReady(false);
+        setPhase("selected");
         const seq = encodeSeq.current;
         try {
           const png = await encodeRegion(detected);
@@ -984,7 +993,7 @@ export default function CaptureOverlay() {
           );
           setDetectedRect(null);
           autoActionRef.current = true;
-          setPhase("selected");
+          setPngReady(true);
         } catch (error) {
           if (seq === encodeSeq.current)
           toast.error(`生成截图失败：${String(error)}`);
@@ -996,6 +1005,7 @@ export default function CaptureOverlay() {
       const previous = previousRectRef.current;
       if (previous) {
         setRect(previous);
+        setPngReady(true);
         setPhase("selected");
       } else {
         setRect(null);
@@ -1004,6 +1014,12 @@ export default function CaptureOverlay() {
     }
     setRect(region);
     commitToHistory(region);
+
+    // Show the toolbar at once; PNG encoding finishes in the background and
+    // flips pngReady, which enables the byte-dependent actions.
+    pngBytes.current = null;
+    setPngReady(false);
+    setPhase("selected");
 
     const seq = encodeSeq.current;
     try {
@@ -1017,7 +1033,7 @@ export default function CaptureOverlay() {
       // No automatic persistence: the item is recorded only when the user
       // actually copies or saves the final selection.
       autoActionRef.current = true;
-      setPhase("selected");
+      setPngReady(true);
     } catch (error) {
       if (seq === encodeSeq.current)
         toast.error(`生成截图失败：${String(error)}`);
@@ -1098,6 +1114,7 @@ export default function CaptureOverlay() {
           new Blob([png], { type: "image/png" }),
         );
       });
+      setPngReady(true);
       try {
         const fullPng = await composeFullFrame(png);
         if (fullPng) {
@@ -1252,6 +1269,7 @@ export default function CaptureOverlay() {
           if (url) URL.revokeObjectURL(url);
           return URL.createObjectURL(new Blob([png], { type: "image/png" }));
         });
+        setPngReady(true);
       } catch {
         /* keep the current selection on encode failure */
       }
@@ -1439,6 +1457,7 @@ export default function CaptureOverlay() {
           measuringRef.current = false;
           hideMagnifier();
           setPixelInfo(null);
+          setPngReady(false);
           setPhase("selected");
           // Encode the full-screen region so pin/copy/save have a ready PNG.
           // W changes the rect without a pointer-up, which is the other path
@@ -1453,6 +1472,7 @@ export default function CaptureOverlay() {
                 if (url) URL.revokeObjectURL(url);
                 return URL.createObjectURL(new Blob([png], { type: "image/png" }));
               });
+              setPngReady(true);
             })
             .catch((error) => {
               if (seq === encodeSeq.current)
@@ -1534,6 +1554,7 @@ export default function CaptureOverlay() {
                 if (url) URL.revokeObjectURL(url);
                 return URL.createObjectURL(new Blob([png], { type: "image/png" }));
               });
+              setPngReady(true);
             })
             .catch(() => undefined);
         }
@@ -1692,11 +1713,11 @@ export default function CaptureOverlay() {
     }
   }, [commitAnnotations, playShutter]);
 
-  // Run the configured default action once a fresh region reaches the toolbar.
+  // Run the configured default action once a fresh region's PNG is ready.
   // The autoActionRef gate means this never fires when returning from OCR,
   // translation or annotation back to the same selection.
   useEffect(() => {
-    if (phase !== "selected" || !autoActionRef.current) return;
+    if (phase !== "selected" || !pngReady || !autoActionRef.current) return;
     autoActionRef.current = false;
     const action = settingsRef.current?.captureDefaultAction ?? "manual";
     switch (action) {
@@ -1712,7 +1733,7 @@ export default function CaptureOverlay() {
       default:
         break;
     }
-  }, [phase, handleCopy, handleSave, handlePin]);
+  }, [phase, pngReady, handleCopy, handleSave, handlePin]);
 
   // Keep the native NSCursor in sync: modal result panels show the normal arrow,
   // region selection keeps the crosshair.
@@ -2182,6 +2203,7 @@ export default function CaptureOverlay() {
               type="button"
               className="tool-btn"
               aria-label="提取文字"
+              disabled={!pngReady}
               onClick={() => {
                 exitSubTools();
                 void handleExtractText();
@@ -2216,6 +2238,7 @@ export default function CaptureOverlay() {
               type="button"
               className="tool-btn"
               aria-label="翻译"
+              disabled={!pngReady}
               onClick={() => {
                 exitSubTools();
                 void handleTranslate();
@@ -2224,6 +2247,23 @@ export default function CaptureOverlay() {
               <IconTranslate />
             </button>
           </Tooltip>
+          <BoyenoteButton
+            icon
+            pairedOnly
+            className="tool-btn"
+            disabled={!pngReady}
+            payload={() => {
+              const stamp = new Date()
+                .toISOString()
+                .slice(0, 19)
+                .replace(/[:T]/g, "-");
+              return {
+                title: `Transnap 截图 ${stamp}`,
+                markdown: "Transnap 截图采集",
+                png: pngBytes.current,
+              };
+            }}
+          />
           <span className="capture-toolbar-divider" />
           {/* Close is placed first in the action group, far from the far-right
               copy button where the cursor rests, so an accidental press never
@@ -2249,6 +2289,7 @@ export default function CaptureOverlay() {
               type="button"
               className="tool-btn"
               aria-label="贴图"
+              disabled={!pngReady}
               onClick={() => {
                 exitSubTools();
                 setPhase("selected");
@@ -2266,6 +2307,7 @@ export default function CaptureOverlay() {
               type="button"
               className="tool-btn"
               aria-label="保存"
+              disabled={!pngReady}
               onClick={() => {
                 exitSubTools();
                 void handleSave();
@@ -2284,6 +2326,7 @@ export default function CaptureOverlay() {
               type="button"
               className="tool-btn"
               aria-label="复制"
+              disabled={!pngReady}
               onClick={() => {
                 exitSubTools();
                 setPhase("selected");

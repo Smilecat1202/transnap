@@ -197,6 +197,7 @@ pub async fn save_to_boyenote(
     markdown: String,
     tags: Option<Vec<String>>,
     image_path: Option<String>,
+    png: Option<Vec<u8>>,
 ) -> Result<serde_json::Value, String> {
     let port = ensure_port().await?;
     let token = load_token(&app);
@@ -205,12 +206,20 @@ pub async fn save_to_boyenote(
     }
 
     let mut images = Vec::new();
-    if let Some(path) = image_path {
+    // In-memory capture bytes take precedence; otherwise read a saved path.
+    let image_source: Option<(Vec<u8>, String)> = if let Some(bytes) = png {
+        Some((bytes, "transnap.png".to_string()))
+    } else if let Some(path) = image_path {
         let bytes = std::fs::read(&path).map_err(|error| format!("读取截图失败：{error}"))?;
         let file_name = std::path::Path::new(&path)
             .file_name()
             .map(|value| value.to_string_lossy().to_string())
             .unwrap_or_else(|| "transnap.png".to_string());
+        Some((bytes, file_name))
+    } else {
+        None
+    };
+    if let Some((bytes, file_name)) = image_source {
         images.push(ClipImage {
             content_type: content_type_for(&file_name).to_string(),
             data_base64: STANDARD.encode(&bytes),

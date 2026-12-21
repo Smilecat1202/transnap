@@ -15,6 +15,8 @@ export interface BoyenotePayload {
   tags?: string[];
   /// Absolute path to the captured image; text-only results omit it.
   imagePath?: string | null;
+  /// In-memory capture bytes for a selection that has not been saved to disk.
+  png?: Uint8Array | null;
 }
 
 export const BOYENOTE_SITE = "https://boyenote.com";
@@ -29,6 +31,7 @@ export async function saveToBoyenote(payload: BoyenotePayload): Promise<unknown>
     markdown: payload.markdown,
     tags: payload.tags ?? null,
     imagePath: payload.imagePath ?? null,
+    png: payload.png ? Array.from(payload.png) : null,
   });
 }
 

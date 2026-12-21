@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { IconBoyenote } from "../capture/icons";
 import { toast } from "./toast";
 import {
   BOYENOTE_SITE,
@@ -94,21 +95,7 @@ export default function BoyenoteButton({
         title={label}
         aria-label={label}
       >
-        <svg
-          viewBox="0 0 24 24"
-          width="16"
-          height="16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.8}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M12 15V4" />
-          <path d="m7 9 5-5 5 5" />
-          <path d="M5 15v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" />
-        </svg>
+        <IconBoyenote width={16} height={16} aria-hidden="true" />
       </button>
     );
   }
