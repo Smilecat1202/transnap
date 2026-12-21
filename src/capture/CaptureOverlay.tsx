@@ -1551,20 +1551,6 @@ export default function CaptureOverlay() {
         setShowHex((value) => !value);
         return;
       }
-      // C copies the colour under the magnifier centre.
-      if (event.key.toLowerCase() === "c" && pixelInfo) {
-        event.preventDefault();
-        const value = showHex
-          ? rgbToHex(pixelInfo.r, pixelInfo.g, pixelInfo.b)
-          : rgbToText(pixelInfo.r, pixelInfo.g, pixelInfo.b);
-        invoke("copy_text_to_clipboard", { text: value })
-          .then(() => {
-            toast.success(`已复制 ${value}`);
-            invoke("add_text_item", { text: value }).catch(() => undefined);
-          })
-          .catch(() => toast.error("复制失败"));
-        return;
-      }
       const arrows: Record<string, [number, number]> = {
         ArrowLeft: [-1, 0],
         ArrowRight: [1, 0],
@@ -2002,7 +1988,7 @@ export default function CaptureOverlay() {
                     : rgbToText(pixelInfo.r, pixelInfo.g, pixelInfo.b)}
                 </div>
                 <div className="mag-hint">
-                  <span>C 复制颜色 · Shift 切换 · P 贴图</span>
+                  <span>Shift 切换格式 · P 贴图</span>
                 </div>
               </>
             )}
