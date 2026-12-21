@@ -1,4 +1,5 @@
 mod batch;
+mod boyenote;
 mod capture;
 mod clipboard_watch;
 mod config;
@@ -2029,6 +2030,12 @@ fn set_selection_bar_enabled(app: AppHandle, enabled: bool) -> Result<(), String
     Ok(())
 }
 
+/// Bring the settings window forward, used to guide pairing from other windows.
+#[tauri::command]
+fn open_settings(app: AppHandle) {
+    tray::open_settings_window(&app);
+}
+
 /// Return the text captured for the current action bar, used by a freshly
 /// created window to pull its content without relying on the emit timing.
 #[tauri::command]
@@ -2303,10 +2310,14 @@ pub fn run() {
             update_selection_shortcut,
             set_selection_enabled,
             set_selection_bar_enabled,
+            open_settings,
             get_bar_text,
             resize_for_result,
             collapse,
             rewrite_text,
+            boyenote::boyenote_status,
+            boyenote::boyenote_save_token,
+            boyenote::save_to_boyenote,
             generate_qr,
             decode_qr,
             save_image_to_pictures,

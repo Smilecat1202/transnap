@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "../components/toast";
+import BoyenoteButton from "../components/BoyenoteButton";
+import type { BoyenotePayload } from "../components/boyenote";
 import "./shelf.css";
 
 interface HistoryItem {
@@ -559,6 +561,32 @@ export default function ShelfWindow() {
                     )}
                   </div>
                 )}
+
+                {/* Save action kept separate from the card's click-to-copy;
+                    the wrapper swallows click/double-click so it never copies
+                    or removes the card. */}
+                <div
+                  className="s-card-actions"
+                  onClick={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                >
+                  <BoyenoteButton
+                    className="s-card-save"
+                    payload={async () => {
+                      const payload: BoyenotePayload = {
+                        title: deriveTitle(item),
+                        markdown: item.text ?? item.ocrText ?? "",
+                      };
+                      if (item.kind === "image" && item.imageFile) {
+                        payload.imagePath = await invoke<string>("image_path", {
+                          file: item.imageFile,
+                        });
+                        if (item.ocrText) payload.markdown = item.ocrText;
+                      }
+                      return payload;
+                    }}
+                  />
+                </div>
 
                 {copiedId === item.id && (
                   <span className="s-copied-pill">✓ 已复制</span>

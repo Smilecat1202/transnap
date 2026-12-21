@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capabilities for the main window, capture overlay and pin windows",
-  "windows": ["main", "capture-*", "shelf", "history", "tools", "pin-*", "selection-bar"],
+  "windows": ["main", "capture-*", "shelf", "history", "tools", "pin-*", "selection", "selection-bar"],
   "permissions": [
     "core:default",
     "core:window:allow-set-size",
@@ -13,7 +13,8 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         { "url": "x-apple.systempreferences:*" },
-        { "url": "https://www.google.com/search*" }
+        { "url": "https://www.google.com/search*" },
+        { "url": "https://boyenote.com*" }
       ]
     },
     "dialog:default",

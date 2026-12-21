@@ -1484,3 +1484,99 @@ textarea:focus-visible,
   border: none;
   cursor: pointer;
 }
+
+/* ── Boyenote integration ─────────────────────────────── */
+.bn-integration {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.bn-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--menu-input-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-control);
+}
+
+.bn-status-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.bn-badge {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.bn-badge.ok {
+  color: #1f9e6b;
+  background: rgba(31, 158, 107, 0.14);
+}
+
+.bn-badge.missing {
+  color: var(--tn-muted);
+  background: var(--menu-input-bg);
+  border: 1px solid var(--card-border);
+}
+
+.bn-pair-hint {
+  font-size: 12px;
+  color: var(--tn-muted);
+  margin: 2px 2px 0;
+}
+
+.bn-token-input {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 13px;
+  padding: 10px 12px;
+  color: var(--tn-text);
+  background: var(--menu-input-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-control);
+  outline: none;
+}
+
+.bn-token-input:focus {
+  border-color: var(--tn-accent);
+}
+
+.bn-pair-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.bn-pair-btn {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 9px 18px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.bn-pair-btn.primary {
+  color: #fff;
+  background: var(--tn-accent);
+  border: none;
+}
+
+.bn-pair-btn.primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.bn-pair-btn.ghost {
+  color: var(--tn-text);
+  background: var(--menu-input-bg);
+  border: 1px solid var(--card-border);
+}

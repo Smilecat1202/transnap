@@ -11,6 +11,7 @@ import { setThemePreference, type ThemePreference } from "../theme";
 import ShortcutRecorder from "./ShortcutRecorder";
 import { toast } from "../components/toast";
 import Switch from "../components/Switch";
+import BoyenoteIntegration from "../components/BoyenoteIntegration";
 import "./settings.css";
 
 type TabKey =
@@ -899,6 +900,8 @@ export default function SettingsPage() {
                         />
                       </div>
                     </section>
+
+                    <BoyenoteIntegration />
 
                     <section className="form-card">
                       <h2>权限状态</h2>

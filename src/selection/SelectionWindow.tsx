@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "../components/toast";
+import BoyenoteButton from "../components/BoyenoteButton";
 import "./selection.css";
 
 interface SelectionResult {
@@ -188,6 +189,19 @@ export default function SelectionWindow() {
             >
               复制译文
             </button>
+            <BoyenoteButton
+              className="selection-btn ghost"
+              disabled={!source}
+              payload={() => {
+                const parts = [`原文：\n\n${source}`];
+                if (target) parts.push(`译文：\n\n${target}`);
+                return {
+                  title:
+                    source.length > 30 ? `${source.slice(0, 30)}…` : source,
+                  markdown: parts.join("\n\n"),
+                };
+              }}
+            />
           </div>
         </>
       )}

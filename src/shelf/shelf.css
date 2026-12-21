@@ -545,3 +545,30 @@
   transform: translate(var(--fly-dx), var(--fly-dy)) scale(0.18);
   opacity: 0;
 }
+
+/* ---------- Boyenote save action ---------- */
+.s-card-actions {
+  display: none;
+  margin-top: 8px;
+}
+
+.s-card.is-focus .s-card-actions {
+  display: flex;
+}
+
+.s-card-save {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 12px;
+  color: var(--tn-text);
+  background: var(--shelf-surface);
+  border: 1px solid var(--shelf-border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.s-card-save:hover {
+  border-color: var(--tn-accent);
+  color: var(--tn-accent);
+}
