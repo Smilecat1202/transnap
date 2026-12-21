@@ -1567,21 +1567,17 @@ fn is_tool_disabled(app: &AppHandle, tool: &str) -> bool {
 /// Open one of the tool windows from the in-app toolbox.
 #[tauri::command]
 fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
-    // The overview page is the launcher itself, not a switchable tool.
-    if tool != "overview" {
-        let settings = config::load(&app);
-        if !settings.is_tool_enabled(&tool) {
-            return Err(format!("「{tool}」已关闭，请在工具管理中开启"));
-        }
-        if !settings.is_tool_visible(&tool) {
-            return Err(format!("「{tool}」当前未显示，请在工具管理中开启高级工具"));
-        }
+    let settings = config::load(&app);
+    if !settings.is_tool_enabled(&tool) {
+        return Err(format!("「{tool}」已关闭，请在工具箱中开启"));
+    }
+    if !settings.is_tool_visible(&tool) {
+        return Err(format!("「{tool}」当前未显示，请在工具箱中开启高级工具"));
     }
     match tool.as_str() {
         "capture" => start_capture(&app),
         "shelf" => open_shelf_window(&app),
         "history" => open_history_window(&app),
-        "overview" => open_tools_window(&app, "overview"),
         "qr" => open_tools_window(&app, "qr"),
         "batch" => open_tools_window(&app, "batch"),
         "ocr" => open_tools_window(&app, "ocr"),
@@ -2660,55 +2656,76 @@ fn get_selection_result(app: AppHandle) -> Option<SelectionResult> {
         .clone()
 }
 
-/// Open the standalone toolbox window (QR / batch / OCR), landing on `tab`.
-/// Reuses the window if it already exists and navigates to the requested tab.
-pub(crate) fn open_tools_window(app: &AppHandle, tab: &str) {
-    if tab != "overview" {
-        let settings = config::load(app);
-        if !settings.is_tool_enabled(tab) {
-            eprintln!("[transnap] tool {tab} is disabled, ignoring request");
-            return;
-        }
-        if !settings.is_tool_visible(tab) {
-            eprintln!("[transnap] tool {tab} is hidden, ignoring request");
-            return;
-        }
+/// Human-readable window title for each tool.
+fn tool_window_title(tool: &str) -> &'static str {
+    match tool {
+        "qr" => "二维码",
+        "batch" => "图片批处理",
+        "ocr" => "文字识别",
+        "text" => "文本工具",
+        "security" => "安全工具",
+        "sleep" => "防休眠",
+        "rename" => "批量重命名",
+        _ => "工具",
     }
-    #[cfg(target_os = "macos")]
-    set_activation_policy_any_thread(app, true);
+}
 
-    let route = match tab {
-        "overview" => "#/tools/overview",
-        "batch" => "#/tools/batch",
-        "ocr" => "#/tools/ocr",
-        "text" => "#/tools/text",
-        "security" => "#/tools/security",
-        "sleep" => "#/tools/sleep",
-        "rename" => "#/tools/rename",
-        _ => "#/tools/overview",
-    };
+/// Default popup size in logical points, tuned to each tool's content.
+fn tool_window_size(tool: &str) -> (f64, f64) {
+    match tool {
+        "qr" => (460.0, 560.0),
+        "batch" => (580.0, 620.0),
+        "ocr" => (520.0, 560.0),
+        "text" => (580.0, 620.0),
+        "security" => (520.0, 580.0),
+        "sleep" => (420.0, 460.0),
+        "rename" => (620.0, 640.0),
+        _ => (480.0, 560.0),
+    }
+}
 
-    if let Some(existing) = app.get_webview_window("tools") {
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        let _ = existing.eval(format!("window.location.hash='{route}';"));
+/// Open a tool in its own popup. Each tool has a distinct window label so
+/// multiple tools can stay open at once. Re-clicking a tool focuses its window
+/// instead of opening a duplicate.
+pub(crate) fn open_tools_window(app: &AppHandle, tool: &str) {
+    let settings = config::load(app);
+    if !settings.is_tool_enabled(tool) {
+        eprintln!("[transnap] tool {tool} is disabled, ignoring request");
+        return;
+    }
+    if !settings.is_tool_visible(tool) {
+        eprintln!("[transnap] tool {tool} is hidden, ignoring request");
         return;
     }
 
+    #[cfg(target_os = "macos")]
+    set_activation_policy_any_thread(app, true);
+
+    let label = format!("tool-{tool}");
+    let route = format!("#/tool/{tool}");
+
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return;
+    }
+
+    let (width, height) = tool_window_size(tool);
     let result = apply_glass(WebviewWindowBuilder::new(
         app,
-        "tools",
+        &label,
         WebviewUrl::App(format!("index.html{route}").into()),
     ))
-    .title("Transnap 工具箱")
-    .inner_size(840.0, 660.0)
-    .min_inner_size(680.0, 520.0)
+    .title(tool_window_title(tool))
+    .inner_size(width, height)
     .center()
     .build();
 
     match result {
         Ok(window) => apply_window_material(&window),
-        Err(error) => eprintln!("[transnap] failed to open tools window: {error}"),
+        Err(error) => {
+            eprintln!("[transnap] failed to open tool window {tool}: {error}")
+        }
     }
 }
 

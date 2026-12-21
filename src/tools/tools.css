@@ -1,81 +1,13 @@
-/* Standalone toolbox window — glass surface matching the settings pane. */
-
-.tools-shell {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  margin: 0;
-  overflow: hidden;
-  border-radius: var(--radius-window);
-  /* Blur is provided by the native material; keep the pane transparent. */
-  background: transparent;
-  border: 1px solid var(--glass-border);
-  box-shadow:
-    inset 0 0 0 0.5px var(--glass-hairline),
-    inset 0 0 0 1px var(--glass-rim);
-  color: var(--tn-text);
-}
-
-/* Header with tool tabs; left padding clears the native traffic lights. */
-.tools-header {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  height: 52px;
-  padding: 0 16px 0 78px;
-  border-bottom: 1px solid var(--nav-separator);
-}
-
-.tools-tabs {
-  display: flex;
-  gap: 4px;
-  height: 100%;
-}
-
-.tools-tab {
-  position: relative;
-  padding: 0 14px;
-  font-size: 14px;
-  font-weight: 600;
-  border: none;
-  background: transparent;
-  color: var(--tn-muted);
-  cursor: pointer;
-}
-
-.tools-tab:hover {
-  color: var(--tn-text);
-}
-
-.tools-tab.active {
-  color: var(--tn-accent);
-}
-
-.tools-tab.active::after {
-  content: "";
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 0;
-  height: 2.5px;
-  border-radius: 2px;
-  background: var(--tn-accent);
-}
-
-.tools-content {
-  flex: 1 1 auto;
-  overflow: auto;
-}
-
-/* Cards. */
+/* Cards. Top padding clears the native traffic lights on the borderless
+   title bar; the body scrolls when content is taller than the popup. */
 .tool-body {
   position: relative;
-  max-width: 760px;
   margin: 0 auto;
-  padding: 24px 24px 40px;
+  min-height: 100%;
+  padding: 44px 20px 28px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .tool-card {
@@ -374,7 +306,7 @@
   gap: 18px;
   min-height: 520px;
   height: 100%;
-  padding: 24px;
+  padding: 44px 20px 24px;
 }
 
 .text-sidenav {
@@ -715,125 +647,3 @@
   color: var(--tn-danger);
 }
 
-/* ---- Overview ---- */
-.overview-body {
-  max-width: 780px;
-}
-
-.overview-key-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-}
-
-.overview-key-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--card-border);
-}
-
-.overview-key-list li:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
-}
-
-.overview-key-list li:first-child {
-  padding-top: 0;
-}
-
-.overview-key-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.overview-key-label {
-  font-size: 13.5px;
-  font-weight: 600;
-}
-
-.overview-key-desc {
-  font-size: 12.5px;
-  color: var(--tn-muted);
-}
-
-.overview-kbd {
-  flex: 0 0 auto;
-  min-width: 34px;
-  padding: 5px 10px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
-  font-weight: 600;
-  text-align: center;
-  color: var(--tn-text);
-  background: var(--content-bg);
-  border: 1px solid var(--control-border);
-  border-bottom-width: 2px;
-  border-radius: 7px;
-}
-
-.overview-kbd[data-disabled="true"] {
-  opacity: 0.4;
-}
-
-.overview-tool-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-}
-
-.overview-tool-card {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 14px 16px;
-  text-align: left;
-  background: var(--content-bg);
-  border: 1px solid var(--card-border);
-  border-radius: 12px;
-  cursor: pointer;
-}
-
-.overview-tool-card:hover {
-  border-color: var(--tn-accent);
-  background: var(--card-bg);
-}
-
-.overview-tool-label {
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.overview-tool-desc {
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--tn-muted);
-}
-
-.overview-more {
-  margin-top: 12px;
-  width: 100%;
-  padding: 10px 14px;
-  font-size: 13px;
-  color: var(--tn-accent);
-  background: var(--tn-accent-soft);
-  border: 1px dashed var(--tn-accent);
-  border-radius: 10px;
-  cursor: pointer;
-  transition: background 0.18s ease;
-}
-
-.overview-more:hover:not(:disabled) {
-  background: var(--card-bg);
-}
-
-.overview-more:disabled {
-  opacity: 0.6;
-  cursor: default;
-}

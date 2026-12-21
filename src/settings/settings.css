@@ -214,68 +214,6 @@ textarea:focus-visible,
   line-height: 1.6;
 }
 
-/* Tool management */
-
-.tool-manage-master {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  margin-bottom: 4px;
-  border-radius: 12px;
-  background: var(--tn-accent-soft);
-}
-
-.tool-manage-group {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--card-border);
-}
-
-.tool-manage-group-title {
-  display: block;
-  margin: 0 0 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--tn-muted);
-}
-
-.tool-manage-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 2px;
-}
-
-.tool-manage-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.tool-manage-label {
-  font-size: 13.5px;
-  font-weight: 600;
-}
-
-.tool-manage-desc {
-  font-size: 12px;
-  color: var(--tn-muted);
-}
-
-.tool-manage-hint {
-  margin: 8px 0 0;
-  font-size: 12px;
-  color: var(--tn-muted);
-}
-
-.tool-manage-group.is-locked {
-  opacity: 0.55;
-}
-
 /* Shortcut recorder */
 
 .shortcut-box {

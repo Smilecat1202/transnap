@@ -12,6 +12,7 @@ import ShortcutRecorder from "./ShortcutRecorder";
 import { toast } from "../components/toast";
 import Switch from "../components/Switch";
 import BoyenoteIntegration from "../components/BoyenoteIntegration";
+import ToolboxTab from "../tools/ToolboxTab";
 import "./settings.css";
 
 type TabKey =
@@ -21,6 +22,7 @@ type TabKey =
   | "clipboard"
   | "ai"
   | "translate"
+  | "toolbox"
   | "advanced"
   | "about";
 type SaveStatus = "idle" | "saving" | "saved" | "error";
@@ -86,6 +88,14 @@ function Icon({ name }: { name: TabKey }) {
       </svg>
     );
   }
+  if (name === "toolbox") {
+    return (
+      <svg {...common}>
+        <rect x="3" y="7" width="18" height="13" rx="2" />
+        <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18" />
+      </svg>
+    );
+  }
   if (name === "advanced") {
     return (
       <svg {...common}>
@@ -111,6 +121,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "clipboard", label: "剪贴板" },
   { key: "ai", label: "AI 模型" },
   { key: "translate", label: "翻译" },
+  { key: "toolbox", label: "工具箱" },
   { key: "advanced", label: "高级" },
   { key: "about", label: "关于" },
 ];
@@ -173,21 +184,6 @@ interface AiPreset {
   baseUrl: string;
   defaultModel: string;
 }
-
-type ManagedTool = { key: string; label: string; desc: string };
-
-const CORE_MANAGED_TOOLS: ManagedTool[] = [
-  { key: "qr", label: "二维码", desc: "生成与识别" },
-  { key: "batch", label: "图片批处理", desc: "压缩、转格式、改尺寸" },
-  { key: "ocr", label: "文字识别", desc: "提取图片文字" },
-];
-
-const ADVANCED_MANAGED_TOOLS: ManagedTool[] = [
-  { key: "text", label: "文本工具", desc: "JSON、Base64、简繁等" },
-  { key: "security", label: "安全工具", desc: "密码生成、哈希校验" },
-  { key: "sleep", label: "防休眠", desc: "阻止系统睡眠" },
-  { key: "rename", label: "批量重命名", desc: "规则化批量改名" },
-];
 
 export default function SettingsPage() {
   const [tab, setTab] = useState<TabKey>("general");
@@ -1709,6 +1705,15 @@ export default function SettingsPage() {
               </section>
             )}
 
+            {tab === "toolbox" && settings && (
+              <ToolboxTab
+                settings={settings}
+                onPatch={patch}
+                onToggleTool={toggleToolEnabled}
+                isToolEnabled={isToolEnabled}
+              />
+            )}
+
             {tab === "advanced" && (
               <div className="card-stack">
                 <section className="form-card">
@@ -1761,83 +1766,6 @@ export default function SettingsPage() {
                         打开
                       </button>
                     </div>
-                  </div>
-                </section>
-
-                <section className="form-card">
-                  <h2>工具管理</h2>
-                  <p className="card-desc">
-                    选择启动器中显示的工具，关闭后入口不再出现
-                  </p>
-
-                  <div className="tool-manage-master">
-                    <div className="tool-manage-meta">
-                      <span className="tool-manage-label">显示高级工具</span>
-                      <span className="tool-manage-desc">
-                        文本、安全、防休眠、重命名，默认隐藏
-                      </span>
-                    </div>
-                    <Switch
-                      checked={settings?.showAdvancedTools ?? false}
-                      onChange={() =>
-                        patch({
-                          showAdvancedTools: !settings?.showAdvancedTools,
-                        })
-                      }
-                      ariaLabel="显示高级工具"
-                    />
-                  </div>
-
-                  <div className="tool-manage-group">
-                    <span className="tool-manage-group-title">常用工具</span>
-                    {CORE_MANAGED_TOOLS.map((tool) => (
-                      <div className="tool-manage-row" key={tool.key}>
-                        <div className="tool-manage-meta">
-                          <span className="tool-manage-label">
-                            {tool.label}
-                          </span>
-                          <span className="tool-manage-desc">
-                            {tool.desc}
-                          </span>
-                        </div>
-                        <Switch
-                          checked={isToolEnabled(tool.key)}
-                          onChange={() => toggleToolEnabled(tool.key)}
-                          ariaLabel={tool.label}
-                        />
-                      </div>
-                    ))}
-                  </div>
-
-                  <div
-                    className={`tool-manage-group ${
-                      settings?.showAdvancedTools ? "" : "is-locked"
-                    }`}
-                  >
-                    <span className="tool-manage-group-title">高级工具</span>
-                    {ADVANCED_MANAGED_TOOLS.map((tool) => (
-                      <div className="tool-manage-row" key={tool.key}>
-                        <div className="tool-manage-meta">
-                          <span className="tool-manage-label">
-                            {tool.label}
-                          </span>
-                          <span className="tool-manage-desc">
-                            {tool.desc}
-                          </span>
-                        </div>
-                        <Switch
-                          checked={isToolEnabled(tool.key)}
-                          onChange={() => toggleToolEnabled(tool.key)}
-                          disabled={!settings?.showAdvancedTools}
-                          ariaLabel={tool.label}
-                        />
-                      </div>
-                    ))}
-                    {!settings?.showAdvancedTools && (
-                      <p className="tool-manage-hint">
-                        开启上方「显示高级工具」后可调整
-                      </p>
-                    )}
                   </div>
                 </section>
 
