@@ -25,7 +25,10 @@ echo "==> 1/4 frontend (tsc + vite)"
 ( cd "$ROOT" && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/vite build )
 
 echo "==> 2/4 backend (cargo, custom-protocol embeds the frontend)"
-( cd "$SRC_TAURI" && cargo build --features custom-protocol )
+# Independent debug identifier so the debug build gets its own data dir, TCC
+# grants and single-instance lock, and can coexist with the release app.
+( cd "$SRC_TAURI" && TAURI_CONFIG='{"identifier":"com.transnap.app.debug"}' \
+  cargo build --features custom-protocol )
 
 # First time only: materialize the minimal bundle skeleton. Afterwards the
 # bundle is reused and only the executable + signature are refreshed.
@@ -40,7 +43,7 @@ if [ ! -d "$APP_BUNDLE" ]; then
 <dict>
     <key>CFBundleName</key><string>Transnap Debug</string>
     <key>CFBundleDisplayName</key><string>Transnap Debug</string>
-    <key>CFBundleIdentifier</key><string>com.transnap.app</string>
+    <key>CFBundleIdentifier</key><string>com.transnap.app.debug</string>
     <key>CFBundleExecutable</key><string>transnap</string>
     <key>CFBundleIconFile</key><string>icon.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
