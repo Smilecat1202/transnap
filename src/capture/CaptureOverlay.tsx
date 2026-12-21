@@ -759,14 +759,16 @@ export default function CaptureOverlay() {
           Math.round(event.clientX * meta.scaleFactor),
           Math.round(event.clientY * meta.scaleFactor),
         );
-        const hex = rgbToHex(px.r, px.g, px.b);
-        invoke("copy_text_to_clipboard", { text: hex })
+        const value = showHex
+          ? rgbToHex(px.r, px.g, px.b)
+          : rgbToText(px.r, px.g, px.b);
+        invoke("copy_text_to_clipboard", { text: value })
           .then(() => {
-            toast.success(`已复制 ${hex}`);
+            toast.success(`已复制 ${value}`);
             // Persist the colour to the shelf. copy_text_to_clipboard marks the
             // clipboard as self-written so the watcher would skip it, hence the
             // explicit insert.
-            invoke("add_text_item", { text: hex }).catch(() => undefined);
+            invoke("add_text_item", { text: value }).catch(() => undefined);
           })
           .catch(() => toast.error("复制失败"));
         hideMagnifier();
@@ -1459,6 +1461,18 @@ export default function CaptureOverlay() {
         }
         return;
       }
+      // While picking a colour, P pins the colour swatch to the screen.
+      if (
+        event.key.toLowerCase() === "p" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        phase === "picking"
+      ) {
+        event.preventDefault();
+        void pinPickedColor();
+        return;
+      }
       // P pins the current selection to the screen without dismissing it, a
       // keyboard entry for the pin toolbar action. Unmodified so it cannot
       // collide with a system shortcut.
@@ -1543,7 +1557,12 @@ export default function CaptureOverlay() {
         const value = showHex
           ? rgbToHex(pixelInfo.r, pixelInfo.g, pixelInfo.b)
           : rgbToText(pixelInfo.r, pixelInfo.g, pixelInfo.b);
-        invoke("copy_text_to_clipboard", { text: value }).catch(() => undefined);
+        invoke("copy_text_to_clipboard", { text: value })
+          .then(() => {
+            toast.success(`已复制 ${value}`);
+            invoke("add_text_item", { text: value }).catch(() => undefined);
+          })
+          .catch(() => toast.error("复制失败"));
         return;
       }
       const arrows: Record<string, [number, number]> = {
@@ -1566,6 +1585,7 @@ export default function CaptureOverlay() {
     handleCopyOcr,
     handleNudge,
     handlePin,
+    pinPickedColor,
     encodeRegion,
     restoreFromHistory,
     magnifier,
@@ -1982,19 +2002,7 @@ export default function CaptureOverlay() {
                     : rgbToText(pixelInfo.r, pixelInfo.g, pixelInfo.b)}
                 </div>
                 <div className="mag-hint">
-                  <span>C 复制颜色 · Shift 切换</span>
-                  <button
-                    type="button"
-                    className="mag-pin-btn"
-                    title="把这个颜色贴到屏幕上"
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void pinPickedColor();
-                    }}
-                  >
-                    贴图
-                  </button>
+                  <span>C 复制颜色 · Shift 切换 · P 贴图</span>
                 </div>
               </>
             )}

@@ -565,22 +565,36 @@ fn install_capture_focus_monitor(app: &AppHandle) {
                 // reach every screen's overlay, so a letter typed here (such as
                 // an "e") could fire a shortcut on the other screen and flip its
                 // region to an ellipse even though the user is typing text.
-                if let Some(mtm) = objc2::MainThreadMarker::new() {
-                    let ns_app = objc2_app_kit::NSApplication::sharedApplication(mtm);
-                    let key_num = ns_app.keyWindow().map(|w| w.windowNumber()).unwrap_or(-1);
-                    for (label, win) in handle.webview_windows() {
-                        if !label.starts_with("capture-") {
-                            continue;
-                        }
-                        let wnum = win.ns_window().ok().and_then(|ptr| {
-                            let ns_win = ptr as *mut objc2_app_kit::NSWindow;
-                            unsafe { ns_win.as_ref() }.map(|w| w.windowNumber())
-                        });
-                        let is_key = wnum.is_some_and(|n| n == key_num);
-                        if is_key {
-                            let _ = handle.emit_to(label, "capture-key", payload);
-                            break;
-                        }
+                // Route by the pointer's current screen rather than the system
+                // key window. Every overlay calls makeKeyAndOrderFront on entry,
+                // so the last-created overlay keeps key status even while the
+                // user works on a different screen; keyWindow-based routing then
+                // dropped the key on an overlay that never entered this mode.
+                // The pointer location is a stable fact and only one overlay can
+                // contain it, so this never broadcasts — typing a letter such as
+                // "e" cannot fire a shortcut on the other screen.
+                let pointer_loc = NSEvent::mouseLocation();
+                for (label, win) in handle.webview_windows() {
+                    if !label.starts_with("capture-") {
+                        continue;
+                    }
+                    let under_pointer = win.ns_window().ok().is_some_and(|ptr| {
+                        let ns_win = ptr as *mut objc2_app_kit::NSWindow;
+                        unsafe { ns_win.as_ref() }.is_some_and(|ns| {
+                            if !ns.isVisible() {
+                                return false;
+                            }
+                            let f = ns.frame();
+                            let inside = pointer_loc.x >= f.origin.x
+                                && pointer_loc.x < f.origin.x + f.size.width
+                                && pointer_loc.y >= f.origin.y
+                                && pointer_loc.y < f.origin.y + f.size.height;
+                            inside
+                        })
+                    });
+                    if under_pointer {
+                        let _ = handle.emit_to(label, "capture-key", payload);
+                        break;
                     }
                 }
             }
