@@ -990,19 +990,18 @@ export default function SettingsPage() {
                             选中文字后触发，自动翻译并在光标附近弹出结果
                           </span>
                         </div>
-                        <div className="setting-row shortcut-enable-row">
-                          <span className="setting-label">启用划词翻译</span>
+                        <div className="shortcut-actions">
                           <Switch
                             checked={settings.selectionEnabled}
                             onChange={toggleSelection}
                             ariaLabel="启用划词翻译"
                           />
+                          <ShortcutRecorder
+                            current={settings.selectionShortcut}
+                            onChange={changeSelectionShortcut}
+                            disabled={!settings.selectionEnabled}
+                          />
                         </div>
-                        <ShortcutRecorder
-                          current={settings.selectionShortcut}
-                          onChange={changeSelectionShortcut}
-                          disabled={!settings.selectionEnabled}
-                        />
                       </div>
                     </section>
                   </div>

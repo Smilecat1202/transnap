@@ -278,30 +278,29 @@ textarea:focus-visible,
 
 /* Shortcut recorder */
 
-.shortcut-recorder {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.shortcut-recorder.disabled {
-  opacity: 0.45;
-  pointer-events: none;
-}
-
 .shortcut-box {
-  align-self: flex-start;
-  min-width: 180px;
-  padding: 12px 24px;
-  font-size: 22px;
+  flex: none;
+  min-width: 112px;
+  padding: 8px 16px;
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: 2px;
+  letter-spacing: 1px;
   color: var(--tn-accent);
   background: var(--card-bg);
   border: 1.5px dashed var(--tn-accent);
   border-radius: var(--radius-control);
   cursor: pointer;
   box-shadow: inset 0 1px 1px var(--card-rim-top);
+}
+
+.shortcut-box:hover:not(:disabled) {
+  background: var(--tn-accent-soft);
+}
+
+.shortcut-box.is-disabled,
+.shortcut-box:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .shortcut-box.recording {
@@ -320,28 +319,27 @@ textarea:focus-visible,
   }
 }
 
-.shortcut-hint {
-  font-size: 12px;
-  color: var(--tn-muted);
-}
-
-/* Grouped shortcut rows inside the dedicated Shortcuts tab */
+/* Compact shortcut rows inside the dedicated Shortcuts tab */
 
 .shortcut-group {
-  padding: 16px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
   border-top: 1px solid var(--card-border);
 }
 
 .shortcut-group:first-of-type {
   border-top: none;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .shortcut-group-head {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  margin-bottom: 12px;
+  min-width: 0;
 }
 
 .shortcut-group-title {
@@ -354,9 +352,11 @@ textarea:focus-visible,
   color: var(--tn-muted);
 }
 
-.shortcut-enable-row {
-  margin-top: 0;
-  margin-bottom: 12px;
+.shortcut-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
 }
 
 /* Setting rows — label on the left, native Switch on the right */

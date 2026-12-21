@@ -72,25 +72,23 @@ export default function ShortcutRecorder({
   }, [recording, onChange, disabled]);
 
   return (
-    <div
+    <button
+      type="button"
+      disabled={disabled}
+      title={disabled ? "启用后可设置" : "点击后按下组合键，Esc 取消"}
       className={
-        disabled ? "shortcut-recorder disabled" : "shortcut-recorder"
+        recording
+          ? "shortcut-box recording"
+          : disabled
+            ? "shortcut-box is-disabled"
+            : "shortcut-box"
       }
+      onClick={() => {
+        if (disabled) return;
+        setRecording((value) => !value);
+      }}
     >
-      <button
-        type="button"
-        disabled={disabled}
-        className={recording ? "shortcut-box recording" : "shortcut-box"}
-        onClick={() => {
-          if (disabled) return;
-          setRecording((value) => !value);
-        }}
-      >
-        {recording ? "请按下快捷键…" : formatAccelerator(current)}
-      </button>
-      <div className="shortcut-hint">
-        {disabled ? "启用纯文本粘贴后可设置" : "点击后按下组合键，Esc 取消"}
-      </div>
-    </div>
+      {recording ? "请按下快捷键…" : formatAccelerator(current)}
+    </button>
   );
 }
