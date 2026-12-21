@@ -42,6 +42,7 @@ export default function BoyenoteIntegration() {
   };
 
   const paired = status?.paired === true;
+  const running = status?.running === true;
   const installed = status?.installed === true;
 
   return (
@@ -51,35 +52,33 @@ export default function BoyenoteIntegration() {
 
       <div className="bn-integration">
         <div className="bn-head">
-          <span className={`bn-badge ${paired ? "ok" : "missing"}`}>
-            {!installed ? "未安装" : paired ? "已配对" : "未配对"}
+          <span className={`bn-badge ${running ? "ok" : "missing"}`}>
+            {running ? "运行中" : "未运行"}
           </span>
-          {installed ? (
-            paired ? (
-              <button
-                type="button"
-                className="bn-pair-btn ghost"
-                onClick={() => void persist("")}
-                disabled={saving}
-              >
-                取消配对
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="bn-pair-btn primary"
-                onClick={() => setPairing(true)}
-              >
-                配对
-              </button>
-            )
-          ) : (
+          {!running ? (
             <button
               type="button"
               className="bn-pair-btn ghost"
               onClick={() => void openUrl(BOYENOTE_SITE)}
             >
-              了解拨叶笔记
+              去下载
+            </button>
+          ) : paired ? (
+            <button
+              type="button"
+              className="bn-pair-btn ghost"
+              onClick={() => void persist("")}
+              disabled={saving}
+            >
+              取消配对
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="bn-pair-btn primary"
+              onClick={() => setPairing(true)}
+            >
+              配对
             </button>
           )}
         </div>
