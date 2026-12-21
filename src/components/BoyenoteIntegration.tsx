@@ -15,11 +15,14 @@ export default function BoyenoteIntegration() {
   const [token, setToken] = useState("");
   const [saving, setSaving] = useState(false);
   const [pairing, setPairing] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   const refresh = useCallback(() => {
+    setChecking(true);
     fetchBoyenoteStatus()
       .then(setStatus)
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setChecking(false));
   }, []);
 
   useEffect(() => {
@@ -52,35 +55,66 @@ export default function BoyenoteIntegration() {
 
       <div className="bn-integration">
         <div className="bn-head">
-          <span className={`bn-badge ${running ? "ok" : "missing"}`}>
-            {running ? "运行中" : "未运行"}
-          </span>
-          {!running ? (
+          <div className="bn-badges">
+            <span className={`bn-badge ${running ? "ok" : "missing"}`}>
+              {running ? "运行中" : "未运行"}
+            </span>
+            <span className={`bn-badge ${paired ? "ok" : "missing"}`}>
+              {paired ? "已配对" : "未配对"}
+            </span>
+          </div>
+          <div className="bn-actions">
             <button
               type="button"
-              className="bn-download-link"
-              onClick={() => void openUrl(BOYENOTE_SITE)}
+              className="bn-refresh-btn"
+              title="刷新状态"
+              onClick={refresh}
+              disabled={checking}
             >
-              去下载拨叶笔记
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={checking ? "bn-spin" : undefined}
+              >
+                <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                <path d="M21 3v5h-5" />
+                <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                <path d="M8 16H3v5" />
+              </svg>
             </button>
-          ) : paired ? (
-            <button
-              type="button"
-              className="bn-pair-btn ghost"
-              onClick={() => void persist("")}
-              disabled={saving}
-            >
-              取消配对
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="bn-pair-btn primary"
-              onClick={() => setPairing(true)}
-            >
-              配对
-            </button>
-          )}
+            {!running ? (
+              <button
+                type="button"
+                className="bn-download-link"
+                onClick={() => void openUrl(BOYENOTE_SITE)}
+              >
+                去下载拨叶笔记
+              </button>
+            ) : paired ? (
+              <button
+                type="button"
+                className="bn-pair-btn ghost"
+                onClick={() => void persist("")}
+                disabled={saving}
+              >
+                取消配对
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="bn-pair-btn primary"
+                onClick={() => setPairing(true)}
+              >
+                配对
+              </button>
+            )}
+          </div>
         </div>
 
         {pairing && installed && !paired && (

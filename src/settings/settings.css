@@ -1438,6 +1438,51 @@ textarea:focus-visible,
   gap: 12px;
 }
 
+.bn-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bn-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 12px;
+}
+
+.bn-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  color: var(--tn-muted);
+  background: none;
+  border: none;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.bn-refresh-btn:hover {
+  color: var(--tn-text);
+  background: var(--menu-input-bg);
+}
+
+.bn-refresh-btn:disabled {
+  cursor: default;
+}
+
+.bn-spin {
+  animation: bn-rotate 0.8s linear infinite;
+}
+
+@keyframes bn-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .bn-pair-panel {
   display: flex;
   flex-direction: column;
