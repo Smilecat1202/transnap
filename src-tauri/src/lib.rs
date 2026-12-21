@@ -1964,8 +1964,8 @@ fn set_plain_text_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
     config::save(&app, &settings)
 }
 
-/// Persist a new selection-translation accelerator and make it live when the
-/// feature is enabled. A conflict keeps the saved choice for later activation.
+/// Persist a new selection-translation accelerator and make it live immediately.
+/// A conflict keeps the saved choice for later activation.
 #[tauri::command]
 fn update_selection_shortcut(
     app: AppHandle,
@@ -1976,17 +1976,9 @@ fn update_selection_shortcut(
         .map_err(|error| error.to_string())?;
 
     let mut settings = config::load(&app);
-    let was_enabled = settings.selection_enabled;
     let old_shortcut = settings.selection_shortcut.clone();
     settings.selection_shortcut = shortcut.clone();
     config::save(&app, &settings)?;
-
-    if !was_enabled {
-        return Ok(ShortcutUpdateResult {
-            registered: false,
-            message: "划词翻译快捷键已保存".to_string(),
-        });
-    }
 
     match replace_shortcut(&app, &old_shortcut, &shortcut) {
         Ok(()) => Ok(ShortcutUpdateResult {
@@ -1998,20 +1990,6 @@ fn update_selection_shortcut(
             message: format!("已保存，但该快捷键当前被其他应用占用，关闭冲突软件后生效（{error}）"),
         }),
     }
-}
-
-/// Enable or disable selection translation, registering or unregistering the
-/// accelerator and persisting the toggle.
-#[tauri::command]
-fn set_selection_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
-    let mut settings = config::load(&app);
-    if enabled {
-        register_accelerator(&app, &settings.selection_shortcut);
-    } else if let Ok(shortcut) = settings.selection_shortcut.parse::<Shortcut>() {
-        let _ = app.global_shortcut().unregister(shortcut);
-    }
-    settings.selection_enabled = enabled;
-    config::save(&app, &settings)
 }
 
 /// Bring the settings window forward, used to guide pairing from other windows.
@@ -2112,9 +2090,7 @@ pub fn run() {
             if settings.plain_text_enabled {
                 register_accelerator(app.handle(), &settings.plain_text_shortcut);
             }
-            if settings.selection_enabled {
-                register_accelerator(app.handle(), &settings.selection_shortcut);
-            }
+            register_accelerator(app.handle(), &settings.selection_shortcut);
             // Fixed shortcut for hiding and showing all pin windows.
             register_accelerator(app.handle(), TOGGLE_PINS_ACCELERATOR);
 
@@ -2253,7 +2229,6 @@ pub fn run() {
             update_plain_text_shortcut,
             set_plain_text_enabled,
             update_selection_shortcut,
-            set_selection_enabled,
             open_settings,
             boyenote::boyenote_status,
             boyenote::boyenote_save_token,
@@ -2467,8 +2442,7 @@ fn handle_shortcut(
         return;
     }
 
-    if settings.selection_enabled
-        && let Ok(selection) = settings.selection_shortcut.parse::<Shortcut>()
+    if let Ok(selection) = settings.selection_shortcut.parse::<Shortcut>()
         && shortcut == &selection
     {
         run_selection_translation(app.clone());

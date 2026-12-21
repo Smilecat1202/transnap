@@ -656,12 +656,6 @@ export default function SettingsPage() {
     [patch, settings],
   );
 
-  const toggleSelection = (enabled: boolean) => {
-    invoke("set_selection_enabled", { enabled })
-      .then(() => patch({ selectionEnabled: enabled }))
-      .catch((error) => toast.error(`设置失败：${String(error)}`));
-  };
-
   const toggleAutostart = (checked: boolean) => {
     setAutostart(checked);
     const action = checked ? enable() : disable();
@@ -991,15 +985,9 @@ export default function SettingsPage() {
                           </span>
                         </div>
                         <div className="shortcut-actions">
-                          <Switch
-                            checked={settings.selectionEnabled}
-                            onChange={toggleSelection}
-                            ariaLabel="启用划词翻译"
-                          />
                           <ShortcutRecorder
                             current={settings.selectionShortcut}
                             onChange={changeSelectionShortcut}
-                            disabled={!settings.selectionEnabled}
                           />
                         </div>
                       </div>
