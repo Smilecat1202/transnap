@@ -546,29 +546,36 @@
   opacity: 0;
 }
 
-/* ---------- Boyenote save action ---------- */
+/* ---------- Boyenote quick-save (paired users only, hover to reveal) ---------- */
 .s-card-actions {
   display: none;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .s-card.is-focus .s-card-actions {
   display: flex;
 }
 
-.s-card-save {
-  flex: 1;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 7px 12px;
-  color: var(--tn-text);
-  background: var(--shelf-surface);
-  border: 1px solid var(--shelf-border);
-  border-radius: 999px;
+.s-card-save-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--tn-muted);
+  background: transparent;
+  border: none;
+  border-radius: 8px;
   cursor: pointer;
 }
 
-.s-card-save:hover {
-  border-color: var(--tn-accent);
+.s-card-save-icon:hover {
   color: var(--tn-accent);
+  background: var(--shelf-surface);
+}
+
+.s-card-save-icon:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

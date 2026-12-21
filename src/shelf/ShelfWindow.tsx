@@ -3,7 +3,10 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "../components/toast";
 import BoyenoteButton from "../components/BoyenoteButton";
-import type { BoyenotePayload } from "../components/boyenote";
+import {
+  fetchBoyenoteStatus,
+  type BoyenotePayload,
+} from "../components/boyenote";
 import "./shelf.css";
 
 interface HistoryItem {
@@ -173,6 +176,9 @@ export default function ShelfWindow() {
     id: string;
     pinned: boolean;
   } | null>(null);
+  // The Boyenote quick-save only exists for users who actively paired it;
+  // everyone else gets no in-card entry at all.
+  const [boyenotePaired, setBoyenotePaired] = useState(false);
 
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -235,6 +241,12 @@ export default function ShelfWindow() {
     const timer = window.setInterval(refresh, 2000);
     return () => window.clearInterval(timer);
   }, [refresh]);
+
+  useEffect(() => {
+    fetchBoyenoteStatus()
+      .then((value) => setBoyenotePaired(value.installed && value.paired))
+      .catch(() => undefined);
+  }, []);
 
   // Keep the expanded card inside the visible band by scrolling the native
   // list. The card grows in normal flow (neighbours are pushed, never covered);
@@ -562,31 +574,35 @@ export default function ShelfWindow() {
                   </div>
                 )}
 
-                {/* Save action kept separate from the card's click-to-copy;
-                    the wrapper swallows click/double-click so it never copies
-                    or removes the card. */}
-                <div
-                  className="s-card-actions"
-                  onClick={(event) => event.stopPropagation()}
-                  onDoubleClick={(event) => event.stopPropagation()}
-                >
-                  <BoyenoteButton
-                    className="s-card-save"
-                    payload={async () => {
-                      const payload: BoyenotePayload = {
-                        title: deriveTitle(item),
-                        markdown: item.text ?? item.ocrText ?? "",
-                      };
-                      if (item.kind === "image" && item.imageFile) {
-                        payload.imagePath = await invoke<string>("image_path", {
-                          file: item.imageFile,
-                        });
-                        if (item.ocrText) payload.markdown = item.ocrText;
-                      }
-                      return payload;
-                    }}
-                  />
-                </div>
+                {/* Quick-save only for users who paired the integration; the
+                    wrapper swallows click/double-click so it never copies or
+                    removes the card. */}
+                {boyenotePaired && (
+                  <div
+                    className="s-card-actions"
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                  >
+                    <BoyenoteButton
+                      icon
+                      pairedOnly
+                      className="s-card-save-icon"
+                      payload={async () => {
+                        const payload: BoyenotePayload = {
+                          title: deriveTitle(item),
+                          markdown: item.text ?? item.ocrText ?? "",
+                        };
+                        if (item.kind === "image" && item.imageFile) {
+                          payload.imagePath = await invoke<string>("image_path", {
+                            file: item.imageFile,
+                          });
+                          if (item.ocrText) payload.markdown = item.ocrText;
+                        }
+                        return payload;
+                      }}
+                    />
+                  </div>
+                )}
 
                 {copiedId === item.id && (
                   <span className="s-copied-pill">✓ 已复制</span>
