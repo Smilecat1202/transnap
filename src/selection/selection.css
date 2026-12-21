@@ -26,8 +26,11 @@
 .selection-titlebar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 40px 16px 8px;
+  height: 44px;
+  /* Clear the macOS traffic lights on the left so the title sits on the same
+     row instead of dropping below them. */
+  padding: 0 16px 0 78px;
+  flex-shrink: 0;
   user-select: none;
 }
 
@@ -36,26 +39,6 @@
   font-weight: 600;
   color: var(--tn-muted);
   letter-spacing: 0.2px;
-}
-
-.selection-close {
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--tn-muted);
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.selection-close:hover {
-  background: var(--tn-accent-soft);
-  color: var(--tn-text);
 }
 
 .selection-pane {

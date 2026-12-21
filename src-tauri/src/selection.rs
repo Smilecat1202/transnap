@@ -230,10 +230,20 @@ mod macos {
 
     /// Virtual key code for the "C" key (kVK_ANSI_C).
     const VIRTUAL_KEY_C: u16 = 8;
-    /// kCGEventFlagMaskCommand.
+    /// Virtual key code for the Command key (kVK_Command).
+    const VIRTUAL_KEY_COMMAND: u16 = 55;
+    /// kCGEventFlagMaskShift / Control / Alternate / Command.
+    const FLAG_SHIFT: u64 = 1 << 17;
+    const FLAG_CONTROL: u64 = 1 << 18;
+    const FLAG_ALTERNATE: u64 = 1 << 19;
     const FLAG_COMMAND: u64 = 1 << 20;
     /// kCGHIDEventTap.
     const HID_EVENT_TAP: u32 = 0;
+    /// kCGEventSourceStateHIDSystemState — live physical modifier state.
+    const HID_SYSTEM_STATE: u32 = 1;
+    /// How long to wait for the trigger shortcut's modifier keys to come up
+    /// before synthesising the copy.
+    const MODIFIER_RELEASE_TIMEOUT: Duration = Duration::from_millis(300);
 
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
@@ -244,6 +254,7 @@ mod macos {
         ) -> *mut c_void;
         fn CGEventSetFlags(event: *mut c_void, flags: u64);
         fn CGEventPost(tap: u32, event: *mut c_void);
+        fn CGEventSourceFlagsState(state_id: u32) -> u64;
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -251,19 +262,50 @@ mod macos {
         fn CFRelease(cf: *const c_void);
     }
 
-    fn synthesize_copy() -> Result<(), String> {
+    /// Post a single key event with an explicit modifier flag set.
+    fn post_key(virtual_key: u16, key_down: bool, flags: u64) -> Result<(), String> {
         unsafe {
-            for key_down in [true, false] {
-                let event =
-                    CGEventCreateKeyboardEvent(std::ptr::null_mut(), VIRTUAL_KEY_C, key_down);
-                if event.is_null() {
-                    return Err("无法创建复制按键事件".to_string());
-                }
-                CGEventSetFlags(event, FLAG_COMMAND);
-                CGEventPost(HID_EVENT_TAP, event);
-                CFRelease(event);
+            let event =
+                CGEventCreateKeyboardEvent(std::ptr::null_mut(), virtual_key, key_down);
+            if event.is_null() {
+                return Err("无法创建复制按键事件".to_string());
             }
+            CGEventSetFlags(event, flags);
+            CGEventPost(HID_EVENT_TAP, event);
+            CFRelease(event);
         }
+        Ok(())
+    }
+
+    /// Whether any physical modifier key is currently held down.
+    fn physical_modifiers_down() -> bool {
+        let flags = unsafe { CGEventSourceFlagsState(HID_SYSTEM_STATE) };
+        let mask = FLAG_SHIFT | FLAG_CONTROL | FLAG_ALTERNATE | FLAG_COMMAND;
+        flags & mask != 0
+    }
+
+    /// Block until the trigger shortcut's modifier keys are released. The
+    /// default accelerator is Cmd+Alt+T; if the copy fires while Alt is still
+    /// held, the target sees Cmd+Alt+C instead of Cmd+C and never copies.
+    fn wait_for_modifier_release() {
+        let deadline = Instant::now() + MODIFIER_RELEASE_TIMEOUT;
+        while Instant::now() < deadline && physical_modifiers_down() {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Send a complete, unambiguous Cmd+C chord (Command down, C down/up,
+    /// Command up) so the target application always reads it as copy.
+    fn synthesize_copy() -> Result<(), String> {
+        wait_for_modifier_release();
+
+        post_key(VIRTUAL_KEY_COMMAND, true, FLAG_COMMAND)?;
+        thread::sleep(Duration::from_millis(10));
+        post_key(VIRTUAL_KEY_C, true, FLAG_COMMAND)?;
+        thread::sleep(Duration::from_millis(10));
+        post_key(VIRTUAL_KEY_C, false, FLAG_COMMAND)?;
+        thread::sleep(Duration::from_millis(10));
+        post_key(VIRTUAL_KEY_COMMAND, false, 0)?;
         Ok(())
     }
 

@@ -124,14 +124,6 @@ export default function SelectionWindow() {
         }}
       >
         <span className="selection-title">划词翻译</span>
-        <button
-          type="button"
-          className="selection-close"
-          title="关闭"
-          onClick={() => getCurrentWindow().close()}
-        >
-          ×
-        </button>
       </div>
 
       {error ? (
