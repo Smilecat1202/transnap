@@ -30,7 +30,6 @@ export interface AppSettings {
   plainTextEnabled: boolean;
   selectionShortcut: string;
   selectionEnabled: boolean;
-  selectionBarEnabled: boolean;
   theme: string;
   ignoredApps: string[];
   shelfEdgeLength: number;

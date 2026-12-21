@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capabilities for the main window, capture overlay and pin windows",
-  "windows": ["main", "capture-*", "shelf", "history", "tools", "pin-*", "selection", "selection-bar"],
+  "windows": ["main", "capture-*", "shelf", "history", "tools", "pin-*", "selection"],
   "permissions": [
     "core:default",
     "core:window:allow-set-size",

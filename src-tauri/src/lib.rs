@@ -13,7 +13,6 @@ mod qr;
 mod rename;
 mod secrets;
 mod selection;
-mod selection_bar;
 mod sleep;
 mod store;
 mod translate;
@@ -2015,58 +2014,10 @@ fn set_selection_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
     config::save(&app, &settings)
 }
 
-/// Enable or disable the selection action bar, installing or removing the mouse
-/// monitors and persisting the toggle.
-#[tauri::command]
-fn set_selection_bar_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
-    let mut settings = config::load(&app);
-    settings.selection_bar_enabled = enabled;
-    config::save(&app, &settings)?;
-    if enabled {
-        selection_bar::enable(&app);
-    } else {
-        selection_bar::disable(&app);
-    }
-    Ok(())
-}
-
 /// Bring the settings window forward, used to guide pairing from other windows.
 #[tauri::command]
 fn open_settings(app: AppHandle) {
     tray::open_settings_window(&app);
-}
-
-/// Return the text captured for the current action bar, used by a freshly
-/// created window to pull its content without relying on the emit timing.
-#[tauri::command]
-fn get_bar_text(app: AppHandle) -> String {
-    app.state::<selection_bar::SelectionBarState>().current_text()
-}
-
-/// Resize the bar to fit an inline result, invoked from the frontend once it
-/// has measured the result pane height.
-#[tauri::command]
-fn resize_for_result(app: AppHandle, content_height: f64) {
-    selection_bar::resize_for_result(&app, content_height);
-}
-
-/// Collapse the bar back to its single-row height.
-#[tauri::command]
-fn collapse(app: AppHandle) {
-    selection_bar::collapse(&app);
-}
-
-/// AI rewrite or explanation of a single text segment, used by the action bar.
-#[tauri::command]
-async fn rewrite_text(app: AppHandle, text: String, mode: String) -> Result<String, String> {    let mut settings = config::load(&app);
-    settings.provider.api_key = secrets::load_api_key(&app, &settings.provider.provider_id);
-
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|error| error.to_string())?;
-
-    translate::rewrite_text(&client, &text, &mode, &settings).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -2144,7 +2095,6 @@ pub fn run() {
         .manage(explain::ExplainState::default())
         .manage(ShelfState::new())
         .manage(SelectionResultState::default())
-        .manage(selection_bar::SelectionBarState::default())
         .setup(move |app| {
             let settings = config::load(app.handle());
             // Move a pre-multi-key bare envelope into the provider map once.
@@ -2218,11 +2168,6 @@ pub fn run() {
             // windows do not receive reliable mouseleave events.
             init_shelf(app.handle());
             spawn_shelf_watcher(app.handle().clone());
-
-            // Selection action bar: show a clickable bar after drag-selecting.
-            if settings.selection_bar_enabled {
-                selection_bar::enable(app.handle());
-            }
 
             Ok(())
         })
@@ -2309,12 +2254,7 @@ pub fn run() {
             set_plain_text_enabled,
             update_selection_shortcut,
             set_selection_enabled,
-            set_selection_bar_enabled,
             open_settings,
-            get_bar_text,
-            resize_for_result,
-            collapse,
-            rewrite_text,
             boyenote::boyenote_status,
             boyenote::boyenote_save_token,
             boyenote::save_to_boyenote,
