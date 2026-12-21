@@ -64,9 +64,14 @@ fn app_installed() -> bool {
     {
         let candidates = [
             format!("/Applications/拨叶笔记.app"),
-            format!("{}/Applications/拨叶笔记.app", std::env::var("HOME").unwrap_or_default()),
+            format!(
+                "{}/Applications/拨叶笔记.app",
+                std::env::var("HOME").unwrap_or_default()
+            ),
         ];
-        candidates.iter().any(|path| std::path::Path::new(path).is_dir())
+        candidates
+            .iter()
+            .any(|path| std::path::Path::new(path).is_dir())
     }
     #[cfg(target_os = "windows")]
     {
@@ -95,7 +100,13 @@ fn launch_app() -> Result<(), String> {
     {
         // Launch via the registered bundle; resolved path is confirmed on device.
         std::process::Command::new("cmd")
-            .args(["/C", "start", "", "explorer.exe", &format!("shell:AppsFolder\\{BUNDLE_ID}")])
+            .args([
+                "/C",
+                "start",
+                "",
+                "explorer.exe",
+                &format!("shell:AppsFolder\\{BUNDLE_ID}"),
+            ])
             .spawn()
             .map_err(|error| format!("无法启动拨叶笔记：{error}"))?;
         Ok(())
@@ -286,12 +297,16 @@ mod tests {
     #[test]
     fn tags_dedupe_and_keep_source() {
         let mut all_tags = vec![SOURCE_TAG.to_string()];
-        for tag in [Some(SOURCE_TAG), Some("工作"), Some(" 工作 "), Some(""), None] {
+        for tag in [
+            Some(SOURCE_TAG),
+            Some("工作"),
+            Some(" 工作 "),
+            Some(""),
+            None,
+        ] {
             if let Some(tag) = tag {
                 let trimmed = tag.trim();
-                if !trimmed.is_empty()
-                    && !all_tags.iter().any(|existing| existing == trimmed)
-                {
+                if !trimmed.is_empty() && !all_tags.iter().any(|existing| existing == trimmed) {
                     all_tags.push(trimmed.to_string());
                 }
             }

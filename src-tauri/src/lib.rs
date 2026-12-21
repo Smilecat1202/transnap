@@ -213,8 +213,7 @@ static ERASER_POINTER_INSIDE: std::sync::atomic::AtomicBool =
 /// Whether a modal OCR/translation/QR panel is showing. The pointer then reads
 /// as a normal arrow rather than the crosshair used for region selection.
 #[cfg(target_os = "macos")]
-static PANEL_MODE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static PANEL_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A full-screen overlay only receives mouse events while it is the key window.
 /// With one overlay per display, moving the pointer to another screen leaves
@@ -521,8 +520,7 @@ fn make_transparent_cursor() -> objc2::rc::Retained<objc2_app_kit::NSCursor> {
     use objc2::AnyThread;
     use objc2_app_kit::{NSCursor, NSImage};
     use objc2_foundation::{NSPoint, NSSize};
-    let transparent_image =
-        NSImage::initWithSize(NSImage::alloc(), NSSize::new(1.0, 1.0));
+    let transparent_image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(1.0, 1.0));
     NSCursor::initWithImage_hotSpot(
         NSCursor::alloc(),
         &transparent_image,
@@ -537,7 +535,7 @@ fn install_capture_focus_monitor(app: &AppHandle) {
         use block2::RcBlock;
         use objc2::rc::Retained;
         use objc2::runtime::AnyObject;
-        use objc2_app_kit::{NSEvent, NSEventMask, NSCursor};
+        use objc2_app_kit::{NSCursor, NSEvent, NSEventMask};
         use std::ptr::NonNull;
 
         remove_capture_focus_monitor_locked();
@@ -612,8 +610,7 @@ fn install_capture_focus_monitor(app: &AppHandle) {
             if event.r#type() == objc2_app_kit::NSEventType::MouseMoved
                 || event.r#type() == objc2_app_kit::NSEventType::LeftMouseDragged
             {
-                let eraser_inside = ERASER_CURSOR_ACTIVE
-                    .load(std::sync::atomic::Ordering::SeqCst)
+                let eraser_inside = ERASER_CURSOR_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
                     && ERASER_POINTER_INSIDE.load(std::sync::atomic::Ordering::SeqCst);
                 if eraser_inside {
                     // Re-apply after WKWebView finishes with this event, since
@@ -621,10 +618,7 @@ fn install_capture_focus_monitor(app: &AppHandle) {
                     // SAFETY: main queue is a valid queue and apply_invisible a
                     // valid Objective-C block; dispatch retains it until run.
                     unsafe {
-                        gcd::dispatch_async(
-                            gcd::main_queue(),
-                            &apply_invisible,
-                        );
+                        gcd::dispatch_async(gcd::main_queue(), &apply_invisible);
                     }
                 } else if PANEL_MODE.load(std::sync::atomic::Ordering::SeqCst) {
                     // A modal result panel is open: show the normal arrow.
@@ -2410,8 +2404,7 @@ fn run_selection_translation(app: AppHandle) {
         };
 
         let mut settings = config::load(&app);
-        settings.provider.api_key =
-            secrets::load_api_key(&app, &settings.provider.provider_id);
+        settings.provider.api_key = secrets::load_api_key(&app, &settings.provider.provider_id);
 
         let client = match reqwest::Client::builder()
             .timeout(Duration::from_secs(30))

@@ -265,8 +265,7 @@ mod macos {
     /// Post a single key event with an explicit modifier flag set.
     fn post_key(virtual_key: u16, key_down: bool, flags: u64) -> Result<(), String> {
         unsafe {
-            let event =
-                CGEventCreateKeyboardEvent(std::ptr::null_mut(), virtual_key, key_down);
+            let event = CGEventCreateKeyboardEvent(std::ptr::null_mut(), virtual_key, key_down);
             if event.is_null() {
                 return Err("无法创建复制按键事件".to_string());
             }
@@ -322,8 +321,7 @@ mod macos {
         let mut selected: Option<String> = None;
         loop {
             if pasteboard.changeCount() != change_count_before
-                && let Some(string) =
-                    pasteboard.stringForType(unsafe { NSPasteboardTypeString })
+                && let Some(string) = pasteboard.stringForType(unsafe { NSPasteboardTypeString })
             {
                 let text = string.to_string();
                 if !text.is_empty() {
@@ -358,7 +356,7 @@ mod windows {
 
     use arboard::Clipboard;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL, VK_C,
+        KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_C, VK_CONTROL,
     };
     use windows::Win32::UI::WindowsAndMessaging::{INPUT, INPUT_0, INPUT_KEYBOARD};
 
@@ -392,7 +390,9 @@ mod windows {
             key_event(VK_CONTROL.0, true),
         ];
         let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
-        (sent == inputs.len() as i32).then_some(()).ok_or_else(|| "合成复制按键失败".to_string())
+        (sent == inputs.len() as i32)
+            .then_some(())
+            .ok_or_else(|| "合成复制按键失败".to_string())
     }
 
     pub fn get_selected_text() -> Result<Option<String>, String> {

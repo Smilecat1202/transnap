@@ -314,9 +314,7 @@ mod tests {
         let client = test_client();
         let settings = AppSettings::default();
         // Blank/whitespace input fails fast without touching the network.
-        assert!(translate_text(&client, "   ", &settings)
-            .await
-            .is_err());
+        assert!(translate_text(&client, "   ", &settings).await.is_err());
     }
 
     use std::io::{Read, Write};
@@ -386,8 +384,6 @@ mod tests {
         let base = spawn_text_mock(body);
         let client = test_client();
         let settings = settings_pointing_at(&base);
-        assert!(translate_text(&client, "Hi", &settings)
-            .await
-            .is_err());
+        assert!(translate_text(&client, "Hi", &settings).await.is_err());
     }
 }

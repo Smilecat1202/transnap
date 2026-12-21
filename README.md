@@ -1,6 +1,6 @@
 # Transnap
 
-**Translate + Snap — press a hotkey, snip any region of your screen, and run AI actions on it: translate the text in place, ask what the image means, annotate it, pin it on top, or drop it onto a screen-edge shelf. Built with Tauri 2 and Rust. Open source under the MIT license.**
+**Translate + Snap — press a hotkey, snip any region of your screen, and run AI actions on it: translate the text in a side-by-side panel, ask what the image means, annotate it, pin it on top, or drop it onto a screen-edge shelf. Built with Tauri 2 and Rust. Open source under the MIT license.**
 
 > Status: v0.1 in active development. No release yet.
 >
@@ -11,9 +11,9 @@
 ## Why Transnap
 
 - **Instant workflow**: global hotkey → region select → OCR → AI, without leaving the current window
-- **In-place translation**: translated text replaces the original over the image, like a camera translator
+- **Fast translation**: native OCR followed by AI translation, with the original text and translation shown side by side in a result panel
 - **Privacy first**: screenshots and OCR stay on your machine; only the extracted text is sent to the AI endpoint you configure
-- **Offline OCR**: native OS engines (Vision on macOS, Windows.Media.Ocr on Windows) — free, no in-app model
+- **Offline OCR**: the native Vision engine on macOS — free, no in-app model to download
 - **Bring your own model**: speaks the OpenAI-compatible API, so it works with OpenAI, compatible gateways, and local Ollama
 - **Lightweight**: a small Tauri bundle instead of a heavy Electron app
 
@@ -24,13 +24,13 @@
 - Snipaste-style automatic window detection: the window under the cursor is selected until you drag a free region (Tab to toggle)
 - Pixel magnifier at the cursor, colour picker and distance ruler, with keyboard nudging and eight-way selection handles
 - Native OCR for Chinese and English, with per-word bounding boxes
-- AI translation with a processing indicator and real progress; result overlaid in place
-- Result panel: side-by-side view, copy, re-translate, switch target language
+- AI translation with a processing indicator and real progress; results shown in a side-by-side panel with copy and target-language switching
 - Screen pin: keep a capture always on top, with zoom, rotation, flip, opacity, click-through and drag; pins persist across restarts, can be saved to files, and shown or hidden all at once
 - Turn clipboard text or images directly into a pin without taking a new screenshot first
 - In-place annotation: rectangle, ellipse, arrow, pencil, highlight, mosaic, number badges and text, with undo/redo and a colour palette
 - AI explain & follow-up: multimodal explanation of the whole screenshot, streamed, with multi-turn chat
 - Screen-edge shelf: captures and clips stack as cards, click to copy, double-click to remove, star to keep
+- Optional Boyenote integration: when the Boyenote note app is installed and paired, send a capture to it directly from the capture toolbar; the entry stays hidden until a compatible app is detected
 - Clipboard history (off by default): watch text and images, with a built-in ignore list for password apps
 - History search across text and image OCR, filtered by type
 - Plain-text paste (⌘⌥V / Ctrl+Alt+V): strip rich formatting and paste clean text in one keystroke, with a toggle and custom shortcut
@@ -47,15 +47,18 @@
 
 ## Platforms
 
-- macOS (Apple Silicon & Intel)
-- Windows 10 / 11
+- macOS (Apple Silicon & Intel) — fully supported; the first public release is macOS-only
+- Windows — experimental and not yet verified on real devices; no Windows build is published
+- Linux — planned after the first stable release
 
-Linux support is planned after v0.1.
+## Installing on macOS
+
+The first releases are not signed or notarized, so Gatekeeper may block the app on first launch. To open it, right-click the app, choose **Open**, and confirm; or go to **System Settings → Privacy & Security** and click **Open Anyway**. The screen-capture feature additionally needs Screen Recording permission, granted in the same privacy settings.
 
 ## Permissions
 
 - **macOS**: Screen Recording permission is required to capture the screen; grant it in System Settings → Privacy & Security when first prompted.
-- The API key is stored in the OS keychain / credential manager, never in plain settings.
+- The API key is stored in an encrypted local vault (AES-256-GCM, file permission 0600), never in plain settings.
 
 ## Development
 
@@ -78,11 +81,12 @@ cargo fmt             # format Rust code
 ## Roadmap
 
 - [x] M0: scaffold, global shortcut, full-screen capture
-- [x] M1: region overlay + native OCR (macOS & Windows)
-- [x] M2: OpenAI-compatible translation, in-place overlay, result panel
+- [x] M1: region overlay + native OCR on macOS
+- [x] M2: OpenAI-compatible translation with a side-by-side result panel
 - [x] M3: settings, secure key storage, tray, pin, annotation, shelf, clipboard history, AI explain
-- [x] CI on macOS and Windows, release workflow and issue templates
-- [ ] M4: signed installers and the first public GitHub release
+- [x] CI on macOS, release workflow and issue templates
+- [ ] M4: the first public GitHub release (macOS), followed by signed and notarized installers
+- [ ] M5: verified Windows support
 
 ## License
 

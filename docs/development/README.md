@@ -82,7 +82,7 @@ Rust 核心（纯逻辑可单测：抓帧、OCR、配置、存储、剪贴板、
 | `pin.rs` | 贴图钉屏 |
 | `qr.rs` `batch.rs` | 二维码、图片批处理 |
 | `hashing.rs` | 文件流式哈希（MD5/SHA-1/SHA-256/SHA-512） |
-| `secrets.rs` | API Key 存系统凭据库，不落地明文 |
+| `secrets.rs` | API Key 经本地加密保险库保存（AES-256-GCM），不落地明文 |
 | `tray.rs` | 系统托盘与主窗调度 |
 
 ## 6. 本地开发命令
