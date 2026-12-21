@@ -213,7 +213,9 @@ impl Default for AppSettings {
             // reopen-tab shortcut and the other capture accelerators.
             selection_shortcut: "CommandOrControl+Alt+T".to_string(),
             selection_enabled: true,
-            selection_bar_enabled: true,
+            // Off by default: an auto-pop bar can collide with other floating
+            // utilities (PopClip, input methods). Users opt in via Settings.
+            selection_bar_enabled: false,
             // Off by default: recording clipboard history is opt-in for privacy.
             clipboard_watch_enabled: false,
             target_language: "zh-Hans".to_string(),

@@ -1016,6 +1016,9 @@ export default function SettingsPage() {
                             ariaLabel="选中文字后显示工具条"
                           />
                         </div>
+                        <p className="field-hint">
+                          选中文字后在选中处弹出工具条，可直接翻译、复制、搜索或 AI 处理。若已使用 PopClip 等同类工具，建议保持关闭，避免浮层重叠。
+                        </p>
                       </div>
                     </section>
                   </div>
