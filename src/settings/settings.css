@@ -1431,20 +1431,21 @@ textarea:focus-visible,
   margin-top: 14px;
 }
 
-.bn-status-row {
+.bn-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
+}
+
+.bn-pair-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
   background: var(--menu-input-bg);
   border: 1px solid var(--card-border);
   border-radius: var(--radius-control);
-}
-
-.bn-status-label {
-  font-size: 13px;
-  font-weight: 600;
 }
 
 .bn-badge {
