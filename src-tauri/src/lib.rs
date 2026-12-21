@@ -1231,6 +1231,10 @@ fn point_in_frame(x: f64, y: f64, frame: (f64, f64, f64, f64)) -> bool {
 /// One global-cursor hit-test pass. Expands the panel when the cursor enters the
 /// edge handle, and collapses it the moment the cursor leaves the card column.
 fn shelf_poll_step(app: &AppHandle) {
+    // Shelf switched off: no resident windows exist, so hit-testing is pointless.
+    if !config::load(app).shelf_enabled {
+        return;
+    }
     // G59: while a capture overlay is active, leave the shelf exactly as it is.
     // The full-screen overlay temporarily owns the pointer; treating that as a
     // "leave" would collapse a shelf the user had open before capturing.
@@ -1307,8 +1311,12 @@ fn spawn_shelf_watcher(app: AppHandle) {
 }
 
 /// Create the resident shelf windows at launch: the visible edge handle plus
-/// the hidden, click-through panel. Idempotent.
+/// the hidden, click-through panel. Idempotent. When the user has switched the
+/// shelf off, nothing is created.
 pub(crate) fn init_shelf(app: &AppHandle) {
+    if !config::load(app).shelf_enabled {
+        return;
+    }
     create_edge_window(app);
     create_shelf_window(app);
 }
@@ -1461,6 +1469,31 @@ fn create_shelf_window(app: &AppHandle) {
 #[tauri::command]
 fn get_settings(app: AppHandle) -> config::AppSettings {
     config::load(&app)
+}
+
+/// Turn the resident shelf on or off. Persists the preference and creates or
+/// removes the edge handle and panel windows on the main thread.
+#[tauri::command]
+fn set_shelf_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut settings = config::load(&app);
+    settings.shelf_enabled = enabled;
+    config::save(&app, &settings)?;
+
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if enabled {
+            create_edge_window(&handle);
+            create_shelf_window(&handle);
+        } else {
+            if let Some(panel) = handle.get_webview_window("shelf") {
+                let _ = panel.close();
+            }
+            if let Some(edge) = handle.get_webview_window("edge") {
+                let _ = edge.close();
+            }
+        }
+    })
+    .map_err(|error| error.to_string())
 }
 
 /// Persist the application settings.
@@ -2214,6 +2247,7 @@ pub fn run() {
             translate_capture,
             translate_text,
             get_settings,
+            set_shelf_enabled,
             save_settings,
             get_storage_paths,
             open_directory,
@@ -2265,6 +2299,7 @@ pub fn run() {
             open_settings,
             boyenote::boyenote_status,
             boyenote::boyenote_save_token,
+            boyenote::boyenote_folders,
             boyenote::save_to_boyenote,
             generate_qr,
             decode_qr,

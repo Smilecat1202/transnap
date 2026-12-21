@@ -910,6 +910,11 @@ textarea:focus-visible,
   margin-top: 8px;
 }
 
+.edge-block.is-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
 .edge-label {
   display: block;
   margin-bottom: 6px;
@@ -1481,6 +1486,45 @@ textarea:focus-visible,
   to {
     transform: rotate(360deg);
   }
+}
+
+.bn-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle, rgba(120, 120, 128, 0.18));
+}
+
+.bn-target-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary, #64748b);
+  white-space: nowrap;
+}
+
+.bn-target-select {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 13px;
+  color: var(--text-primary, #0f172a);
+  background: var(--menu-input-bg, #fff);
+  border: 1px solid var(--border-subtle, rgba(120, 120, 128, 0.24));
+  border-radius: 8px;
+  outline: none;
+  cursor: pointer;
+}
+
+.bn-target-select:focus {
+  border-color: var(--accent, #6366f1);
+}
+
+.bn-target-select:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .bn-pair-panel {

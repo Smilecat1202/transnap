@@ -178,6 +178,13 @@ pub struct AppSettings {
     pub last_annotation_tool: String,
     /// Whether the last annotation tool should be restored on the next capture.
     pub remember_annotation_tool: bool,
+    /// Whether the shelf edge handle is enabled. Defaults to true so the
+    /// out-of-the-box experience keeps working; users who do not want it can
+    /// turn it off.
+    pub shelf_enabled: bool,
+    /// Target Boyenote folder id for clips ("root" or a vault-relative path).
+    /// None falls back to Boyenote's default destination (vault root).
+    pub boyenote_target_folder: Option<String>,
 }
 
 impl AppSettings {
@@ -230,6 +237,8 @@ impl Default for AppSettings {
             capture_keep_shadow: true,
             last_annotation_tool: "rect".to_string(),
             remember_annotation_tool: false,
+            shelf_enabled: true,
+            boyenote_target_folder: None,
         }
     }
 }

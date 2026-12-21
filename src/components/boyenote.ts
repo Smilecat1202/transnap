@@ -21,8 +21,27 @@ export interface BoyenotePayload {
 
 export const BOYENOTE_SITE = "https://boyenote.com";
 
+/// One selectable folder in the open Boyenote vault.
+export interface BoyenoteFolder {
+  id: string;
+  name: string;
+  path: string;
+  parentId: string | null;
+  noteCount: number;
+}
+
+/// Folders payload returned by the backend (includes the vault metadata).
+export interface BoyenoteFoldersResult {
+  vaultName: string;
+  folders: BoyenoteFolder[];
+}
+
 export async function fetchBoyenoteStatus(): Promise<BoyenoteStatus> {
   return invoke<BoyenoteStatus>("boyenote_status");
+}
+
+export async function fetchBoyenoteFolders(): Promise<BoyenoteFoldersResult> {
+  return invoke<BoyenoteFoldersResult>("boyenote_folders");
 }
 
 export async function saveToBoyenote(payload: BoyenotePayload): Promise<unknown> {

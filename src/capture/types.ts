@@ -41,6 +41,8 @@ export interface AppSettings {
   captureKeepShadow: boolean;
   lastAnnotationTool: string;
   rememberAnnotationTool: boolean;
+  shelfEnabled: boolean;
+  boyenoteTargetFolder: string | null;
 }
 
 export interface OcrBlock {

@@ -4,9 +4,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { toast } from "./toast";
 import {
   BOYENOTE_SITE,
+  type BoyenoteFolder,
   type BoyenoteStatus,
+  fetchBoyenoteFolders,
   fetchBoyenoteStatus,
 } from "./boyenote";
+import type { AppSettings } from "../capture/types";
 
 /// Settings card that reports Boyenote state and manages the one-time Bearer
 /// token pairing. The token entry stays collapsed until the user starts pairing.
@@ -16,6 +19,9 @@ export default function BoyenoteIntegration() {
   const [saving, setSaving] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [folders, setFolders] = useState<BoyenoteFolder[]>([]);
+  const [targetFolder, setTargetFolder] = useState("root");
+  const [foldersLoading, setFoldersLoading] = useState(false);
 
   const refresh = useCallback(() => {
     setChecking(true);
@@ -47,6 +53,40 @@ export default function BoyenoteIntegration() {
   const paired = status?.paired === true;
   const running = status?.running === true;
   const installed = status?.installed === true;
+
+  // Load the vault folder list and the saved destination once paired and running.
+  useEffect(() => {
+    if (!paired || !running) {
+      setFolders([]);
+      return;
+    }
+    setFoldersLoading(true);
+    Promise.all([
+      fetchBoyenoteFolders(),
+      invoke<AppSettings>("get_settings"),
+    ])
+      .then(([result, settings]) => {
+        setFolders(result.folders);
+        setTargetFolder(settings.boyenoteTargetFolder || "root");
+      })
+      .catch((reason) => toast.error(String(reason)))
+      .finally(() => setFoldersLoading(false));
+  }, [paired, running]);
+
+  const handleTargetChange = async (id: string) => {
+    setTargetFolder(id);
+    try {
+      const settings = await invoke<AppSettings>("get_settings");
+      const updated: AppSettings = {
+        ...settings,
+        boyenoteTargetFolder: id === "root" ? null : id,
+      };
+      await invoke("save_settings", { settings: updated });
+      toast.success("已更新保存位置");
+    } catch (reason) {
+      toast.error(String(reason));
+    }
+  };
 
   return (
     <section className="form-card">
@@ -116,6 +156,27 @@ export default function BoyenoteIntegration() {
             )}
           </div>
         </div>
+
+        {paired && (
+          <div className="bn-target-row">
+            <label htmlFor="bn-target" className="bn-target-label">
+              保存位置
+            </label>
+            <select
+              id="bn-target"
+              className="bn-target-select"
+              value={targetFolder}
+              disabled={foldersLoading}
+              onChange={(event) => void handleTargetChange(event.target.value)}
+            >
+              {folders.map((folder) => (
+                <option key={folder.id} value={folder.id}>
+                  {folder.id === "root" ? "根目录" : folder.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {pairing && installed && !paired && (
           <div className="bn-pair-panel">

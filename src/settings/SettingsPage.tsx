@@ -769,6 +769,14 @@ export default function SettingsPage() {
     [patch, settings],
   );
 
+  // Master switch for the resident shelf. The backend creates or removes the
+  // edge/panel windows and persists the preference.
+  const toggleShelfEnabled = (value: boolean) => {
+    invoke("set_shelf_enabled", { enabled: value })
+      .then(() => patch({ shelfEnabled: value }))
+      .catch((error) => toast.error(`设置失败：${String(error)}`));
+  };
+
   const ignoredApps = settings?.ignoredApps ?? [];
   const availableApps = sourceApps.filter(
     (name) =>
@@ -1199,7 +1207,20 @@ export default function SettingsPage() {
                     右边缘的置物架入口，鼠标移到条上才展开；热区与条等长等宽
                   </p>
 
-                  <div className="edge-block">
+                  <div className="setting-row">
+                    <span className="setting-label">启用置物架</span>
+                    <Switch
+                      checked={settings?.shelfEnabled !== false}
+                      onChange={toggleShelfEnabled}
+                      ariaLabel="启用置物架"
+                    />
+                  </div>
+
+                  <div
+                    className={`edge-block${
+                      settings?.shelfEnabled === false ? " is-disabled" : ""
+                    }`}
+                  >
                     <span className="edge-label">垂直位置</span>
                     <div className="range-row">
                       <input

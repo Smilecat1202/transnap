@@ -43,6 +43,8 @@ struct ClipRequest {
     site_name: String,
     tags: Vec<String>,
     markdown: String,
+    #[serde(rename = "targetFolder", skip_serializing_if = "Option::is_none")]
+    target_folder: Option<String>,
     images: Vec<ClipImage>,
 }
 
@@ -176,6 +178,22 @@ fn content_type_for(file_name: &str) -> &'static str {
     }
 }
 
+/// Ensure the body carries one `clip-img:N` token per image so Boyenote can
+/// swap in the saved image link. Tokens already present are left untouched, and
+/// a non-empty body is separated from the tokens with a blank line.
+fn ensure_image_tokens(mut markdown: String, image_count: usize) -> String {
+    for index in 0..image_count {
+        let token = format!("clip-img:{index:04}");
+        if !markdown.contains(&token) {
+            if !markdown.trim().is_empty() {
+                markdown.push_str("\n\n");
+            }
+            markdown.push_str(&token);
+        }
+    }
+    markdown
+}
+
 /// Snapshot of the integration state for the UI.
 #[tauri::command]
 pub async fn boyenote_status(app: AppHandle) -> serde_json::Value {
@@ -194,6 +212,37 @@ pub async fn boyenote_status(app: AppHandle) -> serde_json::Value {
 #[tauri::command]
 pub fn boyenote_save_token(app: AppHandle, token: String) -> Result<(), String> {
     crate::secrets::save_api_key(&app, TOKEN_VAULT_KEY, token.trim())
+}
+
+/// List the folders in the currently open Boyenote vault so the user can pick
+/// a clip destination. Requires a running, paired Boyenote.
+#[tauri::command]
+pub async fn boyenote_folders(app: AppHandle) -> Result<serde_json::Value, String> {
+    let port = ensure_port().await?;
+    let token = load_token(&app);
+    if token.is_empty() {
+        return Err("尚未配对拨叶笔记，请先在设置中粘贴令牌".to_string());
+    }
+    let client = build_client(15)?;
+    let response = client
+        .get(format!("http://127.0.0.1:{port}/folders"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|error| format!("获取文件夹失败：{error}"))?;
+    let status = response.status();
+    let payload: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| format!("解析拨叶响应失败：{error}"))?;
+    if !status.is_success() || payload.get("ok").and_then(|value| value.as_bool()) != Some(true) {
+        let message = payload
+            .get("error")
+            .and_then(|value| value.as_str())
+            .unwrap_or("获取文件夹失败");
+        return Err(message.to_string());
+    }
+    Ok(payload)
 }
 
 /// Save a Transnap result as a Boyenote note.
@@ -248,11 +297,21 @@ pub async fn save_to_boyenote(
         }
     }
 
+    // Boyenote swaps each `clip-img:N` token in the body for the saved image
+    // link. The frontend does not emit these tokens, so ensure one per image;
+    // otherwise the picture is stored under `_assets` but never referenced and
+    // the note shows text only.
+    let markdown = ensure_image_tokens(markdown, images.len());
+
+    let settings = crate::config::load(&app);
+    let target_folder = settings.boyenote_target_folder.clone();
+
     let body = ClipRequest {
         title: title.trim().to_string(),
         site_name: "Transnap".to_string(),
         tags: all_tags,
         markdown,
+        target_folder,
         images,
     };
 
@@ -292,6 +351,26 @@ mod tests {
         assert_eq!(content_type_for("shot.webp"), "image/webp");
         assert_eq!(content_type_for("shot.gif"), "image/gif");
         assert_eq!(content_type_for("unknown"), "image/png");
+    }
+
+    #[test]
+    fn image_tokens_appended_for_each_image() {
+        // One image, non-empty body: token is separated by a blank line.
+        assert_eq!(
+            ensure_image_tokens("正文".to_string(), 1),
+            "正文\n\nclip-img:0000"
+        );
+        // Two images get zero-padded sequential tokens.
+        assert_eq!(
+            ensure_image_tokens(String::new(), 2),
+            "clip-img:0000\n\nclip-img:0001"
+        );
+    }
+
+    #[test]
+    fn existing_image_token_is_not_duplicated() {
+        let body = "正文\n\nclip-img:0000".to_string();
+        assert_eq!(ensure_image_tokens(body.clone(), 1), body);
     }
 
     #[test]
