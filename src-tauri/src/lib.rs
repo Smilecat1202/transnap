@@ -210,6 +210,12 @@ static ERASER_CURSOR_ACTIVE: std::sync::atomic::AtomicBool =
 static ERASER_POINTER_INSIDE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Whether a modal OCR/translation/QR panel is showing. The pointer then reads
+/// as a normal arrow rather than the crosshair used for region selection.
+#[cfg(target_os = "macos")]
+static PANEL_MODE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// A full-screen overlay only receives mouse events while it is the key window.
 /// With one overlay per display, moving the pointer to another screen leaves
 /// that window non-key and it gets no move/hover events, so the crosshair and
@@ -620,6 +626,9 @@ fn install_capture_focus_monitor(app: &AppHandle) {
                             &apply_invisible,
                         );
                     }
+                } else if PANEL_MODE.load(std::sync::atomic::Ordering::SeqCst) {
+                    // A modal result panel is open: show the normal arrow.
+                    NSCursor::arrowCursor().set();
                 } else {
                     NSCursor::crosshairCursor().set();
                 }
@@ -705,11 +714,31 @@ fn set_eraser_cursor(app: AppHandle, active: bool, inside: bool) {
     });
 }
 
+/// Toggle the crosshair/arrow pointer when a modal OCR/translation panel opens
+/// or closes. Runs on the main thread because it touches NSCursor.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn set_panel_cursor(app: AppHandle, active: bool) {
+    PANEL_MODE.store(active, std::sync::atomic::Ordering::SeqCst);
+    let _ = app.run_on_main_thread(move || {
+        if active {
+            objc2_app_kit::NSCursor::arrowCursor().set();
+        } else {
+            objc2_app_kit::NSCursor::crosshairCursor().set();
+        }
+    });
+}
+
 /// Non-macOS stub: cursor hiding is handled by the platform's own CSS/cursor
 /// path, so this command is a no-op elsewhere.
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
 fn set_eraser_cursor(_active: bool, _inside: bool) {}
+
+/// Non-macOS stub: panel cursor is handled by the CSS cursor path.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn set_panel_cursor(_active: bool) {}
 
 /// Default directory for quick saves: `<Pictures>/Transnap`, created on demand.
 fn quick_save_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -2256,7 +2285,8 @@ pub fn run() {
             set_native_theme,
             open_tool,
             update_shelf_edge,
-            set_eraser_cursor
+            set_eraser_cursor,
+            set_panel_cursor
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -2820,6 +2850,7 @@ pub(crate) fn dismiss_capture(app: &AppHandle) {
         // was active on exit.
         ERASER_CURSOR_ACTIVE.swap(false, std::sync::atomic::Ordering::SeqCst);
         ERASER_POINTER_INSIDE.swap(false, std::sync::atomic::Ordering::SeqCst);
+        PANEL_MODE.swap(false, std::sync::atomic::Ordering::SeqCst);
         let _ = app.run_on_main_thread(|| {
             objc2_app_kit::NSCursor::crosshairCursor().set();
         });

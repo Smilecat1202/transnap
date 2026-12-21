@@ -1714,6 +1714,14 @@ export default function CaptureOverlay() {
     }
   }, [phase, handleCopy, handleSave, handlePin]);
 
+  // Keep the native NSCursor in sync: modal result panels show the normal arrow,
+  // region selection keeps the crosshair.
+  useEffect(() => {
+    invoke("set_panel_cursor", { active: PANEL_PHASES.has(phase) }).catch(
+      () => undefined,
+    );
+  }, [phase]);
+
   // Extract text from the current selection using native on-device OCR.
   const handleExtractText = useCallback(async () => {
     if (!pngBytes.current) return;
@@ -1858,7 +1866,9 @@ export default function CaptureOverlay() {
         cursor:
           phase === "picking" || phase === "measuring"
             ? "crosshair"
-            : hoverCursor,
+            : PANEL_PHASES.has(phase)
+              ? "default"
+              : hoverCursor,
       }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
