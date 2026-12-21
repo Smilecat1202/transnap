@@ -58,10 +58,10 @@ export default function BoyenoteIntegration() {
           {!running ? (
             <button
               type="button"
-              className="bn-pair-btn ghost"
+              className="bn-download-link"
               onClick={() => void openUrl(BOYENOTE_SITE)}
             >
-              去下载
+              去下载拨叶笔记
             </button>
           ) : paired ? (
             <button

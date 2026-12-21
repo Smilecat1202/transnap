@@ -1519,3 +1519,18 @@ textarea:focus-visible,
   background: var(--menu-input-bg);
   border: 1px solid var(--card-border);
 }
+
+.bn-download-link {
+  flex: none;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tn-accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.bn-download-link:hover {
+  text-decoration: underline;
+}
