@@ -14,6 +14,11 @@ import "./index.css";
 
 initTheme();
 
+// Tag the root so platform-specific CSS can switch Windows to opaque surfaces.
+if (navigator.userAgent.includes("Windows")) {
+  document.documentElement.classList.add("os-windows");
+}
+
 const hash = window.location.hash;
 const isCaptureWindow = hash.startsWith("#/capture");
 const isPinWindow = hash.startsWith("#/pin");

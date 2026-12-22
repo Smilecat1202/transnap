@@ -2543,11 +2543,13 @@ fn handle_shortcut(
 fn apply_glass(
     builder: WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
 ) -> WebviewWindowBuilder<'_, tauri::Wry, AppHandle> {
-    let builder = builder.transparent(true);
     #[cfg(target_os = "macos")]
     {
         use tauri::{LogicalPosition, TitleBarStyle};
+        // Transparency and the overlay title bar are macOS-only. Windows keeps
+        // an opaque window with its native title bar.
         builder
+            .transparent(true)
             .title_bar_style(TitleBarStyle::Overlay)
             .hidden_title(true)
             .traffic_light_position(LogicalPosition::new(20.0, 22.0))
@@ -2577,13 +2579,9 @@ pub(crate) fn apply_window_material(window: &tauri::WebviewWindow) {
             eprintln!("[transnap] failed to apply vibrancy: {error}");
         }
     }
-    #[cfg(target_os = "windows")]
-    {
-        use window_vibrancy::apply_acrylic;
-        if let Err(error) = apply_acrylic(window, Some((255, 255, 255, 80))) {
-            eprintln!("[transnap] failed to apply acrylic: {error}");
-        }
-    }
+    // Windows and other platforms use an opaque window with a CSS solid
+    // background; no native blur material is applied (acrylic washed out the
+    // text and fell back to white whenever the window lost focus).
 }
 
 /// Set the native window appearance so the system material matches the in-page

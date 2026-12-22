@@ -923,6 +923,7 @@ export default function SettingsPage() {
 
                     <BoyenoteIntegration />
 
+                    {!IS_WINDOWS && (
                     <section className="form-card">
                       <h2>权限状态</h2>
                       <p className="card-desc">
@@ -956,6 +957,7 @@ export default function SettingsPage() {
                         </div>
                       </div>
                     </section>
+                    )}
                   </div>
                 )}
 

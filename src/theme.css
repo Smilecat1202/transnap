@@ -118,3 +118,45 @@ html,
 body {
   background: transparent;
 }
+
+/* ============================================================
+   Windows: opaque solid surfaces. The vibrancy glass is macOS-only;
+   a transparent/acrylic window washes out the text and falls back to
+   white whenever the window loses focus.
+   ============================================================ */
+html.os-windows {
+  --radius-window: 0px;
+  --win-window-bg: #f3f4f7;
+  --glass-bg: #f3f4f7;
+  --content-bg: #ffffff;
+  --card-bg: #ffffff;
+  --card-border: #e4e7ec;
+  --control-bg: #ffffff;
+  --control-border: #e4e7ec;
+  --nav-separator: #e6e8ed;
+  --titlebar-bg: #f3f4f7;
+}
+
+html.os-windows[data-theme="dark"] {
+  --win-window-bg: #1d1f26;
+  --glass-bg: #1d1f26;
+  --content-bg: #262932;
+  --card-bg: #2b2e39;
+  --card-border: #353947;
+  --control-bg: #2b2e39;
+  --control-border: #353947;
+  --nav-separator: #333744;
+  --titlebar-bg: #1d1f26;
+}
+
+html.os-windows,
+html.os-windows body {
+  background: var(--win-window-bg);
+}
+
+/* Square off the glass pane and fill it with the solid window colour so no
+   white ring shows around the rounded transparent corners. */
+html.os-windows .glass-window {
+  background: var(--glass-bg);
+  border: none;
+}

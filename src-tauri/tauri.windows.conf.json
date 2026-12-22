@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "title": "Transnap",
+        "width": 860,
+        "height": 620,
+        "minWidth": 760,
+        "minHeight": 560,
+        "transparent": false
+      }
+    ]
+  }
+}

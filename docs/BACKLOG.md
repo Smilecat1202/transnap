@@ -247,6 +247,9 @@
 | G97 | 截图按键蜂鸣与 toast 排版修复 | ✅ **已完成（2026-12）** | P2 | 截图阶段未处理按键不再触发系统蜂鸣；toast 统一单行、尺寸一致 |
 | G98 | OCR 结果面板加保存到拨叶按钮 | ✅ **已完成（2026-12）** | P1 | 复用 `BoyenoteButton` 的 `pairedOnly` 模式，仅安装并配对时渲染、未配置不显示；识别文本作为纯文本笔记保存，标题取首行。改动在 `CaptureOverlay.tsx` OCR 面板操作区 |
 | G99 | Windows 隐藏网页内重复标题栏 | ✅ **已完成（2026-12）** | P1 | `titleBarStyle: Overlay` 是 macOS 专属，Windows 原生标题栏仍在，网页内 `.app-titlebar` 重复显示。新增 `IS_WINDOWS` 判断，Windows 下不渲染该 header，只保留系统标题栏；保存失败仍有 toast。改动在 `SettingsPage.tsx` |
+| G100 | Windows 窗口不透明化 | ✅ **已完成（2026-12）** | P1 | 透明窗口 + `apply_acrylic`（alpha 80）在 Windows 透壁纸、文字发虚、失焦退化变白、圆角露白边。新增 `tauri.windows.conf.json` 主窗口 `transparent:false`；`apply_glass` 透明仅 mac；`apply_window_material` 移除 acrylic；`main.tsx` 加 `os-windows` class，`theme.css` 覆盖实色背景与方角。截图全屏 canvas 不透明铺满，流程不受影响 |
+| G101 | Windows 隐藏屏幕录制权限项 | ✅ **已完成（2026-12）** | P1 | 非 mac 平台 `screen_capture_access_granted` 恒返回 true，导致新装显示「已授权」。Windows 无该权限概念，设置页用 `IS_WINDOWS` 隐藏整个权限卡片 |
+| G102 | Windows 全局快捷键 Alt+W 不生效 | 🔄 **排查中（2026-12）** | P1 | 已验证 `Alt+KeyW` 能被 tauri 正确解析（mods=ALT,key=KeyW），`Super+KeyW` 也可解析。待真机日志区分是 RegisterHotKey 注册失败还是 start_capture 抓帧/窗口显示问题。Win 键被录制器映射成 CommandOrControl（Windows 上即 Ctrl），需平台判断改 Super；但 Win+W 是 Win11 系统热键会冲突 |
 
 ---
 
