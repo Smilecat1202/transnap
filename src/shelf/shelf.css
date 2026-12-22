@@ -70,7 +70,9 @@
 .shelf-header {
   display: flex;
   align-items: center;
-  padding: 14px 14px 6px;
+  /* Extra top clearance so the controls clear the macOS menu bar (the shelf
+     window starts at the very top of the screen with no title bar). */
+  padding: 26px 14px 6px;
   flex-shrink: 0;
 }
 
@@ -121,30 +123,31 @@
   color: var(--tn-text);
 }
 
-/* Search entry: small icon button matching the close control. */
+/* Search entry: sits beside the recent/favorite segmented control and shares
+   its height and surface treatment. */
 .shelf-search-btn {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 34px;
+  height: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
+  border: 1px solid var(--shelf-border);
+  border-radius: 10px;
+  background: var(--shelf-surface);
   color: var(--tn-muted);
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
 .shelf-search-btn svg {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
 }
 
 .shelf-search-btn:hover {
-  background: var(--shelf-surface);
   color: var(--tn-text);
+  border-color: color-mix(in srgb, var(--tn-accent) 55%, transparent);
 }
 
 /* Search input fills the header while search mode is active. */
@@ -167,10 +170,23 @@
 
 /* ---------- View filter (segmented) ---------- */
 
+/* Row holding the recent/favorite segmented control together with the search
+   entry button, so search sits right beside the two tabs instead of up in the
+   window's top corner. */
+.shelf-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 14px 12px;
+  flex-shrink: 0;
+}
+
 .shelf-filters {
   display: flex;
   gap: 4px;
-  margin: 2px 14px 12px;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   padding: 3px;
   border-radius: 10px;
   background: var(--shelf-surface);

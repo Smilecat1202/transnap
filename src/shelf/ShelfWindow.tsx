@@ -581,24 +581,6 @@ export default function ShelfWindow() {
           <header className="shelf-header">
             <button
               type="button"
-              className="shelf-search-btn"
-              aria-label="搜索剪贴板"
-              onClick={() => setSearching(true)}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="11" cy="11" r="7" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-            </button>
-            <button
-              type="button"
               className="shelf-clear"
               onClick={clearShelf}
             >
@@ -637,18 +619,38 @@ export default function ShelfWindow() {
         )}
 
         {!searching && (
-          <div className="shelf-filters" role="tablist" aria-label="内容视图">
-            {FILTERS.map((entry) => (
-              <button
-                key={entry.key}
-                role="tab"
-                aria-selected={filter === entry.key}
-                className={filter === entry.key ? "active" : ""}
-                onClick={() => setFilter(entry.key)}
+          <div className="shelf-filter-row">
+            <div className="shelf-filters" role="tablist" aria-label="内容视图">
+              {FILTERS.map((entry) => (
+                <button
+                  key={entry.key}
+                  role="tab"
+                  aria-selected={filter === entry.key}
+                  className={filter === entry.key ? "active" : ""}
+                  onClick={() => setFilter(entry.key)}
+                >
+                  {entry.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="shelf-search-btn"
+              aria-label="搜索剪贴板"
+              onClick={() => setSearching(true)}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
               >
-                {entry.label}
-              </button>
-            ))}
+                <circle cx="11" cy="11" r="7" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+            </button>
           </div>
         )}
 
