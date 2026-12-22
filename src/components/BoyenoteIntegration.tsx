@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "./toast";
@@ -43,6 +44,7 @@ export default function BoyenoteIntegration() {
   const [folders, setFolders] = useState<BoyenoteFolder[]>([]);
   const [targetFolder, setTargetFolder] = useState("root");
   const [foldersLoading, setFoldersLoading] = useState(false);
+  const [foldersError, setFoldersError] = useState("");
   const [showInfo, setShowInfo] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -58,8 +60,10 @@ export default function BoyenoteIntegration() {
       ]);
       setFolders(result.folders);
       setTargetFolder(settings.boyenoteTargetFolder || "root");
-    } catch {
+      setFoldersError("");
+    } catch (reason) {
       // Not paired yet or the app was still starting; leave the list empty.
+      setFoldersError(String(reason));
     } finally {
       setFoldersLoading(false);
     }
@@ -199,6 +203,7 @@ export default function BoyenoteIntegration() {
     });
 
   return (
+    <>
     <section className="form-card">
       <div className="bn-title-row">
         <h2>拨叶笔记集成</h2>
@@ -332,8 +337,10 @@ export default function BoyenoteIntegration() {
           </div>
         )}
       </div>
+    </section>
 
-      {showInfo && (
+    {showInfo &&
+      createPortal(
         <div className="bn-modal-mask" onClick={() => setShowInfo(false)}>
           <div className="bn-modal" onClick={(event) => event.stopPropagation()}>
             <h3>什么是拨叶笔记</h3>
@@ -350,10 +357,12 @@ export default function BoyenoteIntegration() {
               知道了
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {showFolderPicker && (
+    {showFolderPicker &&
+      createPortal(
         <div
           className="bn-modal-mask"
           onClick={() => setShowFolderPicker(false)}
@@ -366,13 +375,16 @@ export default function BoyenoteIntegration() {
             <div className="bn-folder-tree">
               {foldersLoading ? (
                 <span className="bn-tree-loading">加载中…</span>
+              ) : foldersError ? (
+                <span className="bn-tree-loading">加载失败：{foldersError}</span>
               ) : (
                 renderTree(tree, 0)
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
-    </section>
-  );
+  </>
+);
 }

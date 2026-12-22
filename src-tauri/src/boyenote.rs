@@ -130,6 +130,24 @@ async fn ping_port(port: u16) -> bool {
     )
 }
 
+/// Check whether the pairing token is accepted on a port that is already
+/// known to be listening.
+///
+/// - `Some(true)`: the token authenticates (any status other than 401,
+///   including 409 "vault not open", which still proves the token is valid).
+/// - `Some(false)`: the service rejected the token (401).
+/// - `None`: the request could not be completed at all.
+async fn token_accepted(port: u16, token: &str) -> Option<bool> {
+    let client = build_client(3).ok()?;
+    let response = client
+        .get(format!("http://127.0.0.1:{port}/folders"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .ok()?;
+    Some(response.status() != reqwest::StatusCode::UNAUTHORIZED)
+}
+
 /// Find the port Boyenote's clipper service is listening on, if any.
 async fn find_port() -> Option<u16> {
     for port in PORT_START..=PORT_END {
@@ -140,11 +158,28 @@ async fn find_port() -> Option<u16> {
     None
 }
 
-/// Resolve a usable clipper port, launching Boyenote and waiting for it when it
-/// is not already running.
-async fn ensure_port() -> Result<u16, String> {
-    if let Some(port) = find_port().await {
+/// Find the first listening port whose pairing token is accepted. When several
+/// Boyenote instances run at once (e.g. release and dev), this skips the ones
+/// that reject the token instead of blindly trusting the lowest port number.
+async fn find_authorized_port(token: &str) -> Option<u16> {
+    for port in PORT_START..=PORT_END {
+        if ping_port(port).await && matches!(token_accepted(port, token).await, Some(true)) {
+            return Some(port);
+        }
+    }
+    None
+}
+
+/// Resolve a clipper port that accepts the pairing token, launching Boyenote
+/// and waiting for it when nothing is running. When an instance is already up
+/// but rejects the token, report a re-pairing error rather than launching a
+/// duplicate.
+async fn ensure_authorized_port(token: &str) -> Result<u16, String> {
+    if let Some(port) = find_authorized_port(token).await {
         return Ok(port);
+    }
+    if find_port().await.is_some() {
+        return Err("拨叶笔记令牌不正确，请重新配对".to_string());
     }
     if !app_installed() {
         return Err("未安装拨叶笔记".to_string());
@@ -153,7 +188,7 @@ async fn ensure_port() -> Result<u16, String> {
     // The service starts during Boyenote setup; poll for up to ~20 seconds.
     for _ in 0..20 {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        if let Some(port) = find_port().await {
+        if let Some(port) = find_authorized_port(token).await {
             return Ok(port);
         }
     }
@@ -218,11 +253,11 @@ pub fn boyenote_save_token(app: AppHandle, token: String) -> Result<(), String> 
 /// a clip destination. Requires a running, paired Boyenote.
 #[tauri::command]
 pub async fn boyenote_folders(app: AppHandle) -> Result<serde_json::Value, String> {
-    let port = ensure_port().await?;
     let token = load_token(&app);
     if token.is_empty() {
         return Err("尚未配对拨叶笔记，请先在设置中粘贴令牌".to_string());
     }
+    let port = ensure_authorized_port(&token).await?;
     let client = build_client(15)?;
     let response = client
         .get(format!("http://127.0.0.1:{port}/folders"))
@@ -259,11 +294,11 @@ pub async fn save_to_boyenote(
     image_path: Option<String>,
     png: Option<Vec<u8>>,
 ) -> Result<serde_json::Value, String> {
-    let port = ensure_port().await?;
     let token = load_token(&app);
     if token.is_empty() {
         return Err("尚未配对拨叶笔记，请先在设置中粘贴令牌".to_string());
     }
+    let port = ensure_authorized_port(&token).await?;
 
     let mut images = Vec::new();
     // In-memory capture bytes take precedence; otherwise read a saved path.
