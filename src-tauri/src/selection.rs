@@ -389,7 +389,7 @@ mod windows {
             key_event(VK_CONTROL.0, true),
         ];
         let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
-        (sent == inputs.len() as i32)
+        (sent == inputs.len() as u32)
             .then_some(())
             .ok_or_else(|| "合成复制按键失败".to_string())
     }

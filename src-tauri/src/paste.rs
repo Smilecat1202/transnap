@@ -100,7 +100,7 @@ fn synthesize_paste() -> Result<(), String> {
     ];
 
     let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
-    if sent == inputs.len() as i32 {
+    if sent == inputs.len() as u32 {
         Ok(())
     } else {
         Err("合成粘贴按键失败".to_string())
