@@ -121,6 +121,50 @@
   color: var(--tn-text);
 }
 
+/* Search entry: small icon button matching the close control. */
+.shelf-search-btn {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--tn-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.shelf-search-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.shelf-search-btn:hover {
+  background: var(--shelf-surface);
+  color: var(--tn-text);
+}
+
+/* Search input fills the header while search mode is active. */
+.shelf-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--shelf-border);
+  border-radius: 8px;
+  background: var(--shelf-surface);
+  color: var(--tn-text);
+  font-size: 12px;
+  outline: none;
+}
+
+.shelf-search-input:focus {
+  border-color: color-mix(in srgb, var(--tn-accent) 60%, transparent);
+}
+
 /* ---------- View filter (segmented) ---------- */
 
 .shelf-filters {

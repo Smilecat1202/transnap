@@ -2211,6 +2211,9 @@ pub fn run() {
             // for the whole app lifetime and are shown/hidden on each session.
             precreate_capture_windows(app.handle())?;
 
+            // Pre-create the hidden history/search window for instant reuse.
+            precreate_history_window(app.handle());
+
             // Resident edge shelf: a quiet right-edge handle plus a hidden,
             // click-through panel that slides in on hover. A global-cursor
             // watcher drives open/close because transparent non-activating
@@ -2224,6 +2227,15 @@ pub fn run() {
             // Hiding the main window instead of closing keeps the app resident
             // in the tray; the tray menu can bring it back.
             if window.label() == "main"
+                && let tauri::WindowEvent::CloseRequested { api, .. } = event
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+
+            // The pre-created history window hides instead of closing so its
+            // webview stays alive and the window reopens instantly.
+            if window.label() == "history"
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
             {
                 api.prevent_close();
@@ -2608,10 +2620,15 @@ pub(crate) fn open_history_window(app: &AppHandle) {
 
     if let Some(existing) = app.get_webview_window("history") {
         let _ = existing.show();
+        let _ = existing.unminimize();
         let _ = existing.set_focus();
-        return;
     }
+}
 
+/// Pre-create the history window hidden during startup so it reuses a warm
+/// webview and appears instantly (and is draggable immediately) instead of
+/// paying the cold-start cost on first use.
+fn precreate_history_window(app: &AppHandle) {
     let result = apply_glass(WebviewWindowBuilder::new(
         app,
         "history",
@@ -2623,14 +2640,12 @@ pub(crate) fn open_history_window(app: &AppHandle) {
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(false)
+    .visible(false)
     .build();
 
     match result {
-        Ok(window) => {
-            apply_window_material(&window);
-            let _ = window.set_focus();
-        }
-        Err(error) => eprintln!("[transnap] failed to open history window: {error}"),
+        Ok(window) => apply_window_material(&window),
+        Err(error) => eprintln!("[transnap] failed to precreate history window: {error}"),
     }
 }
 

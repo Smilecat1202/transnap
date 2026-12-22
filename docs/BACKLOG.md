@@ -250,6 +250,9 @@
 | G100 | Windows 窗口不透明化 | ✅ **已完成（2026-12）** | P1 | 透明窗口 + `apply_acrylic`（alpha 80）在 Windows 透壁纸、文字发虚、失焦退化变白、圆角露白边。新增 `tauri.windows.conf.json` 主窗口 `transparent:false`；`apply_glass` 透明仅 mac；`apply_window_material` 移除 acrylic；`main.tsx` 加 `os-windows` class，`theme.css` 覆盖实色背景与方角。截图全屏 canvas 不透明铺满，流程不受影响 |
 | G101 | Windows 隐藏屏幕录制权限项 | ✅ **已完成（2026-12）** | P1 | 非 mac 平台 `screen_capture_access_granted` 恒返回 true，导致新装显示「已授权」。Windows 无该权限概念，设置页用 `IS_WINDOWS` 隐藏整个权限卡片 |
 | G102 | Windows 全局快捷键 Alt+W 不生效 | 🔄 **排查中（2026-12）** | P1 | 已验证 `Alt+KeyW` 能被 tauri 正确解析（mods=ALT,key=KeyW），`Super+KeyW` 也可解析。待真机日志区分是 RegisterHotKey 注册失败还是 start_capture 抓帧/窗口显示问题。Win 键被录制器映射成 CommandOrControl（Windows 上即 Ctrl），需平台判断改 Super；但 Win+W 是 Win11 系统热键会冲突 |
+| G103 | 历史窗口预创建复用 | ✅ **已完成（2026-12）** | P1 | 原每次打开都新建 webview、冷启动加载慢且初始拖不动。新增 `precreate_history_window` 在 setup 预创建隐藏窗口，`open_history_window` 改为 show+focus；关闭拦截改 hide 保持复用；前端 onFocusChanged 刷新数据。窗口秒开、立即可拖 |
+| G104 | 边缘触发条联动置物架 | ✅ **已完成（2026-12）** | P1 | 原边缘触发条是独立卡片放最下面、与置物架割裂。三个滑块并入置物架卡片内 `.edge-trigger-config`，仅 `shelfEnabled` 时渲染、关闭即收起，去掉禁用态；删除独立卡片 |
+| G105 | 置物架内搜索全部历史 | ✅ **已完成（2026-12）** | P1 | 置物架 header 加放大镜，点击切换搜索输入框（autoFocus、Esc/×退出），debounce 260ms 调 `search_items` 全量搜索，结果复用 s-card 渲染，搜索时隐藏最近/收藏过滤器；关闭置物架同步退出搜索。统一入口、不再另开历史窗口 |
 
 ---
 

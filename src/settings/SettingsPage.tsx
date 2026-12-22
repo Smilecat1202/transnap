@@ -1126,6 +1126,97 @@ export default function SettingsPage() {
                       ariaLabel="启用置物架"
                     />
                   </div>
+
+                  {settings?.shelfEnabled !== false && (
+                    <div className="edge-trigger-config">
+                      <p className="edge-trigger-title">边缘触发条</p>
+                      <p className="card-desc">
+                        右边缘的置物架入口，鼠标移到条上才展开；热区与条等长等宽
+                      </p>
+                      <div className="edge-block">
+                        <span className="edge-label">垂直位置</span>
+                        <div className="range-row">
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={Math.round(
+                              (settings.shelfEdgeOrigin ?? 0.5) * 100,
+                            )}
+                            aria-label="触发条垂直位置"
+                            style={{
+                              "--range-progress": `${
+                                (settings.shelfEdgeOrigin ?? 0.5) * 100
+                              }%`,
+                            } as CSSProperties}
+                            onChange={(event) =>
+                              applyShelfEdge({
+                                shelfEdgeOrigin: Number(event.target.value) / 100,
+                              })
+                            }
+                          />
+                          <span className="range-value">
+                            {Math.round((settings.shelfEdgeOrigin ?? 0.5) * 100)}%
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="edge-block">
+                        <span className="edge-label">长度</span>
+                        <div className="range-row">
+                          <input
+                            type="range"
+                            min={60}
+                            max={480}
+                            step={2}
+                            value={settings.shelfEdgeLength ?? 80}
+                            aria-label="触发条长度"
+                            style={{
+                              "--range-progress": `${
+                                ((settings.shelfEdgeLength ?? 80) - 60) / 4.2
+                              }%`,
+                            } as CSSProperties}
+                            onChange={(event) =>
+                              applyShelfEdge({
+                                shelfEdgeLength: Number(event.target.value),
+                              })
+                            }
+                          />
+                          <span className="range-value">
+                            {Math.round(settings.shelfEdgeLength ?? 80)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="edge-block">
+                        <span className="edge-label">粗细</span>
+                        <div className="range-row">
+                          <input
+                            type="range"
+                            min={3}
+                            max={16}
+                            step={1}
+                            value={settings.shelfEdgeThickness ?? 5}
+                            aria-label="触发条粗细"
+                            style={{
+                              "--range-progress": `${
+                                ((settings.shelfEdgeThickness ?? 5) - 3) * 10
+                              }%`,
+                            } as CSSProperties}
+                            onChange={(event) =>
+                              applyShelfEdge({
+                                shelfEdgeThickness: Number(event.target.value),
+                              })
+                            }
+                          />
+                          <span className="range-value">
+                            {Math.round(settings.shelfEdgeThickness ?? 5)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </section>
 
                 <section className="form-card">
@@ -1241,100 +1332,6 @@ export default function SettingsPage() {
                   >
                     清空未收藏内容
                   </button>
-                </section>
-
-                <section className="form-card">
-                  <h2>边缘触发条</h2>
-                  <p className="card-desc">
-                    右边缘的置物架入口，鼠标移到条上才展开；热区与条等长等宽
-                  </p>
-
-                  <div
-                    className={`edge-block${
-                      settings?.shelfEnabled === false ? " is-disabled" : ""
-                    }`}
-                  >
-                    <span className="edge-label">垂直位置</span>
-                    <div className="range-row">
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={1}
-                        value={Math.round(
-                          (settings.shelfEdgeOrigin ?? 0.5) * 100,
-                        )}
-                        aria-label="触发条垂直位置"
-                        style={{
-                          "--range-progress": `${
-                            (settings.shelfEdgeOrigin ?? 0.5) * 100
-                          }%`,
-                        } as CSSProperties}
-                        onChange={(event) =>
-                          applyShelfEdge({
-                            shelfEdgeOrigin: Number(event.target.value) / 100,
-                          })
-                        }
-                      />
-                      <span className="range-value">
-                        {Math.round((settings.shelfEdgeOrigin ?? 0.5) * 100)}%
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="edge-block">
-                    <span className="edge-label">长度</span>
-                    <div className="range-row">
-                      <input
-                        type="range"
-                        min={60}
-                        max={480}
-                        step={2}
-                        value={settings.shelfEdgeLength ?? 80}
-                        aria-label="触发条长度"
-                        style={{
-                          "--range-progress": `${
-                            ((settings.shelfEdgeLength ?? 80) - 60) / 4.2
-                          }%`,
-                        } as CSSProperties}
-                        onChange={(event) =>
-                          applyShelfEdge({
-                            shelfEdgeLength: Number(event.target.value),
-                          })
-                        }
-                      />
-                      <span className="range-value">
-                        {Math.round(settings.shelfEdgeLength ?? 80)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="edge-block">
-                    <span className="edge-label">粗细</span>
-                    <div className="range-row">
-                      <input
-                        type="range"
-                        min={3}
-                        max={16}
-                        step={1}
-                        value={settings.shelfEdgeThickness ?? 5}
-                        aria-label="触发条粗细"
-                        style={{
-                          "--range-progress": `${
-                            ((settings.shelfEdgeThickness ?? 5) - 3) * 10
-                          }%`,
-                        } as CSSProperties}
-                        onChange={(event) =>
-                          applyShelfEdge({
-                            shelfEdgeThickness: Number(event.target.value),
-                          })
-                        }
-                      />
-                      <span className="range-value">
-                        {Math.round(settings.shelfEdgeThickness ?? 5)}
-                      </span>
-                    </div>
-                  </div>
                 </section>
               </div>
             )}

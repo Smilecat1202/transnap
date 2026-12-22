@@ -180,6 +180,13 @@ export default function ShelfWindow() {
   // everyone else gets no in-card entry at all.
   const [boyenotePaired, setBoyenotePaired] = useState(false);
 
+  // In-panel search across the full history. Entering search mode swaps the
+  // header for a search box and the list for the filtered results.
+  const [searching, setSearching] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [searchResults, setSearchResults] = useState<HistoryItem[]>([]);
+
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const listRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef(0);
@@ -220,6 +227,10 @@ export default function ShelfWindow() {
     const closePromise = listen("shelf://close", () => {
       setOpen(false);
       setFocusId(null);
+      setSearching(false);
+      setSearchQuery("");
+      setDebouncedSearch("");
+      setSearchResults([]);
       // Return the column to the top for the next reveal.
       if (listRef.current) {
         listRef.current.scrollTop = 0;
@@ -246,6 +257,35 @@ export default function ShelfWindow() {
     fetchBoyenoteStatus()
       .then((value) => setBoyenotePaired(value.installed && value.paired))
       .catch(() => undefined);
+  }, []);
+
+  // Debounce the in-panel search input.
+  useEffect(() => {
+    if (!searching) return;
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 260);
+    return () => clearTimeout(timer);
+  }, [searchQuery, searching]);
+
+  // Search the full history whenever the debounced term changes.
+  useEffect(() => {
+    if (!searching) return;
+    if (!debouncedSearch.trim()) {
+      setSearchResults([]);
+      return;
+    }
+    invoke<HistoryItem[]>("search_items", {
+      query: debouncedSearch,
+      kind: "all",
+    })
+      .then(setSearchResults)
+      .catch(() => setSearchResults([]));
+  }, [debouncedSearch, searching]);
+
+  const exitSearch = useCallback(() => {
+    setSearching(false);
+    setSearchQuery("");
+    setDebouncedSearch("");
+    setSearchResults([]);
   }, []);
 
   // Keep the expanded card inside the visible band by scrolling the native
@@ -350,13 +390,10 @@ export default function ShelfWindow() {
     }
   }, [filter]);
 
-  const visibleItems = useMemo(
-    () =>
-      filter === "pinned"
-        ? items.filter((item) => item.pinned)
-        : items,
-    [items, filter],
-  );
+  const visibleItems = useMemo(() => {
+    if (searching) return searchResults;
+    return filter === "pinned" ? items.filter((item) => item.pinned) : items;
+  }, [searching, searchResults, filter, items]);
 
   // Spawn a clone of the card at its resting rectangle and send it to the
   // cursor (a macOS "genie"-style confirmation). The original card never moves.
@@ -453,52 +490,99 @@ export default function ShelfWindow() {
   return (
     <div className={`shelf-root ${open ? "is-open" : ""}`}>
       <div className="shelf-panel">
-        <header className="shelf-header">
-          <button
-            type="button"
-            className="shelf-clear"
-            onClick={clearShelf}
-          >
-            清空
-          </button>
-          <button
-            type="button"
-            className="shelf-close"
-            aria-label="关闭置物架"
-            onClick={() => invoke("shelf_close")}
-          >
-            ×
-          </button>
-        </header>
-
-        <div className="shelf-filters" role="tablist" aria-label="内容视图">
-          {FILTERS.map((entry) => (
+        {!searching ? (
+          <header className="shelf-header">
             <button
-              key={entry.key}
-              role="tab"
-              aria-selected={filter === entry.key}
-              className={filter === entry.key ? "active" : ""}
-              onClick={() => setFilter(entry.key)}
+              type="button"
+              className="shelf-search-btn"
+              aria-label="搜索剪贴板"
+              onClick={() => setSearching(true)}
             >
-              {entry.label}
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
             </button>
-          ))}
-        </div>
+            <button
+              type="button"
+              className="shelf-clear"
+              onClick={clearShelf}
+            >
+              清空
+            </button>
+            <button
+              type="button"
+              className="shelf-close"
+              aria-label="关闭置物架"
+              onClick={() => invoke("shelf_close")}
+            >
+              ×
+            </button>
+          </header>
+        ) : (
+          <header className="shelf-header">
+            <input
+              autoFocus
+              className="shelf-search-input"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") exitSearch();
+              }}
+              placeholder="搜索全部历史…"
+            />
+            <button
+              type="button"
+              className="shelf-close"
+              aria-label="退出搜索"
+              onClick={exitSearch}
+            >
+              ×
+            </button>
+          </header>
+        )}
+
+        {!searching && (
+          <div className="shelf-filters" role="tablist" aria-label="内容视图">
+            {FILTERS.map((entry) => (
+              <button
+                key={entry.key}
+                role="tab"
+                aria-selected={filter === entry.key}
+                className={filter === entry.key ? "active" : ""}
+                onClick={() => setFilter(entry.key)}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="shelf-list" ref={listRef}>
           {visibleItems.length === 0 && (
             <div className="shelf-empty">
               <div className="shelf-empty-glyph">✦</div>
               <p className="shelf-empty-title">
-                {filter === "pinned"
-                  ? "还没有收藏"
-                  : items.length === 0
-                    ? "还没有内容"
-                    : "这里没有匹配项"}
+                {searching
+                  ? "没有匹配的内容"
+                  : filter === "pinned"
+                    ? "还没有收藏"
+                    : items.length === 0
+                      ? "还没有内容"
+                      : "这里没有匹配项"}
               </p>
-              <p className="shelf-empty-desc">
-                鼠标移到卡片上即可预览，单击复制、双击移除
-              </p>
+              {!searching && (
+                <p className="shelf-empty-desc">
+                  鼠标移到卡片上即可预览，单击复制、双击移除
+                </p>
+              )}
             </div>
           )}
 

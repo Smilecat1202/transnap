@@ -902,12 +902,26 @@ textarea:focus-visible,
 
 /* Edge handle fields merged into the clipboard tab */
 
+/* Nested edge-trigger configuration shown only while the shelf is enabled. */
+.edge-trigger-config {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--nav-separator);
+}
+
+.edge-trigger-title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--tn-text);
+}
+
 .edge-block {
   margin-top: 18px;
 }
 
 .edge-block:first-of-type {
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
 .edge-block.is-disabled {

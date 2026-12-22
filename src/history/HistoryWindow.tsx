@@ -103,11 +103,24 @@ export default function HistoryWindow() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") getCurrentWindow().close();
+      if (event.key === "Escape") void getCurrentWindow().hide();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  // The window is reused rather than recreated, so refresh on every focus to
+  // surface items added while it was hidden.
+  useEffect(() => {
+    const unlistenPromise = getCurrentWindow().onFocusChanged(
+      ({ payload: focused }) => {
+        if (focused) runSearch();
+      },
+    );
+    return () => {
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, [runSearch]);
 
   // Auto-cancel an armed delete confirmation after a short window.
   useEffect(() => {
