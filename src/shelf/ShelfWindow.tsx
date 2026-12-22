@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "../components/toast";
+import { renderTextToPng } from "../components/textPin";
 import BoyenoteButton from "../components/BoyenoteButton";
 import {
   fetchBoyenoteStatus,
@@ -61,6 +62,34 @@ function relativeTime(timestamp: number): string {
 
 function fullTime(timestamp: number): string {
   return new Date(timestamp).toLocaleString();
+}
+
+/// Logical (CSS point) dimensions of an image file, accounting for HiDPI.
+function loadImageSize(url: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      const dpr = window.devicePixelRatio || 1;
+      resolve({
+        width: image.naturalWidth / dpr,
+        height: image.naturalHeight / dpr,
+      });
+    };
+    image.onerror = reject;
+    image.src = url;
+  });
+}
+
+/// Centre a pin on the currently available screen area.
+function centerPosition(width: number, height: number): { x: number; y: number } {
+  const screen = window.screen as Screen & {
+    availLeft?: number;
+    availTop?: number;
+  };
+  return {
+    x: (screen.availLeft ?? 0) + (screen.availWidth - width) / 2,
+    y: (screen.availTop ?? 0) + (screen.availHeight - height) / 2,
+  };
 }
 
 // Compact card title. A color card shows its hex; text and image cards lead
@@ -161,6 +190,10 @@ const FILTERS: { key: ShelfFilter; label: string }[] = [
 // Slide-out duration in shelf.css; the click-through re-arm sits just past it.
 const REARM_DELAY = 300;
 
+// Render the list in pages so a long history does not mount hundreds of cards
+// (and fire hundreds of image IPC calls) on the first reveal.
+const PAGE_SIZE = 40;
+
 export default function ShelfWindow() {
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [copiedId, setCopiedId] = useState<string>("");
@@ -186,6 +219,8 @@ export default function ShelfWindow() {
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [searchResults, setSearchResults] = useState<HistoryItem[]>([]);
+  // How many cards are currently mounted; grows as the user scrolls.
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -212,8 +247,7 @@ export default function ShelfWindow() {
   );
 
   const refresh = useCallback(() => {
-    // Shelf shows every pinned item plus only recent items; the history window
-    // owns the full searchable list.
+    // The shelf is the single clipboard surface and lists the full history.
     invoke<HistoryItem[]>("list_shelf_items")
       .then(setItems)
       .catch(() => {});
@@ -249,9 +283,11 @@ export default function ShelfWindow() {
 
   useEffect(() => {
     refresh();
+    // Poll only while the panel is open; a closed panel needs no live refresh.
+    if (!open) return;
     const timer = window.setInterval(refresh, 2000);
     return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, open]);
 
   useEffect(() => {
     fetchBoyenoteStatus()
@@ -383,17 +419,34 @@ export default function ShelfWindow() {
     return () => window.clearTimeout(timer);
   }, [focusId, keepInView]);
 
-  // Reset the scroll position whenever the view changes.
+  // Reset the scroll position and paging whenever the view changes.
   useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
     if (listRef.current) {
       listRef.current.scrollTop = 0;
     }
-  }, [filter]);
+  }, [filter, searching]);
 
   const visibleItems = useMemo(() => {
     if (searching) return searchResults;
     return filter === "pinned" ? items.filter((item) => item.pinned) : items;
   }, [searching, searchResults, filter, items]);
+
+  // Only the mounted page is turned into DOM nodes.
+  const pagedItems = useMemo(
+    () => visibleItems.slice(0, visibleCount),
+    [visibleItems, visibleCount],
+  );
+
+  // Load the next page before the list reaches the bottom.
+  const handleListScroll = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (remaining < 320 && visibleCount < visibleItems.length) {
+      setVisibleCount((count) => Math.min(count + PAGE_SIZE, visibleItems.length));
+    }
+  }, [visibleCount, visibleItems.length]);
 
   // Spawn a clone of the card at its resting rectangle and send it to the
   // cursor (a macOS "genie"-style confirmation). The original card never moves.
@@ -487,6 +540,40 @@ export default function ShelfWindow() {
     }
   };
 
+  // Pin the item onto the screen (carried over from the former history window).
+  const pinItem = async (event: React.MouseEvent, item: HistoryItem) => {
+    event.stopPropagation();
+    try {
+      if (item.kind === "text" && item.text) {
+        const rendered = await renderTextToPng(item.text);
+        const { x, y } = centerPosition(rendered.width, rendered.height);
+        await invoke("pin_capture", {
+          png: Array.from(rendered.png),
+          x,
+          y,
+          width: rendered.width,
+          height: rendered.height,
+        });
+      } else if (item.imageFile) {
+        const path = await invoke<string>("image_path", { file: item.imageFile });
+        const url = convertFileSrc(path);
+        const buffer = await (await fetch(url)).arrayBuffer();
+        const { width, height } = await loadImageSize(url);
+        const { x, y } = centerPosition(width, height);
+        await invoke("pin_capture", {
+          png: Array.from(new Uint8Array(buffer)),
+          x,
+          y,
+          width,
+          height,
+        });
+      }
+      toast.success("已贴图");
+    } catch {
+      toast.error("贴图失败，请重试");
+    }
+  };
+
   return (
     <div className={`shelf-root ${open ? "is-open" : ""}`}>
       <div className="shelf-panel">
@@ -565,7 +652,7 @@ export default function ShelfWindow() {
           </div>
         )}
 
-        <div className="shelf-list" ref={listRef}>
+        <div className="shelf-list" ref={listRef} onScroll={handleListScroll}>
           {visibleItems.length === 0 && (
             <div className="shelf-empty">
               <div className="shelf-empty-glyph">✦</div>
@@ -586,7 +673,7 @@ export default function ShelfWindow() {
             </div>
           )}
 
-          {visibleItems.map((item) => {
+          {pagedItems.map((item) => {
             const isImage = item.kind === "image" && !!item.imageFile;
             const color = colorValueOf(item.text);
             const isFocus = focusId === item.id;
@@ -655,6 +742,25 @@ export default function ShelfWindow() {
                         }}
                       />
                     )}
+                    <button
+                      type="button"
+                      className="s-pin-btn"
+                      onClick={(event) => pinItem(event, item)}
+                      title="贴图到屏幕"
+                      aria-label="贴图"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M12 17v5" />
+                        <path d="M9 3h6l-1 7 3 3H7l3-3-1-7z" />
+                      </svg>
+                    </button>
                     <button
                       type="button"
                       className={`s-fav-pill ${item.pinned ? "is-pinned" : ""}`}

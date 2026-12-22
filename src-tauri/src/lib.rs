@@ -1109,7 +1109,7 @@ fn open_shelf_internal(app: &AppHandle, explicit: bool) {
     let delayed = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(80));
-        let _ = delayed.emit("shelf://open", ());
+        let _ = delayed.emit_to("shelf", "shelf://open", ());
     });
 }
 
@@ -1391,8 +1391,12 @@ fn create_edge_window(app: &AppHandle) {
         .focused(false)
         .build();
 
-    if let Err(error) = result {
-        eprintln!("[transnap] failed to open edge window: {error}");
+    match result {
+        Ok(window) => {
+            #[cfg(target_os = "macos")]
+            disable_webview_background(&window);
+        }
+        Err(error) => eprintln!("[transnap] failed to open edge window: {error}"),
     }
 }
 
@@ -1436,6 +1440,58 @@ fn update_shelf_edge(
     .map_err(|error| error.to_string())
 }
 
+/// Make a borderless transparent window truly transparent on macOS. Tauri's
+/// `transparent(true)` clears the NSWindow, but WKWebView still paints an opaque
+/// white background by default; that white layer is what makes a transparent
+/// page look like a solid blank panel. Disable `drawsBackground` on every
+/// WKWebView in the view tree so the desktop shows through.
+#[cfg(target_os = "macos")]
+fn disable_webview_background(window: &tauri::WebviewWindow) {
+    use objc2::ffi::{class_getName, object_getClass};
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding, NSString};
+
+    let _ = window.with_webview(|webview| unsafe {
+        let ns_window_ptr = webview.ns_window() as *mut objc2_app_kit::NSWindow;
+        let Some(ns_window) = ns_window_ptr.as_ref() else {
+            return;
+        };
+        ns_window.setOpaque(false);
+        let Some(content) = ns_window.contentView() else {
+            return;
+        };
+
+        fn class_name_of(obj: *const AnyObject) -> String {
+            unsafe {
+                let cls = object_getClass(obj as *mut AnyObject);
+                let raw = class_getName(cls.cast());
+                std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned()
+            }
+        }
+
+        fn walk(view: &objc2_app_kit::NSView) {
+            let view_obj = view as *const objc2_app_kit::NSView as *const AnyObject;
+            let name = class_name_of(view_obj);
+            // wry subclasses WKWebView as `WryWebView` (often wrapped in a KVO
+            // notifying subclass); match it but NOT its `WryWebViewParent`
+            // container, which has no drawsBackground and would raise on KVC.
+            let is_webview = (name.contains("WryWebView") && !name.contains("Parent"))
+                || name.contains("WKWebView");
+            if is_webview {
+                let no = NSNumber::numberWithBool(false);
+                unsafe {
+                    view.setValue_forKey(Some(&no), &NSString::from_str("drawsBackground"));
+                }
+            }
+            for sub in view.subviews().iter() {
+                walk(&sub);
+            }
+        }
+
+        walk(&content);
+    });
+}
+
 /// The slide-out panel. It starts fully hidden by a CSS transform and
 /// click-through; the edge handle drives activation.
 fn create_shelf_window(app: &AppHandle) {
@@ -1470,6 +1526,8 @@ fn create_shelf_window(app: &AppHandle) {
     match result {
         Ok(window) => {
             let _ = window.set_ignore_cursor_events(true);
+            #[cfg(target_os = "macos")]
+            disable_webview_background(&window);
         }
         Err(error) => eprintln!("[transnap] failed to open shelf window: {error}"),
     }
@@ -1587,7 +1645,6 @@ fn reset_settings(
     // errors are ignored because a shortcut may not currently be registered.
     for accelerator in [
         &old.capture_shortcut,
-        &old.history_shortcut,
         &old.plain_text_shortcut,
         &old.selection_shortcut,
     ] {
@@ -1597,7 +1654,6 @@ fn reset_settings(
     }
     for accelerator in [
         &default.capture_shortcut,
-        &default.history_shortcut,
         &default.plain_text_shortcut,
         &default.selection_shortcut,
     ] {
@@ -1654,7 +1710,6 @@ fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
     match tool.as_str() {
         "capture" => start_capture(&app),
         "shelf" => open_shelf_window(&app),
-        "history" => open_history_window(&app),
         "qr" => open_tools_window(&app, "qr"),
         "batch" => open_tools_window(&app, "batch"),
         "ocr" => open_tools_window(&app, "ocr"),
@@ -1961,33 +2016,6 @@ fn update_shortcut(app: AppHandle, shortcut: String) -> Result<ShortcutUpdateRes
     }
 }
 
-/// Persist the chosen history shortcut, then try to register it.
-#[tauri::command]
-fn update_history_shortcut(
-    app: AppHandle,
-    shortcut: String,
-) -> Result<ShortcutUpdateResult, String> {
-    let _: Shortcut = shortcut
-        .parse::<Shortcut>()
-        .map_err(|error| error.to_string())?;
-
-    let mut settings = config::load(&app);
-    let old_shortcut = settings.history_shortcut.clone();
-    settings.history_shortcut = shortcut.clone();
-    config::save(&app, &settings)?;
-
-    match replace_shortcut(&app, &old_shortcut, &shortcut) {
-        Ok(()) => Ok(ShortcutUpdateResult {
-            registered: true,
-            message: "历史记录快捷键已更新".to_string(),
-        }),
-        Err(error) => Ok(ShortcutUpdateResult {
-            registered: false,
-            message: format!("已保存，但该快捷键当前被其他应用占用，关闭冲突软件后生效（{error}）"),
-        }),
-    }
-}
-
 /// Persist the chosen plain-text paste shortcut, then register it when enabled.
 #[tauri::command]
 fn update_plain_text_shortcut(
@@ -2159,7 +2187,6 @@ pub fn run() {
                 apply_native_theme(&main, &settings.theme);
             }
             register_accelerator(app.handle(), &settings.capture_shortcut);
-            register_accelerator(app.handle(), &settings.history_shortcut);
             if settings.plain_text_enabled {
                 register_accelerator(app.handle(), &settings.plain_text_shortcut);
             }
@@ -2211,9 +2238,6 @@ pub fn run() {
             // for the whole app lifetime and are shown/hidden on each session.
             precreate_capture_windows(app.handle())?;
 
-            // Pre-create the hidden history/search window for instant reuse.
-            precreate_history_window(app.handle());
-
             // Resident edge shelf: a quiet right-edge handle plus a hidden,
             // click-through panel that slides in on hover. A global-cursor
             // watcher drives open/close because transparent non-activating
@@ -2227,15 +2251,6 @@ pub fn run() {
             // Hiding the main window instead of closing keeps the app resident
             // in the tray; the tray menu can bring it back.
             if window.label() == "main"
-                && let tauri::WindowEvent::CloseRequested { api, .. } = event
-            {
-                api.prevent_close();
-                let _ = window.hide();
-            }
-
-            // The pre-created history window hides instead of closing so its
-            // webview stays alive and the window reopens instantly.
-            if window.label() == "history"
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
             {
                 api.prevent_close();
@@ -2312,7 +2327,6 @@ pub fn run() {
             clipboard_watch::read_clipboard_for_pin,
             copy_as_plain_text,
             copy_text_to_clipboard,
-            update_history_shortcut,
             update_plain_text_shortcut,
             set_plain_text_enabled,
             update_selection_shortcut,
@@ -2540,12 +2554,6 @@ fn handle_shortcut(
         return;
     }
 
-    if let Ok(history) = settings.history_shortcut.parse::<Shortcut>()
-        && shortcut == &history
-    {
-        open_history_window(app);
-        return;
-    }
     start_capture(app);
 }
 
@@ -2606,46 +2614,6 @@ fn apply_native_theme(window: &tauri::WebviewWindow, theme: &str) {
     };
     if let Err(error) = window.set_theme(native) {
         eprintln!("[transnap] failed to set native theme: {error}");
-    }
-}
-
-/// Open the clipboard history search window, recreating it if needed.
-pub(crate) fn open_history_window(app: &AppHandle) {
-    if is_tool_disabled(app, "history") {
-        eprintln!("[transnap] history is disabled, ignoring request");
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    set_activation_policy_any_thread(app, true);
-
-    if let Some(existing) = app.get_webview_window("history") {
-        let _ = existing.show();
-        let _ = existing.unminimize();
-        let _ = existing.set_focus();
-    }
-}
-
-/// Pre-create the history window hidden during startup so it reuses a warm
-/// webview and appears instantly (and is draggable immediately) instead of
-/// paying the cold-start cost on first use.
-fn precreate_history_window(app: &AppHandle) {
-    let result = apply_glass(WebviewWindowBuilder::new(
-        app,
-        "history",
-        WebviewUrl::App("index.html#/history".into()),
-    ))
-    .title("历史搜索")
-    .inner_size(560.0, 620.0)
-    .center()
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .resizable(false)
-    .visible(false)
-    .build();
-
-    match result {
-        Ok(window) => apply_window_material(&window),
-        Err(error) => eprintln!("[transnap] failed to precreate history window: {error}"),
     }
 }
 

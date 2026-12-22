@@ -380,6 +380,50 @@
   pointer-events: auto;
 }
 
+/* Pin-to-screen icon button: matches the favorite capsule height. */
+.s-pin-btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--shelf-border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--tn-muted);
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.s-pin-btn svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.s-pin-btn:hover {
+  background: var(--tn-accent);
+  border-color: transparent;
+  color: #fff;
+}
+
+.s-pin-btn:focus-visible {
+  outline: 2px solid var(--tn-accent);
+  outline-offset: 1px;
+}
+
+:root[data-theme="dark"] .s-pin-btn {
+  background: rgba(36, 38, 46, 0.82);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
 /* Favorite capsule: lives inside the head action group above. */
 .s-fav-pill {
   flex: none;

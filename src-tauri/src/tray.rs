@@ -50,7 +50,6 @@ pub(crate) fn open_settings_window(app: &AppHandle) {
 pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let capture_item = MenuItem::with_id(app, "capture", "立即截图", true, None::<&str>)?;
     let shelf_item = MenuItem::with_id(app, "shelf", "置物架", true, None::<&str>)?;
-    let history_item = MenuItem::with_id(app, "history", "历史搜索", true, None::<&str>)?;
     let pins_separator = PredefinedMenuItem::separator(app)?;
     // Neutral label: the item toggles visibility, so the text reads both ways.
     let toggle_pins_item =
@@ -68,7 +67,6 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         &[
             &capture_item,
             &shelf_item,
-            &history_item,
             &pins_separator,
             &toggle_pins_item,
             &tool_separator,
@@ -89,7 +87,6 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "capture" => crate::start_capture(app),
             "shelf" => crate::open_shelf_window(app),
-            "history" => crate::open_history_window(app),
             "toggle-pins" => {
                 // Toggle every pin window; the label is neutral so it stays valid
                 // regardless of the resulting visibility.

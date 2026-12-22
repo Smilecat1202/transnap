@@ -25,7 +25,6 @@ export interface AppSettings {
   translationTemperature: number;
   translationInstructions: string;
   captureShortcut: string;
-  historyShortcut: string;
   plainTextShortcut: string;
   plainTextEnabled: boolean;
   selectionShortcut: string;

@@ -564,10 +564,7 @@ export default function SettingsPage() {
   const changeCaptureShortcut = useCallback(
     (captureShortcut: string) => {
       if (!settings) return;
-      if (
-        captureShortcut === settings.historyShortcut ||
-        captureShortcut === settings.plainTextShortcut
-      ) {
+      if (captureShortcut === settings.plainTextShortcut) {
         toast.error("该快捷键已被其他功能占用");
         return;
       }
@@ -590,40 +587,10 @@ export default function SettingsPage() {
     [patch, settings],
   );
 
-  const changeHistoryShortcut = useCallback(
-    (historyShortcut: string) => {
-      if (!settings) return;
-      if (
-        historyShortcut === settings.captureShortcut ||
-        historyShortcut === settings.plainTextShortcut
-      ) {
-        toast.error("该快捷键已被其他功能占用");
-        return;
-      }
-      invoke<{ registered: boolean; message: string }>(
-        "update_history_shortcut",
-        { shortcut: historyShortcut },
-      )
-        .then((result) => {
-          patch({ historyShortcut });
-          if (result.registered) {
-            toast.success(result.message);
-          } else {
-            toast.info(result.message);
-          }
-        })
-        .catch((error) => toast.error(`快捷键设置失败：${String(error)}`));
-    },
-    [patch, settings],
-  );
-
   const changePlainTextShortcut = useCallback(
     (plainTextShortcut: string) => {
       if (!settings) return;
-      if (
-        plainTextShortcut === settings.captureShortcut ||
-        plainTextShortcut === settings.historyShortcut
-      ) {
+      if (plainTextShortcut === settings.captureShortcut) {
         toast.error("该快捷键已被其他功能占用");
         return;
       }
@@ -655,7 +622,6 @@ export default function SettingsPage() {
       if (!settings) return;
       if (
         selectionShortcut === settings.captureShortcut ||
-        selectionShortcut === settings.historyShortcut ||
         selectionShortcut === settings.plainTextShortcut
       ) {
         toast.error("该快捷键已被其他功能占用");
@@ -979,19 +945,6 @@ export default function SettingsPage() {
                         <ShortcutRecorder
                           current={settings.captureShortcut}
                           onChange={changeCaptureShortcut}
-                        />
-                      </div>
-
-                      <div className="shortcut-group">
-                        <div className="shortcut-group-head">
-                          <span className="shortcut-group-title">历史搜索</span>
-                          <span className="shortcut-group-desc">
-                            唤起历史，查找复制过的内容
-                          </span>
-                        </div>
-                        <ShortcutRecorder
-                          current={settings.historyShortcut}
-                          onChange={changeHistoryShortcut}
                         />
                       </div>
 

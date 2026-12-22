@@ -118,8 +118,6 @@ pub struct AppSettings {
     pub provider: ProviderConfig,
     /// Global shortcut accelerator that opens the capture overlay.
     pub capture_shortcut: String,
-    /// Global shortcut accelerator that opens the clipboard history search.
-    pub history_shortcut: String,
     /// Global shortcut that pastes clipboard content as plain text.
     pub plain_text_shortcut: String,
     /// Whether the plain-text paste shortcut is active.
@@ -192,8 +190,7 @@ impl Default for AppSettings {
         Self {
             provider: ProviderConfig::default(),
             capture_shortcut: "CommandOrControl+Shift+X".to_string(),
-            history_shortcut: "CommandOrControl+Shift+V".to_string(),
-            // Alt (not Shift) avoids colliding with the history shortcut above.
+            // Alt keeps this shortcut distinct from the capture accelerator.
             plain_text_shortcut: "CommandOrControl+Alt+V".to_string(),
             plain_text_enabled: true,
             // T for Translate; Alt keeps it clear of the browser's
@@ -321,7 +318,7 @@ mod tests {
     fn default_settings_keep_every_tool_enabled() {
         let settings = AppSettings::default();
         assert!(settings.disabled_tools.is_empty());
-        for tool in ["capture", "ocr", "shelf", "history", "sleep"] {
+        for tool in ["capture", "ocr", "shelf", "sleep"] {
             assert!(settings.is_tool_enabled(tool), "默认应启用 {tool}");
         }
     }
@@ -336,7 +333,7 @@ mod tests {
         assert!(!settings.is_tool_enabled("shelf"));
         // 未列入禁用名单的工具保持启用。
         assert!(settings.is_tool_enabled("capture"));
-        assert!(settings.is_tool_enabled("history"));
+        assert!(settings.is_tool_enabled("ocr"));
     }
 
     #[test]

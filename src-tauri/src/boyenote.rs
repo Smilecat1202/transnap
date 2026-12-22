@@ -425,12 +425,13 @@ mod tests {
             Some(" 工作 "),
             Some(""),
             None,
-        ] {
-            if let Some(tag) = tag {
-                let trimmed = tag.trim();
-                if !trimmed.is_empty() && !all_tags.iter().any(|existing| existing == trimmed) {
-                    all_tags.push(trimmed.to_string());
-                }
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let trimmed = tag.trim();
+            if !trimmed.is_empty() && !all_tags.iter().any(|existing| existing == trimmed) {
+                all_tags.push(trimmed.to_string());
             }
         }
         assert_eq!(all_tags, vec!["Transnap".to_string(), "工作".to_string()]);
