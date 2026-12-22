@@ -2390,6 +2390,22 @@ export default function CaptureOverlay() {
               >
                 {ocrCopied ? "已复制" : "复制文本"}
               </button>
+              <BoyenoteButton
+                pairedOnly
+                className="ocr-btn"
+                payload={() => {
+                  const text = ocrText.trim();
+                  const firstLine = text.split("\n")[0] ?? "";
+                  return {
+                    title: firstLine
+                      ? firstLine.length > 30
+                        ? `${firstLine.slice(0, 30)}…`
+                        : firstLine
+                      : "OCR 文字提取",
+                    markdown: ocrText,
+                  };
+                }}
+              />
               <button
                 type="button"
                 className="ocr-btn"
