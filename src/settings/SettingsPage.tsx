@@ -143,6 +143,10 @@ type AboutLink = {
 // real resource instead of rendering in a disabled state.
 const REPO_URL = "https://github.com/Smilecat1202/transnap";
 
+// Windows keeps the native title bar (the Overlay title style is macOS-only), so
+// the in-page titlebar is hidden there to avoid a duplicated heading.
+const IS_WINDOWS = navigator.userAgent.includes("Windows");
+
 const ABOUT_LINKS: AboutLink[] = [
   {
     id: "github",
@@ -839,14 +843,16 @@ export default function SettingsPage() {
   return (
     <div className="settings-shell">
       <div className="glass-window">
-        <header
-          className="app-titlebar"
-          data-tauri-drag-region
-          onMouseDown={beginDrag}
-        >
-          <span className="titlebar-brand">Transnap</span>
-          {saveStateText}
-        </header>
+        {!IS_WINDOWS && (
+          <header
+            className="app-titlebar"
+            data-tauri-drag-region
+            onMouseDown={beginDrag}
+          >
+            <span className="titlebar-brand">Transnap</span>
+            {saveStateText}
+          </header>
+        )}
 
         <div className="app-body">
           <aside className="settings-nav">

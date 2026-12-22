@@ -246,6 +246,7 @@
 | G96 | 拨叶剪藏内容打磨：图片语法、纯图片与翻译结果保存 | ✅ **已完成（2026-12）** | P1 | 图片 token 统一包成 Markdown 图片语法 `![](clip-img:N)` 内联渲染；无 OCR 文本的图片剪藏保持纯图片笔记；置物架拨叶图标与收藏并排；翻译结果可直接从翻译面板保存到拨叶（`boyenote.rs::ensure_image_tokens`、`save_to_boyenote`） |
 | G97 | 截图按键蜂鸣与 toast 排版修复 | ✅ **已完成（2026-12）** | P2 | 截图阶段未处理按键不再触发系统蜂鸣；toast 统一单行、尺寸一致 |
 | G98 | OCR 结果面板加保存到拨叶按钮 | ✅ **已完成（2026-12）** | P1 | 复用 `BoyenoteButton` 的 `pairedOnly` 模式，仅安装并配对时渲染、未配置不显示；识别文本作为纯文本笔记保存，标题取首行。改动在 `CaptureOverlay.tsx` OCR 面板操作区 |
+| G99 | Windows 隐藏网页内重复标题栏 | ✅ **已完成（2026-12）** | P1 | `titleBarStyle: Overlay` 是 macOS 专属，Windows 原生标题栏仍在，网页内 `.app-titlebar` 重复显示。新增 `IS_WINDOWS` 判断，Windows 下不渲染该 header，只保留系统标题栏；保存失败仍有 toast。改动在 `SettingsPage.tsx` |
 
 ---
 
