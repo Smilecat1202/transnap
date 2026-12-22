@@ -2444,6 +2444,27 @@ export default function CaptureOverlay() {
               >
                 {translateCopied ? "已复制" : "复制译文"}
               </button>
+              <BoyenoteButton
+                pairedOnly
+                className="ocr-btn"
+                payload={() => {
+                  const markdown = translatePairs
+                    .map(
+                      (pair) =>
+                        `原文：\n\n${pair.source}\n\n译文：\n\n${pair.target}`,
+                    )
+                    .join("\n\n");
+                  const firstSource = translatePairs[0]?.source ?? "";
+                  return {
+                    title: firstSource
+                      ? firstSource.length > 30
+                        ? `${firstSource.slice(0, 30)}…`
+                        : firstSource
+                      : "翻译结果",
+                    markdown,
+                  };
+                }}
+              />
               <button
                 type="button"
                 className="ocr-btn"
