@@ -93,12 +93,15 @@ screencapturekit = { version = "11", features = ["macos_26_0"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [
+    # WinRT paths (windows::Graphics/Media/Storage) used by Windows.Media.Ocr
     "Foundation",
     "Foundation_Collections",
     "Graphics_Imaging",
     "Media_Ocr",
     "Storage_Streams",
-    "System_Power",
+    # Win32 paths (windows::Win32::...)
+    "Win32_Foundation",
+    "Win32_System_Power",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }

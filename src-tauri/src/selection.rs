@@ -356,9 +356,8 @@ mod windows {
 
     use arboard::Clipboard;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_C, VK_CONTROL,
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_C, VK_CONTROL,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{INPUT, INPUT_0, INPUT_KEYBOARD};
 
     const COPY_TIMEOUT: Duration = Duration::from_millis(400);
     const POLL_INTERVAL: Duration = Duration::from_millis(25);

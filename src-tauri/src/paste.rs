@@ -69,16 +69,15 @@ fn synthesize_paste() -> Result<(), String> {
 #[cfg(windows)]
 fn synthesize_paste() -> Result<(), String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL, VK_V,
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL, VK_V,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{INPUT, INPUT_0, INPUT_KEYBOARD};
 
     fn key_event(virtual_key: u16, key_up: bool) -> INPUT {
         INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
-                    wVk: windows::Win32::UI::Input::KeyboardAndMouse::VK(virtual_key),
+                    wVk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(virtual_key),
                     wScan: 0,
                     dwFlags: if key_up {
                         KEYEVENTF_KEYUP
