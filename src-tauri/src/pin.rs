@@ -450,11 +450,14 @@ mod tests {
 
     // Each test gets a fresh, uniquely named directory so runs never collide.
     fn temp_pins_dir() -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock before unix epoch")
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("transnap-test-pins-{nanos}"));
+        let dir = std::env::temp_dir().join(format!("transnap-test-pins-{nanos}-{seq}"));
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
     }

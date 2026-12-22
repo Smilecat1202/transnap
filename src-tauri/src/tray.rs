@@ -21,6 +21,7 @@ pub(crate) fn open_settings_window(app: &AppHandle) {
         return;
     }
 
+    #[cfg_attr(target_os = "windows", allow(unused_mut))]
     let mut builder =
         WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
             .title("Transnap")

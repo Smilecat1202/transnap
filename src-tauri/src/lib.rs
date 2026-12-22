@@ -169,10 +169,10 @@ fn install_terminate_handler() {
 /// Force the crosshair cursor as soon as the overlays appear. The page also
 /// sets `cursor: crosshair`, but WKWebView does not always push a fresh
 /// NSCursor when its window is ordered in programmatically.
-fn set_crosshair_cursor(app: &AppHandle) {
+fn set_crosshair_cursor(_app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
-        let _ = app.run_on_main_thread(|| {
+        let _ = _app.run_on_main_thread(|| {
             use objc2_app_kit::NSCursor;
             NSCursor::crosshairCursor().set();
         });
@@ -180,10 +180,10 @@ fn set_crosshair_cursor(app: &AppHandle) {
 }
 
 /// Restore the normal arrow cursor when the overlays go away.
-fn set_arrow_cursor(app: &AppHandle) {
+fn set_arrow_cursor(_app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
-        let _ = app.run_on_main_thread(|| {
+        let _ = _app.run_on_main_thread(|| {
             use objc2_app_kit::NSCursor;
             NSCursor::arrowCursor().set();
         });
@@ -919,6 +919,7 @@ async fn get_selected_text() -> Result<Option<String>, String> {
 
 /// Paint the annotated PNG back into one overlay's native frame view so the
 /// selection keeps its annotations after the inline annotator unmounts.
+#[cfg(target_os = "macos")]
 #[tauri::command]
 fn update_native_frame(app: AppHandle, label: String, png: Vec<u8>) -> Result<(), String> {
     let Some(window) = app.get_webview_window(&label) else {
@@ -2249,6 +2250,7 @@ pub fn run() {
             recognize_text,
             get_selected_text,
             get_selection_result,
+            #[cfg(target_os = "macos")]
             update_native_frame,
             translate_capture,
             translate_text,
@@ -2327,6 +2329,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
             #[cfg(target_os = "macos")]
             match event {
                 // Clicking the Dock icon when no window is visible fires Reopen.
@@ -3055,6 +3059,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
     spawn_watchdog(app.clone(), generation);
 
     // The focus monitor makes each overlay key as the pointer enters its screen.
+    #[cfg(target_os = "macos")]
     install_capture_focus_monitor(app);
 
     // The overlays stay hidden until the grab finishes. This guarantees the

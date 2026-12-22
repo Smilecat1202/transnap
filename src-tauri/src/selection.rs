@@ -368,7 +368,7 @@ mod windows {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
-                    wVk: windows::Win32::UI::Input::KeyboardAndMouse::VK(virtual_key),
+                    wVk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(virtual_key),
                     wScan: 0,
                     dwFlags: if key_up {
                         KEYEVENTF_KEYUP
