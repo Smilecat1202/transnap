@@ -1749,3 +1749,92 @@ textarea:focus-visible,
 .bn-download-link:hover {
   text-decoration: underline;
 }
+
+/* ---- 问题反馈表单弹窗 ---- */
+.fb-modal {
+  width: min(440px, calc(100vw - 48px));
+}
+
+.fb-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.fb-label {
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tn-text);
+}
+
+.fb-label:first-child {
+  margin-top: 0;
+}
+
+.fb-optional {
+  font-weight: 400;
+  color: var(--tn-muted);
+}
+
+.fb-textarea {
+  resize: none;
+  line-height: 1.6;
+  font-family: inherit;
+}
+
+.fb-count {
+  margin: -2px 2px 0;
+  text-align: right;
+  font-size: 12px;
+  color: var(--tn-muted);
+}
+
+.fb-error {
+  margin-top: 4px;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--tn-danger);
+  background: color-mix(in srgb, var(--tn-danger) 12%, transparent);
+  border-radius: var(--radius-control);
+}
+
+.fb-actions {
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+
+/* 提交成功态 */
+.fb-done {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 18px 8px 8px;
+  text-align: center;
+}
+
+.fb-done h3 {
+  margin: 12px 0 6px;
+}
+
+.fb-done p {
+  margin: 0;
+}
+
+.fb-done-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  font-size: 26px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--tn-accent);
+  border-radius: 50%;
+}

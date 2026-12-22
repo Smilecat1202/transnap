@@ -4,6 +4,7 @@ mod capture;
 mod clipboard_watch;
 mod config;
 mod explain;
+mod feedback;
 mod hashing;
 mod http_util;
 mod ocr;
@@ -2307,6 +2308,7 @@ pub fn run() {
             boyenote::boyenote_save_token,
             boyenote::boyenote_folders,
             boyenote::save_to_boyenote,
+            feedback::submit_feedback,
             generate_qr,
             decode_qr,
             save_image_to_pictures,

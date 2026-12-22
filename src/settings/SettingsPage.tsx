@@ -11,6 +11,7 @@ import { setThemePreference, type ThemePreference } from "../theme";
 import ShortcutRecorder from "./ShortcutRecorder";
 import { toast } from "../components/toast";
 import Switch from "../components/Switch";
+import FeedbackModal from "../components/FeedbackModal";
 import BoyenoteIntegration from "../components/BoyenoteIntegration";
 import ToolboxTab from "../tools/ToolboxTab";
 import "./settings.css";
@@ -153,7 +154,7 @@ const ABOUT_LINKS: AboutLink[] = [
     id: "feedback",
     label: "问题反馈",
     hint: "报告缺陷与功能建议",
-    url: `${REPO_URL}/issues`,
+    url: null,
   },
   {
     id: "update",
@@ -243,6 +244,7 @@ export default function SettingsPage() {
   } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [showFeedback, setShowFeedback] = useState(false);
   const firstRun = useRef(true);
 
   useEffect(() => {
@@ -1877,7 +1879,9 @@ export default function SettingsPage() {
                   <h2>快捷入口</h2>
                   <div className="about-link-list">
                     {ABOUT_LINKS.map((link) => {
-                      const enabled = link.url !== null;
+                      // The feedback row opens an in-app form (no external URL),
+                      // so it is clickable even though its url is null.
+                      const enabled = link.url !== null || link.id === "feedback";
                       return (
                         <button
                           key={link.id}
@@ -1885,6 +1889,10 @@ export default function SettingsPage() {
                           className="about-link"
                           disabled={!enabled}
                           onClick={() => {
+                            if (link.id === "feedback") {
+                              setShowFeedback(true);
+                              return;
+                            }
                             if (link.url) {
                               openUrl(link.url).catch((error) =>
                                 toast.error(`打开失败：${String(error)}`),
@@ -1940,6 +1948,9 @@ export default function SettingsPage() {
           </main>
         </div>
       </div>
+      {showFeedback && (
+        <FeedbackModal onClose={() => setShowFeedback(false)} />
+      )}
     </div>
   );
 }
