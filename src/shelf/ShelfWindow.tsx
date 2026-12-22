@@ -556,14 +556,16 @@ export default function ShelfWindow() {
                         payload={async () => {
                           const payload: BoyenotePayload = {
                             title: deriveTitle(item),
-                            markdown: item.text ?? item.ocrText ?? "",
+                            // 图片卡片只存图，不把 OCR 文本混入正文；
+                            // 文本卡片才用文字内容。
+                            markdown:
+                              item.kind === "text" ? (item.text ?? "") : "",
                           };
                           if (item.kind === "image" && item.imageFile) {
                             payload.imagePath = await invoke<string>(
                               "image_path",
                               { file: item.imageFile },
                             );
-                            if (item.ocrText) payload.markdown = item.ocrText;
                           }
                           return payload;
                         }}

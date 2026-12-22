@@ -2269,7 +2269,7 @@ export default function CaptureOverlay() {
                 .replace(/[:T]/g, "-");
               return {
                 title: `Transnap 截图 ${stamp}`,
-                markdown: "Transnap 截图采集",
+                markdown: "",
                 png: pngBytes.current,
               };
             }}

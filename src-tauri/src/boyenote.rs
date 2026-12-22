@@ -405,6 +405,9 @@ mod tests {
             ensure_image_tokens(String::new(), 2),
             "![](clip-img:0000)\n\n![](clip-img:0001)"
         );
+        // Pure image clip: empty body yields only the image token, no leftover
+        // text and no leading blank line.
+        assert_eq!(ensure_image_tokens(String::new(), 1), "![](clip-img:0000)");
     }
 
     #[test]
