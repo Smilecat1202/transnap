@@ -17,7 +17,7 @@ pnpm build
 cd src-tauri
 cargo fmt
 cargo clippy
-cargo test -- --skip keyring_roundtrip_and_delete
+cargo test
 ```
 
 - 确认本次改动对应的文档、`BACKLOG.md` 状态已同步，无遗留临时调试代码。
@@ -40,11 +40,10 @@ git push origin main --tags
 
 ## 自动构建与发布
 
-- 推送 `v*` tag 触发 `.github/workflows/release.yml`，在三个目标上构建：
+- 推送 `v*` tag 触发 `.github/workflows/release.yml`，在两个 macOS 目标上构建：
   - macOS Apple Silicon（aarch64）
   - macOS Intel（x86_64）
-  - Windows
-- tauri-action 自动把安装包上传到 GitHub Release，并生成一个**草稿（draft）**版本，非预发布。
+- tauri-action 自动把安装包上传到 GitHub Release，并生成一个**草稿（draft）**版本，非预发布。Windows 暂不通过该流程发布。
 - 日常推送到 `main` 或 PR 会触发 `ci.yml`（macOS/Windows 双端构建、测试、格式检查），用于持续回归。
 
 ## 发布后

@@ -23,8 +23,8 @@
 ## 关键文件
 
 - `src/tools/SleepTool.tsx`：界面、开关与倒计时
-- `src/sleep.rs`：全局会话、定时与命令（`prevent_sleep` / `allow_sleep` / `sleep_status`）
-- `src/sleep/macos.rs` `src/sleep/windows.rs`：平台电源断言
+- `src-tauri/src/sleep.rs`：全局会话、定时与命令（`prevent_sleep` / `allow_sleep` / `sleep_status`）
+- `src-tauri/src/sleep/macos.rs` `src-tauri/src/sleep/windows.rs`：平台电源断言
 - 样式：`src/tools/tools.css`（`.sleep-*` 类）
 
 ## 状态

@@ -18,6 +18,8 @@
   - [防休眠](development/tools/sleep.md)
   - [批量重命名](development/tools/rename.md)
   - [工具总览](development/tools/overview.md)
+- 外部集成：
+  - [拨叶笔记集成](development/integrations/boyenote.md)
 - [发版流程](development/release.md) — 版本号规则、发版检查清单、CI/Release 联动
 - [更新日志](../CHANGELOG.md) — 按版本记录显著变更
 
