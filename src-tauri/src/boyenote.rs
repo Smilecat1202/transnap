@@ -215,7 +215,11 @@ fn content_type_for(file_name: &str) -> &'static str {
 
 /// Ensure the body carries one `clip-img:N` token per image so Boyenote can
 /// swap in the saved image link. Tokens already present are left untouched, and
-/// a non-empty body is separated from the tokens with a blank line.
+/// a non-empty body is separated from the images with a blank line.
+///
+/// Each token is emitted inside Markdown image syntax `![](clip-img:N)`. Boyenote
+/// replaces the token with the library-relative path, so the note renders the
+/// picture inline; a bare token would collapse to a plain-text path.
 fn ensure_image_tokens(mut markdown: String, image_count: usize) -> String {
     for index in 0..image_count {
         let token = format!("clip-img:{index:04}");
@@ -223,7 +227,7 @@ fn ensure_image_tokens(mut markdown: String, image_count: usize) -> String {
             if !markdown.trim().is_empty() {
                 markdown.push_str("\n\n");
             }
-            markdown.push_str(&token);
+            markdown.push_str(&format!("![]({token})"));
         }
     }
     markdown
@@ -390,21 +394,22 @@ mod tests {
 
     #[test]
     fn image_tokens_appended_for_each_image() {
-        // One image, non-empty body: token is separated by a blank line.
+        // One image, non-empty body: the image is separated by a blank line and
+        // emitted as Markdown image syntax so Boyenote renders it inline.
         assert_eq!(
             ensure_image_tokens("正文".to_string(), 1),
-            "正文\n\nclip-img:0000"
+            "正文\n\n![](clip-img:0000)"
         );
         // Two images get zero-padded sequential tokens.
         assert_eq!(
             ensure_image_tokens(String::new(), 2),
-            "clip-img:0000\n\nclip-img:0001"
+            "![](clip-img:0000)\n\n![](clip-img:0001)"
         );
     }
 
     #[test]
     fn existing_image_token_is_not_duplicated() {
-        let body = "正文\n\nclip-img:0000".to_string();
+        let body = "正文\n\n![](clip-img:0000)".to_string();
         assert_eq!(ensure_image_tokens(body.clone(), 1), body);
     }
 
