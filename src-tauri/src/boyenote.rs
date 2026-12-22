@@ -65,7 +65,7 @@ fn app_installed() -> bool {
     #[cfg(target_os = "macos")]
     {
         let candidates = [
-            format!("/Applications/拨叶笔记.app"),
+            "/Applications/拨叶笔记.app".to_string(),
             format!(
                 "{}/Applications/拨叶笔记.app",
                 std::env::var("HOME").unwrap_or_default()

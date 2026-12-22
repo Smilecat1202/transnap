@@ -590,11 +590,10 @@ fn install_capture_focus_monitor(app: &AppHandle) {
                                 return false;
                             }
                             let f = ns.frame();
-                            let inside = pointer_loc.x >= f.origin.x
+                            pointer_loc.x >= f.origin.x
                                 && pointer_loc.x < f.origin.x + f.size.width
                                 && pointer_loc.y >= f.origin.y
-                                && pointer_loc.y < f.origin.y + f.size.height;
-                            inside
+                                && pointer_loc.y < f.origin.y + f.size.height
                         })
                     });
                     if under_pointer {
