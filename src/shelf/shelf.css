@@ -312,15 +312,33 @@
   color: var(--tn-muted);
 }
 
-/* Favorite control: a frosted glass capsule that takes over the timestamp
-   slot in the card head. At rest the timestamp shows; on hover the timestamp
-   fades out and the capsule fades in over the same spot, so the layout never
-   shifts. One control for every card kind. */
-.s-fav-pill {
+/* Head action group: absolutely positioned in the head's right slot, holding
+   the Boyenote quick-save icon beside the favorite capsule. At rest the
+   timestamp shows; on hover the timestamp fades out and this group fades in
+   over the same spot, so the layout never shifts. Keeping both controls in one
+   row avoids wrapping the quick-save onto its own line. */
+.s-card-head-actions {
   position: absolute;
   right: 0;
   top: 50%;
   transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+  z-index: 3;
+}
+
+.s-card.is-focus .s-card-head-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Favorite capsule: lives inside the head action group above. */
+.s-fav-pill {
+  flex: none;
   height: 24px;
   min-width: 40px;
   padding: 0 11px;
@@ -334,15 +352,11 @@
   backdrop-filter: blur(8px);
   color: var(--tn-muted);
   cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
   transition:
-    opacity 0.16s ease,
     background 0.16s ease,
     color 0.16s ease,
     border-color 0.16s ease;
-  z-index: 3;
 }
 
 .s-fav-pill svg {
@@ -381,9 +395,9 @@
   color: #fbbf24;
 }
 
-/* ---------- Timestamp / capsule swap (all cards) ---------- */
+/* ---------- Timestamp / action-group swap (all cards) ---------- */
 
-/* On hover the timestamp fades out and the favorite capsule fades in over the
+/* On hover the timestamp fades out and the head action group fades in over the
    same slot, for every card kind. */
 .s-card-time {
   transition: opacity 0.15s ease;
@@ -391,11 +405,6 @@
 
 .s-card.is-focus .s-card-time {
   opacity: 0;
-}
-
-.s-card.is-focus .s-fav-pill {
-  opacity: 1;
-  pointer-events: auto;
 }
 
 /* ---------- Copy feedback ---------- */
@@ -417,10 +426,12 @@
   z-index: 5;
 }
 
-/* ---------- Pin feedback bubble (anchored beside the star) ---------- */
+/* ---------- Pin feedback bubble (anchored beside the action group) ---------- */
 
-/* Sits immediately to the left of the head capsule so the confirmation is
-   right where the user clicked, instead of at the bottom of the panel. */
+/* Sits immediately to the left of the head action group so the confirmation is
+   right where the user clicked, instead of at the bottom of the panel. The
+   default offset clears the favorite capsule alone; when the Boyenote icon is
+   also present the wider group pushes the bubble further left. */
 .s-pin-tip {
   position: absolute;
   right: 54px;
@@ -436,6 +447,12 @@
   background: rgba(15, 23, 42, 0.85);
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.28);
   animation: s-pin-tip-in 0.18s ease;
+}
+
+/* Paired cards show the 26px Boyenote icon + 6px gap before the 40px capsule,
+   so clear the full 72px group plus a 6px gutter. */
+.s-card.is-boyenote .s-pin-tip {
+  right: 78px;
 }
 
 /* Favoriting reads in the accent color; canceling stays neutral. */
@@ -546,16 +563,9 @@
   opacity: 0;
 }
 
-/* ---------- Boyenote quick-save (paired users only, hover to reveal) ---------- */
-.s-card-actions {
-  display: none;
-  margin-top: 6px;
-}
-
-.s-card.is-focus .s-card-actions {
-  display: flex;
-}
-
+/* ---------- Boyenote quick-save icon (paired users only) ----------
+   The icon lives in the head action group beside the favorite capsule and
+   inherits that group's hover reveal. */
 .s-card-save-icon {
   display: inline-flex;
   align-items: center;

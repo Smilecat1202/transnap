@@ -514,7 +514,7 @@ export default function ShelfWindow() {
                   color ? "is-color" : ""
                 } ${item.pinned ? "is-pinned" : ""} ${
                   isFocus ? "is-focus" : ""
-                }`}
+                } ${boyenotePaired ? "is-boyenote" : ""}`}
                 onClick={(event) => copyItem(item, event)}
                 onDoubleClick={() => removeItem(item.id)}
                 title="单击复制 · 双击移除"
@@ -537,18 +537,48 @@ export default function ShelfWindow() {
                   >
                     {relativeTime(item.createdAt)}
                   </span>
-                  {/* The pin control occupies the timestamp slot in every
-                      card head: on hover the timestamp fades out and this
-                      capsule fades in over the same spot. */}
-                  <button
-                    type="button"
-                    className={`s-fav-pill ${item.pinned ? "is-pinned" : ""}`}
-                    onClick={(event) => togglePin(event, item)}
-                    title={item.pinned ? "取消收藏" : "收藏（不过期）"}
-                    aria-label="收藏"
+                  {/* Hover-revealed action group in the head's right slot:
+                      the Boyenote quick-save (paired users only) sits next to
+                      the favorite capsule instead of wrapping to its own row.
+                      On hover the timestamp fades out and this group fades in
+                      over the same spot. The wrapper swallows clicks so they
+                      never copy or remove the card. */}
+                  <div
+                    className="s-card-head-actions"
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
                   >
-                    <StarIcon filled={item.pinned} />
-                  </button>
+                    {boyenotePaired && (
+                      <BoyenoteButton
+                        icon
+                        pairedOnly
+                        className="s-card-save-icon"
+                        payload={async () => {
+                          const payload: BoyenotePayload = {
+                            title: deriveTitle(item),
+                            markdown: item.text ?? item.ocrText ?? "",
+                          };
+                          if (item.kind === "image" && item.imageFile) {
+                            payload.imagePath = await invoke<string>(
+                              "image_path",
+                              { file: item.imageFile },
+                            );
+                            if (item.ocrText) payload.markdown = item.ocrText;
+                          }
+                          return payload;
+                        }}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className={`s-fav-pill ${item.pinned ? "is-pinned" : ""}`}
+                      onClick={(event) => togglePin(event, item)}
+                      title={item.pinned ? "取消收藏" : "收藏（不过期）"}
+                      aria-label="收藏"
+                    >
+                      <StarIcon filled={item.pinned} />
+                    </button>
+                  </div>
                 </div>
 
                 {/* One body per card. The same element shows the compact
@@ -571,36 +601,6 @@ export default function ShelfWindow() {
                         {item.text ?? item.ocrText ?? ""}
                       </p>
                     )}
-                  </div>
-                )}
-
-                {/* Quick-save only for users who paired the integration; the
-                    wrapper swallows click/double-click so it never copies or
-                    removes the card. */}
-                {boyenotePaired && (
-                  <div
-                    className="s-card-actions"
-                    onClick={(event) => event.stopPropagation()}
-                    onDoubleClick={(event) => event.stopPropagation()}
-                  >
-                    <BoyenoteButton
-                      icon
-                      pairedOnly
-                      className="s-card-save-icon"
-                      payload={async () => {
-                        const payload: BoyenotePayload = {
-                          title: deriveTitle(item),
-                          markdown: item.text ?? item.ocrText ?? "",
-                        };
-                        if (item.kind === "image" && item.imageFile) {
-                          payload.imagePath = await invoke<string>("image_path", {
-                            file: item.imageFile,
-                          });
-                          if (item.ocrText) payload.markdown = item.ocrText;
-                        }
-                        return payload;
-                      }}
-                    />
                   </div>
                 )}
 
