@@ -1639,6 +1639,16 @@ export default function CaptureOverlay() {
     };
 
     const onDomKey = (event: KeyboardEvent) => {
+      // WKWebView plays the system alert through doCommandBySelector for any
+      // key the page does not claim. Swallow every key outside a text field so
+      // intermediate steps never beep; editable targets keep normal entry.
+      const target = event.target as Node | null;
+      const editable =
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+      if (!editable) event.preventDefault();
       dispatchKey(event);
     };
     window.addEventListener("keydown", onDomKey);
