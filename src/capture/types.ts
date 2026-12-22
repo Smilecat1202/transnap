@@ -35,7 +35,6 @@ export interface AppSettings {
   shelfEdgeOrigin: number;
   shelfEdgeThickness: number;
   disabledTools: string[];
-  showAdvancedTools: boolean;
   captureDefaultAction: string;
   captureShutterSound: boolean;
   captureKeepShadow: boolean;

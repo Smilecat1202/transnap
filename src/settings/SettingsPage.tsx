@@ -1087,6 +1087,21 @@ export default function SettingsPage() {
             {tab === "clipboard" && (
               <div className="card-stack">
                 <section className="form-card">
+                  <h2>置物架</h2>
+                  <p className="card-desc">
+                    屏幕右边缘的快捷面板，鼠标移到边缘展开，查看收藏与最近内容
+                  </p>
+                  <div className="setting-row">
+                    <span className="setting-label">启用置物架</span>
+                    <Switch
+                      checked={settings?.shelfEnabled !== false}
+                      onChange={toggleShelfEnabled}
+                      ariaLabel="启用置物架"
+                    />
+                  </div>
+                </section>
+
+                <section className="form-card">
                   <h2>纯文本粘贴</h2>
                   <p className="card-desc">
                     一键剥离字体、颜色和表格样式，直接粘贴干净文本
@@ -1206,15 +1221,6 @@ export default function SettingsPage() {
                   <p className="card-desc">
                     右边缘的置物架入口，鼠标移到条上才展开；热区与条等长等宽
                   </p>
-
-                  <div className="setting-row">
-                    <span className="setting-label">启用置物架</span>
-                    <Switch
-                      checked={settings?.shelfEnabled !== false}
-                      onChange={toggleShelfEnabled}
-                      ariaLabel="启用置物架"
-                    />
-                  </div>
 
                   <div
                     className={`edge-block${
@@ -1731,8 +1737,6 @@ export default function SettingsPage() {
 
             {tab === "toolbox" && settings && (
               <ToolboxTab
-                settings={settings}
-                onPatch={patch}
                 onToggleTool={toggleToolEnabled}
                 isToolEnabled={isToolEnabled}
               />

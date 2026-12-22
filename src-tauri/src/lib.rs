@@ -1641,9 +1641,6 @@ fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
     if !settings.is_tool_enabled(&tool) {
         return Err(format!("「{tool}」已关闭，请在工具箱中开启"));
     }
-    if !settings.is_tool_visible(&tool) {
-        return Err(format!("「{tool}」当前未显示，请在工具箱中开启高级工具"));
-    }
     match tool.as_str() {
         "capture" => start_capture(&app),
         "shelf" => open_shelf_window(&app),
@@ -2763,10 +2760,6 @@ pub(crate) fn open_tools_window(app: &AppHandle, tool: &str) {
     let settings = config::load(app);
     if !settings.is_tool_enabled(tool) {
         eprintln!("[transnap] tool {tool} is disabled, ignoring request");
-        return;
-    }
-    if !settings.is_tool_visible(tool) {
-        eprintln!("[transnap] tool {tool} is hidden, ignoring request");
         return;
     }
 

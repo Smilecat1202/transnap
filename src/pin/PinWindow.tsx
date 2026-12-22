@@ -818,6 +818,9 @@ export default function PinWindow() {
         }
       }}
     >
+      {/* Fixed frame hugging the window edge (does not rotate with the image)
+          so a pinned image is always recognizable, even at low opacity. */}
+      <div className="pin-frame" />
       {imageUrl ? (
         <img
           className={`pin-image ${rotation === 90 || rotation === 270 ? "swapped" : ""}`}

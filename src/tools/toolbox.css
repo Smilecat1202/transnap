@@ -11,20 +11,8 @@
 .toolbox-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
-}
-
-.toolbox-bar-toggle {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-  color: var(--tn-text);
-}
-
-.toolbox-bar-label {
-  color: var(--tn-muted);
 }
 
 .toolbox-edit {
@@ -121,14 +109,6 @@
 .toolbox-card.is-off .toolbox-card-icon {
   color: var(--tn-muted);
   background: var(--track-off);
-}
-
-.toolbox-group-title {
-  margin: 4px 0 0;
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  color: var(--tn-muted);
 }
 
 @media (max-width: 560px) {

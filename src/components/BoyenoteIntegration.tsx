@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "./toast";
@@ -11,6 +11,27 @@ import {
 } from "./boyenote";
 import type { AppSettings } from "../capture/types";
 
+interface TreeNode extends BoyenoteFolder {
+  children: TreeNode[];
+}
+
+/// Build a parent -> children tree from the flat folder list. "root" and nodes
+/// without a known parent start the tree; the rest nest under their parent.
+function buildTree(folders: BoyenoteFolder[]): TreeNode[] {
+  const map = new Map<string, TreeNode>();
+  folders.forEach((folder) => map.set(folder.id, { ...folder, children: [] }));
+  const roots: TreeNode[] = [];
+  map.forEach((node) => {
+    const parent = node.parentId;
+    if (node.id === "root" || !parent || !map.has(parent)) {
+      roots.push(node);
+    } else {
+      map.get(parent)?.children.push(node);
+    }
+  });
+  return roots;
+}
+
 /// Settings card that reports Boyenote state and manages the one-time Bearer
 /// token pairing. The token entry stays collapsed until the user starts pairing.
 export default function BoyenoteIntegration() {
@@ -22,6 +43,8 @@ export default function BoyenoteIntegration() {
   const [folders, setFolders] = useState<BoyenoteFolder[]>([]);
   const [targetFolder, setTargetFolder] = useState("root");
   const [foldersLoading, setFoldersLoading] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
   const refresh = useCallback(() => {
     setChecking(true);
@@ -61,10 +84,7 @@ export default function BoyenoteIntegration() {
       return;
     }
     setFoldersLoading(true);
-    Promise.all([
-      fetchBoyenoteFolders(),
-      invoke<AppSettings>("get_settings"),
-    ])
+    Promise.all([fetchBoyenoteFolders(), invoke<AppSettings>("get_settings")])
       .then(([result, settings]) => {
         setFolders(result.folders);
         setTargetFolder(settings.boyenoteTargetFolder || "root");
@@ -88,9 +108,67 @@ export default function BoyenoteIntegration() {
     }
   };
 
+  const toggleCollapsed = (id: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const tree = useMemo(() => buildTree(folders), [folders]);
+
+  const renderTree = (nodes: TreeNode[], depth: number) =>
+    nodes.map((node) => {
+      const hasChildren = node.children.length > 0;
+      const isCollapsed = collapsed.has(node.id);
+      const selected = targetFolder === node.id;
+      return (
+        <div key={node.id}>
+          <div
+            className={`bn-tree-node${selected ? " selected" : ""}`}
+            style={{ paddingLeft: depth * 16 + 6 }}
+          >
+            {hasChildren ? (
+              <button
+                type="button"
+                className="bn-tree-caret"
+                onClick={() => toggleCollapsed(node.id)}
+                aria-label={isCollapsed ? "展开文件夹" : "折叠文件夹"}
+              >
+                {isCollapsed ? "▶" : "▼"}
+              </button>
+            ) : (
+              <span className="bn-tree-caret placeholder" />
+            )}
+            <button
+              type="button"
+              className="bn-tree-name"
+              onClick={() => void handleTargetChange(node.id)}
+            >
+              {node.id === "root" ? "根目录" : node.name}
+            </button>
+          </div>
+          {hasChildren && !isCollapsed && renderTree(node.children, depth + 1)}
+        </div>
+      );
+    });
+
   return (
     <section className="form-card">
-      <h2>拨叶笔记集成</h2>
+      <div className="bn-title-row">
+        <h2>拨叶笔记集成</h2>
+        <button
+          type="button"
+          className="bn-help-btn"
+          title="什么是拨叶笔记"
+          aria-label="什么是拨叶笔记"
+          onClick={() => setShowInfo(true)}
+        >
+          ?
+        </button>
+      </div>
       <p className="card-desc">把截图与翻译结果保存为拨叶笔记</p>
 
       <div className="bn-integration">
@@ -124,7 +202,7 @@ export default function BoyenoteIntegration() {
               >
                 <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
                 <path d="M21 3v5h-5" />
-                <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                <path d="M21 12a9 9 0 1 1-6.74-2.74L3 16" />
                 <path d="M8 16H3v5" />
               </svg>
             </button>
@@ -158,23 +236,13 @@ export default function BoyenoteIntegration() {
         </div>
 
         {paired && (
-          <div className="bn-target-row">
-            <label htmlFor="bn-target" className="bn-target-label">
-              保存位置
-            </label>
-            <select
-              id="bn-target"
-              className="bn-target-select"
-              value={targetFolder}
-              disabled={foldersLoading}
-              onChange={(event) => void handleTargetChange(event.target.value)}
-            >
-              {folders.map((folder) => (
-                <option key={folder.id} value={folder.id}>
-                  {folder.id === "root" ? "根目录" : folder.name}
-                </option>
-              ))}
-            </select>
+          <div className="bn-tree">
+            <span className="bn-tree-caption">保存位置</span>
+            {foldersLoading ? (
+              <span className="bn-tree-loading">加载中…</span>
+            ) : (
+              renderTree(tree, 0)
+            )}
           </div>
         )}
 
@@ -216,6 +284,26 @@ export default function BoyenoteIntegration() {
           </div>
         )}
       </div>
+
+      {showInfo && (
+        <div className="bn-modal-mask" onClick={() => setShowInfo(false)}>
+          <div className="bn-modal" onClick={(event) => event.stopPropagation()}>
+            <h3>什么是拨叶笔记</h3>
+            <p>
+              拨叶笔记是一款本地优先的笔记软件，支持 Markdown
+              笔记、图片、录音与网页剪藏，数据保存在你自己的电脑上。配对后，Transnap
+              可把截图和翻译结果一键保存为拨叶笔记。
+            </p>
+            <button
+              type="button"
+              className="bn-pair-btn primary"
+              onClick={() => setShowInfo(false)}
+            >
+              知道了
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

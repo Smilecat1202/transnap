@@ -6,6 +6,21 @@
   background: transparent;
 }
 
+/* Fixed frame around the whole window. It is a sibling of the rotating image
+   so it stays axis-aligned and stays fully visible regardless of image opacity. */
+.pin-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border: 2px solid #3b82f6;
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.35),
+    0 0 18px rgba(59, 130, 246, 0.55),
+    0 10px 32px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+
 .pin-image {
   position: absolute;
   top: 50%;

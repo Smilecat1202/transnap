@@ -6,10 +6,6 @@ const SETTINGS_FILE: &str = "settings.json";
 /// Identifier used for the editable, user-supplied endpoint.
 pub const CUSTOM_PROVIDER_ID: &str = "custom";
 
-/// Generic utilities that are not part of the capture workflow. They are hidden
-/// from the launcher by default and only surface when the user opts in.
-pub const ADVANCED_TOOLS: &[&str] = &["text", "security", "sleep", "rename"];
-
 /// A built-in provider whose endpoint is fixed and cannot be edited. The user
 /// only supplies an API key and picks a model returned by the provider.
 #[derive(Debug, Clone, Copy)]
@@ -155,10 +151,6 @@ pub struct AppSettings {
     /// is enabled. Storing the disabled set (rather than the enabled set) keeps
     /// newly added tools on by default and stays compatible with old configs.
     pub disabled_tools: Vec<String>,
-    /// Whether the generic, non-capture utilities in `ADVANCED_TOOLS` are shown
-    /// in the launcher. Off by default to keep the product focused; the user can
-    /// turn it on from the Advanced settings tab.
-    pub show_advanced_tools: bool,
     /// Translation style id (see `TRANSLATION_STYLES`).
     pub translation_style: String,
     /// Subject domain id (see `TRANSLATION_DOMAINS`).
@@ -193,14 +185,6 @@ impl AppSettings {
     pub fn is_tool_enabled(&self, tool: &str) -> bool {
         !self.disabled_tools.iter().any(|item| item == tool)
     }
-
-    /// Whether a tool should be shown in the launcher. The generic utilities in
-    /// `ADVANCED_TOOLS` stay hidden until the user opts in; core tools are always
-    /// visible.
-    pub fn is_tool_visible(&self, tool: &str) -> bool {
-        let advanced = ADVANCED_TOOLS.contains(&tool);
-        !advanced || self.show_advanced_tools
-    }
 }
 
 impl Default for AppSettings {
@@ -225,7 +209,6 @@ impl Default for AppSettings {
             shelf_edge_origin: 0.5,
             shelf_edge_thickness: 5.0,
             disabled_tools: Vec::new(),
-            show_advanced_tools: false,
             translation_style: "natural".to_string(),
             translation_domain: "general".to_string(),
             translation_temperature: 0.2,
