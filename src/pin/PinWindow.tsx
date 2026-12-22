@@ -1070,10 +1070,18 @@ export default function PinWindow() {
         >
           {savedName ? "已存" : "保存"}
         </button>
-        <button type="button" title="关闭（Esc / 双击）" onClick={close}>
-          关闭
-        </button>
       </div>
+
+      {/* The close button lives outside the wrapping toolbar so it can never be
+          clipped when the pinned window is shrunk below the toolbar width. */}
+      <button
+        type="button"
+        className={`pin-close ${toolbarVisible ? "visible" : ""}`}
+        title="关闭（Esc / 双击）"
+        onClick={close}
+      >
+        ×
+      </button>
     </div>
   );
 }
