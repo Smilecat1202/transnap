@@ -805,3 +805,20 @@ body {
   color: #fca5a5;
 }
 
+/* Windows runs an opaque capture window, so the loading state needs a solid,
+   centered backing instead of the translucent dim used over the live desktop. */
+html.os-windows .capture-loading {
+  background: #0f172a;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+html.os-windows .capture-loading p {
+  margin: 0;
+  color: #e2e8f0;
+  font-size: 14px;
+}
+

@@ -1096,6 +1096,10 @@ fn shelf_set_ignore(app: AppHandle, ignore: bool) -> Result<(), String> {
 fn open_shelf_internal(app: &AppHandle, explicit: bool) {
     if let Some(panel) = app.get_webview_window("shelf") {
         let _ = panel.set_ignore_cursor_events(false);
+        // The opaque Windows shelf starts hidden; reveal it before the panel
+        // slides in.
+        #[cfg(not(target_os = "macos"))]
+        let _ = panel.show();
     }
     // The handle is redundant while the panel is open; bring it back on close.
     if let Some(edge) = app.get_webview_window("edge") {
@@ -1132,6 +1136,19 @@ fn close_shelf_internal(app: &AppHandle) {
         std::thread::sleep(Duration::from_millis(80));
         let _ = delayed.emit_to("shelf", "shelf://close", ());
     });
+
+    // Wait for the panel to finish sliding out, then hide the opaque window so
+    // a closed shelf never leaves a solid block at the screen edge.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let for_hide = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(340));
+            if let Some(panel) = for_hide.get_webview_window("shelf") {
+                let _ = panel.hide();
+            }
+        });
+    }
 }
 
 /// Order a borderless window in or out on macOS, and show/hide it elsewhere.
@@ -1379,17 +1396,29 @@ fn create_edge_window(app: &AppHandle) {
         settings.shelf_edge_origin,
     );
 
-    let result = WebviewWindowBuilder::new(app, "edge", WebviewUrl::App("index.html#/edge".into()))
-        .position(x, y)
-        .inner_size(edge_width, edge_height)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .shadow(false)
-        .focused(false)
-        .build();
+    let mut builder =
+        WebviewWindowBuilder::new(app, "edge", WebviewUrl::App("index.html#/edge".into()))
+            .position(x, y)
+            .inner_size(edge_width, edge_height)
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .shadow(false)
+            .focused(false);
+
+    // The window is only as large as the trigger bar, so an opaque Windows
+    // window simply shows the solid bar; macOS keeps it transparent.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.transparent(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.transparent(false);
+    }
+
+    let result = builder.build();
 
     match result {
         Ok(window) => {
@@ -1510,18 +1539,30 @@ fn create_shelf_window(app: &AppHandle) {
     let x = monitor_x + logical_width - SHELF_WINDOW_WIDTH;
     let y = monitor_y;
 
-    let result =
+    let mut builder =
         WebviewWindowBuilder::new(app, "shelf", WebviewUrl::App("index.html#/shelf".into()))
             .position(x, y)
             .inner_size(SHELF_WINDOW_WIDTH, shelf_height)
             .decorations(false)
-            .transparent(true)
             .always_on_top(true)
             .skip_taskbar(true)
             .resizable(false)
             .shadow(false)
-            .focused(false)
-            .build();
+            .focused(false);
+
+    // macOS keeps the transparent window alive and slides the panel in place.
+    // Windows uses an opaque window that is hidden until the panel is opened, so
+    // a closed shelf never leaves a solid block at the screen edge.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.transparent(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.transparent(false).visible(false);
+    }
+
+    let result = builder.build();
 
     match result {
         Ok(window) => {
@@ -2802,7 +2843,7 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
         let width = monitor.width()? as f64;
         let height = monitor.height()? as f64;
 
-        let window_builder = WebviewWindowBuilder::new(
+        let mut window_builder = WebviewWindowBuilder::new(
             app,
             label.as_str(),
             WebviewUrl::App("index.html#/capture".into()),
@@ -2810,13 +2851,24 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
         .position(x, y)
         .inner_size(width, height)
         .decorations(false)
-        .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(false)
         .shadow(false)
         .visible(false)
         .visible_on_all_workspaces(true);
+
+        // macOS composites the overlay over the live desktop and needs a
+        // transparent window; elsewhere an opaque window avoids the WebView2
+        // white-block and the focus-loss background rendering problems.
+        #[cfg(target_os = "macos")]
+        {
+            window_builder = window_builder.transparent(true);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            window_builder = window_builder.transparent(false);
+        }
 
         #[cfg(target_os = "macos")]
         let window = window_builder.build()?;
@@ -3014,6 +3066,7 @@ fn preserved_window_ids(app: &AppHandle) -> Vec<u32> {
 }
 
 pub(crate) fn start_capture(app: &AppHandle) {
+    println!("[transnap] start_capture requested");
     if is_tool_disabled(app, "capture") {
         eprintln!("[transnap] capture is disabled, ignoring request");
         return;
@@ -3230,6 +3283,17 @@ fn present_capture_overlays(
 #[cfg(not(target_os = "macos"))]
 fn present_capture_overlays(app: &AppHandle) {
     let monitors = xcap::Monitor::all().unwrap_or_default();
+    let capture_labels: Vec<String> = app
+        .webview_windows()
+        .keys()
+        .filter(|label| label.starts_with("capture-"))
+        .cloned()
+        .collect();
+    println!(
+        "[transnap] presenting capture overlays: {} window(s), {} monitor(s)",
+        capture_labels.len(),
+        monitors.len()
+    );
     for (label, window) in app.webview_windows() {
         if !label.starts_with("capture-") {
             continue;

@@ -26,8 +26,19 @@ pub(crate) fn open_settings_window(app: &AppHandle) {
         WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
             .title("Transnap")
             .inner_size(860.0, 620.0)
-            .min_inner_size(760.0, 560.0)
-            .transparent(true);
+            .min_inner_size(760.0, 560.0);
+
+    // macOS keeps the glassy transparent settings window; Windows uses an
+    // opaque surface because WebView2 cannot composite translucent windows
+    // reliably (white flashes and blur-fallback artifacts).
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.transparent(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.transparent(false);
+    }
 
     // Keep the native traffic lights but let the HTML glass surface extend
     // under a transparent title bar (macOS only).
