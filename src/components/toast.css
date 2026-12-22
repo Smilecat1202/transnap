@@ -11,14 +11,16 @@
   gap: 10px;
   z-index: 99999;
   pointer-events: none;
-  max-width: min(86vw, 560px);
+  max-width: min(96vw, 560px);
 }
 
 .toast {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 13px 22px 13px 16px;
+  gap: 10px;
+  width: max-content;
+  max-width: 96vw;
+  padding: 12px 16px 12px 14px;
   border-radius: 14px;
   font-size: 15px;
   font-weight: 600;
@@ -45,8 +47,9 @@
 }
 
 .toast-msg {
-  white-space: pre-wrap;
-  word-break: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .toast-success .toast-icon {

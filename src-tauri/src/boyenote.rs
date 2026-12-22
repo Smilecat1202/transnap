@@ -179,7 +179,7 @@ async fn ensure_authorized_port(token: &str) -> Result<u16, String> {
         return Ok(port);
     }
     if find_port().await.is_some() {
-        return Err("拨叶笔记令牌不正确，请重新配对".to_string());
+        return Err("令牌不正确，请重新配对".to_string());
     }
     if !app_installed() {
         return Err("未安装拨叶笔记".to_string());
