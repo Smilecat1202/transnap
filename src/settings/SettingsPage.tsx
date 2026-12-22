@@ -138,12 +138,29 @@ type AboutLink = {
   url: string | null;
 };
 
-// Repository and feedback URLs are not configured yet. Keep them null so the
-// rows render in a disabled state; fill in a URL to activate the row.
+// Public project URLs. The repository is open source, so every row points to a
+// real resource instead of rendering in a disabled state.
+const REPO_URL = "https://github.com/Smilecat1202/transnap";
+
 const ABOUT_LINKS: AboutLink[] = [
-  { id: "github", label: "GitHub 仓库", hint: "查看源码与 issue", url: null },
-  { id: "feedback", label: "问题反馈", hint: "报告缺陷与功能建议", url: null },
-  { id: "update", label: "检查更新", hint: "自动更新即将支持", url: null },
+  {
+    id: "github",
+    label: "GitHub 仓库",
+    hint: "查看源码与 issue",
+    url: REPO_URL,
+  },
+  {
+    id: "feedback",
+    label: "问题反馈",
+    hint: "报告缺陷与功能建议",
+    url: `${REPO_URL}/issues`,
+  },
+  {
+    id: "update",
+    label: "检查更新",
+    hint: "查看最新版本与安装包",
+    url: `${REPO_URL}/releases`,
+  },
 ];
 
 function AboutLinkIcon({ id }: { id: AboutLinkId }) {

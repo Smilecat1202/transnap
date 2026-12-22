@@ -44,15 +44,39 @@ export default function BoyenoteIntegration() {
   const [targetFolder, setTargetFolder] = useState("root");
   const [foldersLoading, setFoldersLoading] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
+  const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+
+  // Re-fetch the vault folder list and the saved destination. Kept separate so
+  // the refresh button can recover a partial list returned during startup.
+  const loadFolders = useCallback(async () => {
+    setFoldersLoading(true);
+    try {
+      const [result, settings] = await Promise.all([
+        fetchBoyenoteFolders(),
+        invoke<AppSettings>("get_settings"),
+      ]);
+      setFolders(result.folders);
+      setTargetFolder(settings.boyenoteTargetFolder || "root");
+    } catch {
+      // Not paired yet or the app was still starting; leave the list empty.
+    } finally {
+      setFoldersLoading(false);
+    }
+  }, []);
 
   const refresh = useCallback(() => {
     setChecking(true);
     fetchBoyenoteStatus()
-      .then(setStatus)
+      .then((next) => {
+        setStatus(next);
+        if (next.paired === true && next.running === true) {
+          void loadFolders();
+        }
+      })
       .catch(() => undefined)
       .finally(() => setChecking(false));
-  }, []);
+  }, [loadFolders]);
 
   useEffect(() => {
     refresh();
@@ -83,15 +107,8 @@ export default function BoyenoteIntegration() {
       setFolders([]);
       return;
     }
-    setFoldersLoading(true);
-    Promise.all([fetchBoyenoteFolders(), invoke<AppSettings>("get_settings")])
-      .then(([result, settings]) => {
-        setFolders(result.folders);
-        setTargetFolder(settings.boyenoteTargetFolder || "root");
-      })
-      .catch((reason) => toast.error(String(reason)))
-      .finally(() => setFoldersLoading(false));
-  }, [paired, running]);
+    void loadFolders();
+  }, [paired, running, loadFolders]);
 
   const handleTargetChange = async (id: string) => {
     setTargetFolder(id);
@@ -108,6 +125,26 @@ export default function BoyenoteIntegration() {
     }
   };
 
+  // Pick from the folder tree modal, then close it.
+  const pickNode = async (id: string) => {
+    await handleTargetChange(id);
+    setShowFolderPicker(false);
+  };
+
+  // Close any open modal with Escape instead of forcing a mask click.
+  useEffect(() => {
+    if (!showInfo && !showFolderPicker) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setShowInfo(false);
+        setShowFolderPicker(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showInfo, showFolderPicker]);
+
   const toggleCollapsed = (id: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -118,6 +155,12 @@ export default function BoyenoteIntegration() {
   };
 
   const tree = useMemo(() => buildTree(folders), [folders]);
+
+  // Display name of the currently saved destination (always visible inline).
+  const currentTargetName = useMemo(() => {
+    if (targetFolder === "root") return "根目录";
+    return folders.find((folder) => folder.id === targetFolder)?.name ?? "根目录";
+  }, [targetFolder, folders]);
 
   const renderTree = (nodes: TreeNode[], depth: number) =>
     nodes.map((node) => {
@@ -145,7 +188,7 @@ export default function BoyenoteIntegration() {
             <button
               type="button"
               className="bn-tree-name"
-              onClick={() => void handleTargetChange(node.id)}
+              onClick={() => void pickNode(node.id)}
             >
               {node.id === "root" ? "根目录" : node.name}
             </button>
@@ -202,7 +245,7 @@ export default function BoyenoteIntegration() {
               >
                 <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
                 <path d="M21 3v5h-5" />
-                <path d="M21 12a9 9 0 1 1-6.74-2.74L3 16" />
+                <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
                 <path d="M8 16H3v5" />
               </svg>
             </button>
@@ -236,13 +279,18 @@ export default function BoyenoteIntegration() {
         </div>
 
         {paired && (
-          <div className="bn-tree">
-            <span className="bn-tree-caption">保存位置</span>
-            {foldersLoading ? (
-              <span className="bn-tree-loading">加载中…</span>
-            ) : (
-              renderTree(tree, 0)
-            )}
+          <div className="bn-target">
+            <span className="bn-target-label">保存位置</span>
+            <div className="bn-target-current">
+              <span className="bn-target-name">{currentTargetName}</span>
+              <button
+                type="button"
+                className="bn-pair-btn ghost"
+                onClick={() => setShowFolderPicker(true)}
+              >
+                选择
+              </button>
+            </div>
           </div>
         )}
 
@@ -289,7 +337,7 @@ export default function BoyenoteIntegration() {
         <div className="bn-modal-mask" onClick={() => setShowInfo(false)}>
           <div className="bn-modal" onClick={(event) => event.stopPropagation()}>
             <h3>什么是拨叶笔记</h3>
-            <p>
+            <p className="bn-modal-scroll">
               拨叶笔记是一款本地优先的笔记软件，支持 Markdown
               笔记、图片、录音与网页剪藏，数据保存在你自己的电脑上。配对后，Transnap
               可把截图和翻译结果一键保存为拨叶笔记。
@@ -301,6 +349,27 @@ export default function BoyenoteIntegration() {
             >
               知道了
             </button>
+          </div>
+        </div>
+      )}
+
+      {showFolderPicker && (
+        <div
+          className="bn-modal-mask"
+          onClick={() => setShowFolderPicker(false)}
+        >
+          <div
+            className="bn-modal bn-folder-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3>选择保存位置</h3>
+            <div className="bn-folder-tree">
+              {foldersLoading ? (
+                <span className="bn-tree-loading">加载中…</span>
+              ) : (
+                renderTree(tree, 0)
+              )}
+            </div>
           </div>
         </div>
       )}

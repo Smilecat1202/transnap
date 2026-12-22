@@ -696,7 +696,11 @@ fn remove_capture_focus_monitor(app: &AppHandle) {
 /// thread because it touches NSCursor.
 #[cfg(target_os = "macos")]
 #[tauri::command]
-fn set_eraser_cursor(app: AppHandle, active: bool, inside: bool) {
+fn set_eraser_cursor(app: AppHandle, window: tauri::Window, active: bool, inside: bool) {
+    // Hidden pre-created overlays must not touch the global cursor.
+    if !window.is_visible().unwrap_or(false) {
+        return;
+    }
     ERASER_CURSOR_ACTIVE.store(active, std::sync::atomic::Ordering::SeqCst);
     ERASER_POINTER_INSIDE.store(inside, std::sync::atomic::Ordering::SeqCst);
     let _ = app.run_on_main_thread(move || {
@@ -712,7 +716,12 @@ fn set_eraser_cursor(app: AppHandle, active: bool, inside: bool) {
 /// or closes. Runs on the main thread because it touches NSCursor.
 #[cfg(target_os = "macos")]
 #[tauri::command]
-fn set_panel_cursor(app: AppHandle, active: bool) {
+fn set_panel_cursor(app: AppHandle, window: tauri::Window, active: bool) {
+    // Pre-created overlays are hidden at launch. Ignore their mount-time sync so
+    // they never push a crosshair onto the global cursor over the settings window.
+    if !window.is_visible().unwrap_or(false) {
+        return;
+    }
     PANEL_MODE.store(active, std::sync::atomic::Ordering::SeqCst);
     let _ = app.run_on_main_thread(move || {
         if active {
@@ -2872,9 +2881,6 @@ pub(crate) fn dismiss_capture(app: &AppHandle) {
         ERASER_CURSOR_ACTIVE.swap(false, std::sync::atomic::Ordering::SeqCst);
         ERASER_POINTER_INSIDE.swap(false, std::sync::atomic::Ordering::SeqCst);
         PANEL_MODE.swap(false, std::sync::atomic::Ordering::SeqCst);
-        let _ = app.run_on_main_thread(|| {
-            objc2_app_kit::NSCursor::crosshairCursor().set();
-        });
     }
 
     for (label, window) in app.webview_windows() {

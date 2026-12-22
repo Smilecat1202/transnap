@@ -1511,7 +1511,7 @@ textarea:focus-visible,
   background: var(--menu-input-bg, #fff);
   border: 1px solid var(--border-subtle, rgba(120, 120, 128, 0.3));
   border-radius: 50%;
-  cursor: help;
+  cursor: pointer;
 }
 
 .bn-help-btn:hover {
@@ -1519,18 +1519,35 @@ textarea:focus-visible,
   border-color: var(--accent, #6366f1);
 }
 
-.bn-tree {
+.bn-target {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle, rgba(120, 120, 128, 0.18));
 }
 
-.bn-tree-caption {
+.bn-target-label {
   display: block;
   margin-bottom: 8px;
   font-size: 13px;
   font-weight: 500;
   color: var(--text-secondary, #64748b);
+}
+
+.bn-target-current {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bn-target-name {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary, #0f172a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bn-tree-loading {
@@ -1599,6 +1616,9 @@ textarea:focus-visible,
 
 .bn-modal {
   width: min(380px, calc(100vw - 48px));
+  max-height: min(80vh, 640px);
+  display: flex;
+  flex-direction: column;
   padding: 20px;
   background: var(--menu-input-bg, #fff);
   border-radius: 14px;
@@ -1616,6 +1636,21 @@ textarea:focus-visible,
   font-size: 13px;
   line-height: 1.7;
   color: var(--text-secondary, #64748b);
+}
+
+.bn-modal-scroll {
+  overflow-y: auto;
+}
+
+.bn-folder-modal {
+  width: min(440px, calc(100vw - 48px));
+}
+
+.bn-folder-tree {
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .bn-pair-panel {

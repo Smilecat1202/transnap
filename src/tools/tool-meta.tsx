@@ -13,6 +13,7 @@ export interface ToolMeta {
   key: ToolKey;
   label: string;
   desc: string;
+  usage: string;
   icon: ReactNode;
 }
 
@@ -32,6 +33,7 @@ export const TOOLS: ToolMeta[] = [
     key: "qr",
     label: "二维码",
     desc: "文本生成二维码，识别图片中的码",
+    usage: "可从托盘菜单打开",
     icon: (
       <svg {...iconProps}>
         <rect x="3" y="3" width="7" height="7" rx="1.5" />
@@ -45,6 +47,7 @@ export const TOOLS: ToolMeta[] = [
     key: "batch",
     label: "图片批处理",
     desc: "批量压缩、转换格式、调整尺寸",
+    usage: "可从托盘菜单打开",
     icon: (
       <svg {...iconProps}>
         <rect x="3" y="5" width="18" height="14" rx="2" />
@@ -57,6 +60,7 @@ export const TOOLS: ToolMeta[] = [
     key: "ocr",
     label: "文字识别",
     desc: "离线 OCR，提取图片中的文字",
+    usage: "可从托盘菜单打开",
     icon: (
       <svg {...iconProps}>
         <path d="M4 7V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v2M20 17v2a1 1 0 01-1 1h-3M7 20H5a1 1 0 01-1-1v-2" />
@@ -68,6 +72,7 @@ export const TOOLS: ToolMeta[] = [
     key: "text",
     label: "文本工具",
     desc: "JSON、Base64、URL、简繁转换",
+    usage: "在本页点击打开",
     icon: (
       <svg {...iconProps}>
         <path d="M4 6h7M7.5 6v12M14 18l4-12 4 12M15.5 14.5h5" />
@@ -78,6 +83,7 @@ export const TOOLS: ToolMeta[] = [
     key: "security",
     label: "安全工具",
     desc: "密码生成，文件哈希校验",
+    usage: "在本页点击打开",
     icon: (
       <svg {...iconProps}>
         <path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" />
@@ -89,6 +95,7 @@ export const TOOLS: ToolMeta[] = [
     key: "sleep",
     label: "防休眠",
     desc: "阻止系统睡眠或屏幕熄灭",
+    usage: "在本页点击打开",
     icon: (
       <svg {...iconProps}>
         <path d="M20 14.5A8 8 0 119.5 4a6.5 6.5 0 0010.5 10.5z" />
@@ -99,6 +106,7 @@ export const TOOLS: ToolMeta[] = [
     key: "rename",
     label: "批量重命名",
     desc: "规则化批量改名，可预览",
+    usage: "在本页点击打开",
     icon: (
       <svg {...iconProps}>
         <path d="M12 20h9" />
