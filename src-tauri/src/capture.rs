@@ -382,6 +382,30 @@ fn capture_monitor_direct(
         let _ = DeleteDC(mem_dc);
         ReleaseDC(Some(desktop), screen_dc);
 
+        // TEMP DIAG: inspect channel order and alpha to diagnose the color shift.
+        if !buffer.is_empty() {
+            let mut alpha_min = 255u8;
+            let mut alpha_max = 0u8;
+            let mut opaque = 0usize;
+            for px in buffer.chunks_exact(4) {
+                let alpha = px[3];
+                if alpha < alpha_min {
+                    alpha_min = alpha;
+                }
+                if alpha > alpha_max {
+                    alpha_max = alpha;
+                }
+                if alpha == 255 {
+                    opaque += 1;
+                }
+            }
+            let first: Vec<u8> = buffer.iter().take(16).copied().collect();
+            println!(
+                "[diag] first 16 bytes (RGBA groups) {first:?} | alpha min={alpha_min} max={alpha_max} opaque={opaque}/{}",
+                buffer.len() / 4
+            );
+        }
+
         if scanned == 0 {
             return Err("GetDIBits returned 0 scan lines".to_string());
         }
