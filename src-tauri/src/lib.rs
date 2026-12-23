@@ -2473,8 +2473,6 @@ pub fn run() {
             register_accelerator(app.handle(), &settings.selection_shortcut);
             // Fixed shortcut for hiding and showing all pin windows.
             register_accelerator(app.handle(), TOGGLE_PINS_ACCELERATOR);
-            // TEMP-DIAG: modifier-free capture trigger for remote-desktop verification.
-            register_accelerator(app.handle(), "F8");
 
             // Restore clipboard monitoring when it was enabled before quit.
             if settings.clipboard_watch_enabled {
@@ -3080,10 +3078,13 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
 
     for (index, monitor) in monitors.iter().enumerate() {
         let label = format!("capture-{index}");
-        let x = monitor.x()? as f64;
-        let y = monitor.y()? as f64;
-        let width = monitor.width()? as f64;
-        let height = monitor.height()? as f64;
+        // Use normalized logical geometry: on Windows xcap reports physical
+        // pixels, which must not be passed straight through as logical points.
+        let meta = capture::monitor_meta(monitor, index)?;
+        let x = meta.x as f64;
+        let y = meta.y as f64;
+        let width = meta.logical_width as f64;
+        let height = meta.logical_height as f64;
 
         let mut window_builder = WebviewWindowBuilder::new(
             app,
@@ -3544,12 +3545,9 @@ fn present_capture_overlays(app: &AppHandle) {
             .strip_prefix("capture-")
             .and_then(|suffix| suffix.parse::<usize>().ok())
             && let Some(monitor) = monitors.get(index)
-            && let (Ok(monitor_x), Ok(monitor_y)) = (monitor.x(), monitor.y())
+            && let Ok(meta) = capture::monitor_meta(monitor, index)
         {
-            let _ = window.set_position(tauri::LogicalPosition::new(
-                monitor_x as f64,
-                monitor_y as f64,
-            ));
+            let _ = window.set_position(tauri::LogicalPosition::new(meta.x as f64, meta.y as f64));
         }
         let _ = window.show();
         let _ = window.set_focus();

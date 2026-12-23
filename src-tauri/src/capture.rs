@@ -144,19 +144,42 @@ fn frame_url(index: usize) -> String {
 }
 
 /// Read the metadata for every monitor without capturing pixels.
-fn monitor_meta(monitor: &Monitor, index: usize) -> Result<ScreenMeta, String> {
-    let logical_width = monitor.width().map_err(|e| e.to_string())?;
-    let logical_height = monitor.height().map_err(|e| e.to_string())?;
+pub(crate) fn monitor_meta(monitor: &Monitor, index: usize) -> Result<ScreenMeta, String> {
     let scale_factor = monitor.scale_factor().map_err(|e| e.to_string())? as f64;
+    let raw_x = monitor.x().map_err(|e| e.to_string())?;
+    let raw_y = monitor.y().map_err(|e| e.to_string())?;
+    let raw_width = monitor.width().map_err(|e| e.to_string())?;
+    let raw_height = monitor.height().map_err(|e| e.to_string())?;
+
+    // xcap's Monitor reports logical points on macOS but physical pixels on
+    // Windows. Normalize both into explicit logical and physical geometry.
+    #[cfg(target_os = "macos")]
+    let (x, y, logical_width, logical_height, physical_width, physical_height) = (
+        raw_x,
+        raw_y,
+        raw_width,
+        raw_height,
+        (raw_width as f64 * scale_factor).round() as u32,
+        (raw_height as f64 * scale_factor).round() as u32,
+    );
+    #[cfg(not(target_os = "macos"))]
+    let (x, y, logical_width, logical_height, physical_width, physical_height) = (
+        (raw_x as f64 / scale_factor).round() as i32,
+        (raw_y as f64 / scale_factor).round() as i32,
+        (raw_width as f64 / scale_factor).round() as u32,
+        (raw_height as f64 / scale_factor).round() as u32,
+        raw_width,
+        raw_height,
+    );
 
     Ok(ScreenMeta {
         index,
-        x: monitor.x().map_err(|e| e.to_string())?,
-        y: monitor.y().map_err(|e| e.to_string())?,
+        x,
+        y,
         logical_width,
         logical_height,
-        physical_width: (logical_width as f64 * scale_factor).round() as u32,
-        physical_height: (logical_height as f64 * scale_factor).round() as u32,
+        physical_width,
+        physical_height,
         scale_factor,
         is_primary: monitor.is_primary().unwrap_or(false),
         frame_url: frame_url(index),
@@ -193,7 +216,7 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
     let mut screens = Vec::with_capacity(monitors.len());
 
     for (index, monitor) in monitors.iter().enumerate() {
-        let meta = monitor_meta(monitor, index)?;
+        let mut meta = monitor_meta(monitor, index)?;
         println!(
             "[transnap] capturing screen {index} '{}' ({}, {}) {}x{} @{:.2}x",
             monitor.name().unwrap_or_default(),
@@ -205,6 +228,13 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
         );
 
         let image = monitor.capture_image().map_err(|e| e.to_string())?;
+        // The grabbed RgbaImage is the authority for the frame's physical size;
+        // re-derive the logical size so metadata and pixels can never disagree
+        // and trigger a length-assertion panic in the PNG encoder.
+        meta.physical_width = image.width();
+        meta.physical_height = image.height();
+        meta.logical_width = (meta.physical_width as f64 / meta.scale_factor).round() as u32;
+        meta.logical_height = (meta.physical_height as f64 / meta.scale_factor).round() as u32;
         let rgba = image.into_raw();
         screens.push(RawScreen {
             meta,
