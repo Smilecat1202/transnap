@@ -2473,6 +2473,8 @@ pub fn run() {
             register_accelerator(app.handle(), &settings.selection_shortcut);
             // Fixed shortcut for hiding and showing all pin windows.
             register_accelerator(app.handle(), TOGGLE_PINS_ACCELERATOR);
+            // TEMP-DIAG: modifier-free capture trigger for remote verification.
+            register_accelerator(app.handle(), "F9");
 
             // Restore clipboard monitoring when it was enabled before quit.
             if settings.clipboard_watch_enabled {
