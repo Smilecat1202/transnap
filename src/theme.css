@@ -124,7 +124,8 @@ body {
    a transparent/acrylic window washes out the text and falls back to
    white whenever the window loses focus.
    ============================================================ */
-html.os-windows {
+html.os-windows,
+html.os-windows[data-theme="light"] {
   --radius-window: 0px;
   --win-window-bg: #f3f4f7;
   --glass-bg: #f3f4f7;
