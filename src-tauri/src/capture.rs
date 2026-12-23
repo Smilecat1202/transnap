@@ -235,19 +235,34 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
         );
 
         let cap_t0 = std::time::Instant::now();
-        let image = monitor.capture_image().map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        let rgba = {
+            // xcap reports physical pixel geometry on Windows.
+            let px = monitor.x().map_err(|e| e.to_string())?;
+            let py = monitor.y().map_err(|e| e.to_string())?;
+            let pw = monitor.width().map_err(|e| e.to_string())?;
+            let ph = monitor.height().map_err(|e| e.to_string())?;
+            let buf = capture_monitor_direct(px, py, pw as i32, ph as i32)?;
+            // Keep metadata in sync with the pixels actually grabbed.
+            meta.physical_width = pw;
+            meta.physical_height = ph;
+            meta.logical_width = (pw as f64 / meta.scale_factor).round() as u32;
+            meta.logical_height = (ph as f64 / meta.scale_factor).round() as u32;
+            buf
+        };
+        #[cfg(not(windows))]
+        let rgba = {
+            let image = monitor.capture_image().map_err(|e| e.to_string())?;
+            meta.physical_width = image.width();
+            meta.physical_height = image.height();
+            meta.logical_width = (meta.physical_width as f64 / meta.scale_factor).round() as u32;
+            meta.logical_height = (meta.physical_height as f64 / meta.scale_factor).round() as u32;
+            image.into_raw()
+        };
         println!(
-            "[timing] screen {index} capture_image {}ms",
+            "[timing] screen {index} frame grab {}ms",
             cap_t0.elapsed().as_secs_f64() * 1000.0
         );
-        // The grabbed RgbaImage is the authority for the frame's physical size;
-        // re-derive the logical size so metadata and pixels can never disagree
-        // and trigger a length-assertion panic in the PNG encoder.
-        meta.physical_width = image.width();
-        meta.physical_height = image.height();
-        meta.logical_width = (meta.physical_width as f64 / meta.scale_factor).round() as u32;
-        meta.logical_height = (meta.physical_height as f64 / meta.scale_factor).round() as u32;
-        let rgba = image.into_raw();
         screens.push(RawScreen {
             meta,
             rgba,
@@ -261,6 +276,117 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
         diag_t0.elapsed().as_secs_f64() * 1000.0
     );
     Ok(screens)
+}
+
+/// Direct GDI grab for one monitor in physical pixels.
+///
+/// xcap's `capture_image` runs a Rust-level BGRA -> RGBA swap over every pixel,
+/// which is slow in a debug build. Here `GetDIBits` is handed BI_BITFIELDS
+/// masks describing a memory layout of R,G,B,A, so the OS performs the channel
+/// reorder while copying — no per-pixel Rust loop and no extra allocation.
+#[cfg(windows)]
+fn capture_monitor_direct(
+    src_x: i32,
+    src_y: i32,
+    width: i32,
+    height: i32,
+) -> Result<Vec<u8>, String> {
+    use windows::Win32::Graphics::Gdi::{
+        BITMAPINFO, BITMAPINFOHEADER, BI_BITFIELDS, BitBlt, CreateCompatibleBitmap,
+        CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetWindowDC,
+        HGDIOBJ, ReleaseDC, SelectObject, SRCCOPY,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
+
+    /// BITMAPINFOHEADER followed by three channel masks. The stock BITMAPINFO
+    /// only reserves one RGBQUAD, so a dedicated layout carries the BI_BITFIELDS
+    /// red/green/blue masks that GetDIBits expects.
+    #[repr(C)]
+    struct BitmapInfoBitfields {
+        header: BITMAPINFOHEADER,
+        mask_red: u32,
+        mask_green: u32,
+        mask_blue: u32,
+    }
+
+    unsafe {
+        let desktop = GetDesktopWindow();
+        let screen_dc = GetWindowDC(Some(desktop));
+        if screen_dc.0.is_null() {
+            return Err("GetWindowDC returned an invalid HDC".to_string());
+        }
+
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        let bitmap = CreateCompatibleBitmap(screen_dc, width, height);
+        if bitmap.0.is_null() {
+            let _ = DeleteDC(mem_dc);
+            ReleaseDC(Some(desktop), screen_dc);
+            return Err("CreateCompatibleBitmap failed".to_string());
+        }
+
+        SelectObject(mem_dc, HGDIOBJ(bitmap.0));
+
+        let blit_t0 = std::time::Instant::now();
+        BitBlt(
+            mem_dc,
+            0,
+            0,
+            width,
+            height,
+            Some(screen_dc),
+            src_x,
+            src_y,
+            SRCCOPY,
+        )
+        .map_err(|e| format!("BitBlt failed: {e}"))?;
+        println!(
+            "[timing] direct BitBlt {}ms",
+            blit_t0.elapsed().as_secs_f64() * 1000.0
+        );
+
+        let mut info = BitmapInfoBitfields {
+            header: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negative height => top-down rows, matching the frame's origin.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_BITFIELDS.0,
+                biSizeImage: (width as u32) * (height as u32) * 4,
+                ..Default::default()
+            },
+            // Little-endian byte order R, G, B, A in the destination buffer.
+            mask_red: 0x000000FF,
+            mask_green: 0x0000FF00,
+            mask_blue: 0x00FF0000,
+        };
+
+        let mut buffer = vec![0u8; (width as usize) * (height as usize) * 4];
+        let dib_t0 = std::time::Instant::now();
+        let scanned = GetDIBits(
+            mem_dc,
+            bitmap,
+            0,
+            height as u32,
+            Some(buffer.as_mut_ptr() as *mut core::ffi::c_void),
+            &mut info as *mut BitmapInfoBitfields as *mut BITMAPINFO,
+            DIB_RGB_COLORS,
+        );
+        println!(
+            "[timing] direct GetDIBits(RGBA) {}ms",
+            dib_t0.elapsed().as_secs_f64() * 1000.0
+        );
+
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+        let _ = DeleteDC(mem_dc);
+        ReleaseDC(Some(desktop), screen_dc);
+
+        if scanned == 0 {
+            return Err("GetDIBits returned 0 scan lines".to_string());
+        }
+        Ok(buffer)
+    }
 }
 
 /// Whether the host is running macOS 26 or later. The modern
