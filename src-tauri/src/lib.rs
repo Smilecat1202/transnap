@@ -3594,9 +3594,10 @@ pub(crate) fn start_capture(app: &AppHandle) {
                         base.elapsed().as_secs_f64() * 1000.0
                     );
                     let reveal_handle = handle.clone();
+                    let inner_handle = reveal_handle.clone();
                     reveal_handle
                         .run_on_main_thread(move || {
-                            reveal_capture_overlays(&reveal_handle);
+                            reveal_capture_overlays(&inner_handle);
                         })
                         .ok();
                     println!(
