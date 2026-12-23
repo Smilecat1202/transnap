@@ -3185,7 +3185,7 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
             // border. The frozen canvas covers it fully once it is painted.
             window_builder = window_builder
                 .transparent(false)
-                .background_color(tauri::Color(15, 23, 42, 255));
+                .background_color(tauri::window::Color(15, 23, 42, 255));
         }
 
         #[cfg(target_os = "macos")]
