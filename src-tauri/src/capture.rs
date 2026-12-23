@@ -642,15 +642,25 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
     let current_pid = std::process::id();
     let windows = xcap::Window::all().map_err(|error| error.to_string())?;
     let monitors = xcap::Monitor::all().map_err(|error| error.to_string())?;
-    let screens: Vec<Rect> = monitors
+    // Keep each monitor's physical rect together with its scale factor. The
+    // occlusion pass works in physical pixels, while the rectangles handed to
+    // the webview must be logical (the overlay hit-tests logical client
+    // coordinates). xcap reports physical pixels on Windows, so converting only
+    // at the boundary keeps both spaces consistent.
+    let monitor_infos: Vec<(Rect, f64)> = monitors
         .iter()
-        .map(|monitor| Rect {
-            x: monitor.x().unwrap_or(0),
-            y: monitor.y().unwrap_or(0),
-            w: monitor.width().unwrap_or(0),
-            h: monitor.height().unwrap_or(0),
+        .map(|monitor| {
+            let rect = Rect {
+                x: monitor.x().unwrap_or(0),
+                y: monitor.y().unwrap_or(0),
+                w: monitor.width().unwrap_or(0),
+                h: monitor.height().unwrap_or(0),
+            };
+            let scale = monitor.scale_factor().unwrap_or(1.0) as f64;
+            (rect, scale)
         })
         .collect();
+    let screens: Vec<Rect> = monitor_infos.iter().map(|(rect, _)| *rect).collect();
     let mut rects = Vec::new();
     let mut covered: Vec<Rect> = Vec::new();
 
@@ -675,16 +685,31 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
             continue;
         }
         covered.push(candidate);
+        // Convert the physical rectangle to the logical space the webview uses.
+        let scale = scale_for_physical_point(x, y, &monitor_infos);
         rects.push(WindowRect {
-            x,
-            y,
-            width,
-            height,
+            x: (x as f64 / scale).round() as i32,
+            y: (y as f64 / scale).round() as i32,
+            width: (width as f64 / scale).round() as u32,
+            height: (height as f64 / scale).round() as u32,
             layer: 0,
         });
     }
 
     Ok(rects)
+}
+
+/// Scale factor of the monitor containing the given physical point. Falls back
+/// to 1.0 when the point lies outside every listed monitor (off-screen windows).
+#[cfg(not(target_os = "macos"))]
+fn scale_for_physical_point(x: i32, y: i32, monitor_infos: &[(Rect, f64)]) -> f64 {
+    monitor_infos
+        .iter()
+        .find(|(rect, _)| {
+            x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom()
+        })
+        .map(|(_, scale)| *scale)
+        .unwrap_or(1.0)
 }
 
 #[cfg(test)]

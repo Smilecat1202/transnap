@@ -359,7 +359,7 @@ export default function CaptureOverlay() {
 
         if (cancelled) return;
 
-        const response = await fetch(screen.frameUrl);
+        const response = await fetch(screen.frameUrl, { cache: "no-store" });
         const buffer = await response.arrayBuffer();
         console.log(`[timing] rgba fetch ${(performance.now() - t0).toFixed(0)}ms`);
 
@@ -375,6 +375,9 @@ export default function CaptureOverlay() {
         setErrorMessage("");
 
         // Reset per-session state so a reused window starts clean.
+        // A previous session can leave a move/resize hover cursor; the fresh
+        // region-selection screen must start with the crosshair.
+        setHoverCursor("crosshair");
         setRect(null);
         setImageUrl(null);
         selectionHistoryRef.current = [];
@@ -419,6 +422,7 @@ export default function CaptureOverlay() {
       if (cancelled) return;
       frameData.current = null;
       setMeta(null);
+      setHoverCursor("crosshair");
       setRect(null);
       setImageUrl(null);
       selectionHistoryRef.current = [];

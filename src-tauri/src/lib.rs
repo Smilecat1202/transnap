@@ -2494,7 +2494,14 @@ pub fn run() {
         .register_uri_scheme_protocol("transnap-frame", |ctx, request| {
             let app = ctx.app_handle();
             let path = request.uri().path();
-            let builder = http::Response::builder().header("Access-Control-Allow-Origin", "*");
+            // The frame URL is stable across sessions (e.g. /frame/0), so without
+            // an explicit no-store the WebView2 HTTP cache can serve the previous
+            // frame and freeze a stale screen. Never cache any frame response.
+            let builder = http::Response::builder()
+                .header("Access-Control-Allow-Origin", "*")
+                .header("Cache-Control", "no-store, no-cache, must-revalidate")
+                .header("Pragma", "no-cache")
+                .header("Expires", "0");
 
             let Some(index) = capture::parse_frame_index(path) else {
                 return builder.status(404).body(Vec::new()).unwrap();
