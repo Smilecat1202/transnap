@@ -589,6 +589,55 @@ export default function CaptureOverlay() {
     [meta],
   );
 
+  // Crop the region straight out of the in-memory frame as raw RGBA, with no
+  // canvas/toBlob round-trip. Rows are copied with the full-frame stride, and
+  // ellipse regions have the pixels outside the oval fully transparent.
+  const extractRegionRGBA = useCallback(
+    (region: LogicalRect): {
+      data: Uint8Array<ArrayBuffer>;
+      width: number;
+      height: number;
+    } => {
+      const current = meta;
+      const source = frameData.current;
+      if (!current || !source) throw new Error("frame not ready");
+
+      const sx = Math.round(region.x * current.scaleFactor);
+      const sy = Math.round(region.y * current.scaleFactor);
+      const sw = Math.round(region.width * current.scaleFactor);
+      const sh = Math.round(region.height * current.scaleFactor);
+
+      const out = new Uint8Array(sw * sh * 4);
+      for (let row = 0; row < sh; row++) {
+        const sourceStart = ((sy + row) * source.width + sx) * 4;
+        const targetStart = row * sw * 4;
+        out.set(
+          source.data.subarray(sourceStart, sourceStart + sw * 4),
+          targetStart,
+        );
+      }
+
+      if (shapeRef.current === "ellipse") {
+        const cx = sw / 2;
+        const cy = sh / 2;
+        const rx = sw / 2;
+        const ry = sh / 2;
+        for (let y = 0; y < sh; y++) {
+          for (let x = 0; x < sw; x++) {
+            const dx = (x + 0.5 - cx) / rx;
+            const dy = (y + 0.5 - cy) / ry;
+            if (dx * dx + dy * dy > 1) {
+              out[(y * sw + x) * 4 + 3] = 0;
+            }
+          }
+        }
+      }
+
+      return { data: out, width: sw, height: sh };
+    },
+    [meta],
+  );
+
   // Composite the annotated region back onto the full-screen frozen frame at
   // its original position, returning a full-resolution (physical) full-screen
   // PNG. The native frame view is full-screen, so feeding it the region-sized
@@ -1308,26 +1357,33 @@ export default function CaptureOverlay() {
     if (png) {
       annotateFlushedRef.current = true;
       pngBytes.current = png;
+      // Keep the pixel buffer in sync so a straight-to-copy path also crops the
+      // annotated pixels, not just the pre-annotation frame.
+      await mergePngIntoFrame(png);
     }
-  }, []);
+  }, [mergePngIntoFrame]);
 
   const handleCopy = useCallback(async () => {
     await commitAnnotations();
-    if (!pngBytes.current) {
-      return;
-    }
+    const region = rectRef.current;
+    if (!region || !meta) return;
     try {
-      // The whole payload is the byte stream (octet-stream); the backend writes
-      // the clipboard and records history in the background, so we can close as
-      // soon as the clipboard write resolves.
-      await invoke("copy_capture_png", pngBytes.current);
+      // Raw RGBA travels as the octet-stream body with dimensions in headers;
+      // the backend writes the clipboard with no PNG decode and closes at once.
+      const crop = extractRegionRGBA(region);
+      await invoke("copy_capture_rgba", crop.data, {
+        headers: {
+          "x-region-width": String(crop.width),
+          "x-region-height": String(crop.height),
+        },
+      });
       playShutter();
       finish();
     } catch (error) {
       // Keep the overlay open and surface the failure so the user can retry.
       toast.error(`复制失败：${String(error)}`);
     }
-  }, [commitAnnotations, finish, playShutter]);
+  }, [commitAnnotations, extractRegionRGBA, finish, playShutter, meta]);
 
   // Copy the recognized OCR text. Declared before the keyboard effect so Enter
   // in the OCR result can call it.

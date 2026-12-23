@@ -52,6 +52,12 @@ interface InlineAnnotatorProps {
 export interface InlineAnnotatorHandle {
   /** Export the current canvas (base + annotations) as a PNG. */
   commit: () => Promise<Uint8Array<ArrayBuffer> | null>;
+  /** Export the current canvas (base + annotations) as raw RGBA pixels. */
+  commitRGBA: () => {
+    data: Uint8ClampedArray<ArrayBuffer>;
+    width: number;
+    height: number;
+  } | null;
 }
 
 const STROKE_OPTIONS: { id: StrokeWeight; label: string }[] = [
@@ -159,9 +165,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   // offscreen `base` (a manually created canvas, not React-managed) and the
   // shapes array are still alive, so re-render them onto a fresh offscreen
   // canvas instead of reading the detached on-screen one.
-  const commit = useCallback(async (): Promise<
-    Uint8Array<ArrayBuffer> | null
-  > => {
+  // Render base + every annotation onto a fresh offscreen canvas.
+  const buildOutput = useCallback((): HTMLCanvasElement | null => {
     const base = baseRef.current;
     if (!base) return null;
     const output = document.createElement("canvas");
@@ -176,14 +181,31 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
       output.width,
       output.height,
     );
+    return output;
+  }, []);
+
+  const commit = useCallback(async (): Promise<
+    Uint8Array<ArrayBuffer> | null
+  > => {
+    const output = buildOutput();
+    if (!output) return null;
     const blob = await new Promise<Blob | null>((resolve) =>
       output.toBlob(resolve, "image/png"),
     );
     if (!blob) return null;
     return new Uint8Array(await blob.arrayBuffer());
-  }, []);
+  }, [buildOutput]);
 
-  useImperativeHandle(ref, () => ({ commit }), [commit]);
+  const commitRGBA = useCallback(() => {
+    const output = buildOutput();
+    if (!output) return null;
+    const ctx = output.getContext("2d");
+    if (!ctx) return null;
+    const image = ctx.getImageData(0, 0, output.width, output.height);
+    return { data: image.data, width: output.width, height: output.height };
+  }, [buildOutput]);
+
+  useImperativeHandle(ref, () => ({ commit, commitRGBA }), [commit, commitRGBA]);
 
   const [tool, setTool] = useState<Tool>(initialTool);
   // The primary toolbar owns tool selection. Follow it without remounting, so

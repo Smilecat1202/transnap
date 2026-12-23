@@ -1115,6 +1115,77 @@ async fn copy_capture_png(app: AppHandle, request: tauri::ipc::Request<'_>) -> R
         .map_err(|error| error.to_string())?
 }
 
+/// Write raw RGBA pixels straight to the clipboard without any PNG decode.
+fn write_rgba_to_clipboard(rgba: &[u8], width: usize, height: usize) -> Result<(), String> {
+    if width == 0 || height == 0 || rgba.len() != width * height * 4 {
+        return Err("rgba buffer does not match the supplied dimensions".to_string());
+    }
+
+    // Same bytes the watcher reads back via get_image, so mark them to stop the
+    // clipboard poll recording our own capture again.
+    clipboard_watch::mark_self_image(rgba);
+
+    let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+    clipboard
+        .set_image(arboard::ImageData {
+            width,
+            height,
+            bytes: std::borrow::Cow::Borrowed(rgba),
+        })
+        .map_err(|error| error.to_string())
+}
+
+/// Encode raw RGBA pixels into an owned PNG buffer (used off the critical path).
+fn encode_rgba_png(rgba: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
+    let image = image::RgbaImage::from_raw(width, height, rgba)?;
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image)
+        .write_to(&mut buffer, image::ImageFormat::Png)
+        .ok()?;
+    Some(buffer.into_inner())
+}
+
+/// Copy a region from a raw RGBA body (octet-stream). Dimensions travel in
+/// custom headers, so the clipboard write needs no PNG decode at all. The PNG
+/// needed for history is encoded on a background thread and never blocks the
+/// clipboard result or the overlay's close.
+#[tauri::command]
+async fn copy_capture_rgba(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    fn parse_header(headers: &http::HeaderMap, name: &str) -> Result<usize, String> {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<usize>().ok())
+            .ok_or_else(|| format!("missing or invalid {name} header"))
+    }
+
+    let headers = request.headers();
+    let width = parse_header(headers, "x-region-width")?;
+    let height = parse_header(headers, "x-region-height")?;
+
+    let tauri::ipc::InvokeBody::Raw(rgba) = request.body() else {
+        return Err("expected a raw RGBA body".to_string());
+    };
+    let rgba = rgba.clone();
+
+    // History: encode the PNG on a background thread so it never blocks.
+    let history_rgba = rgba.clone();
+    let bg_app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(png) = encode_rgba_png(history_rgba, width as u32, height as u32) {
+            let _ = store::insert_image(&bg_app, png, None);
+        }
+    });
+
+    // Clipboard write off the UI event loop.
+    tauri::async_runtime::spawn_blocking(move || write_rgba_to_clipboard(&rgba, width, height))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 /// JSON-variant copy used by the history/shelf windows and the QR tool, where
 /// the bytes arrive as a field inside a structured argument.
 #[tauri::command]
@@ -2634,6 +2705,7 @@ pub fn run() {
             save_capture_png,
             quick_save_capture,
             copy_capture_png,
+            copy_capture_rgba,
             copy_png_to_clipboard,
             recognize_text,
             get_selected_text,
@@ -3510,15 +3582,25 @@ pub(crate) fn start_capture(app: &AppHandle) {
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
-                    // Keep the overlays hidden until the webview paints the frame;
-                    // it invokes reveal_capture when ready. Showing a window only
-                    // once it carries its content prevents a blank window flashing
-                    // the underlying screen and removes the visible entrance lag.
+                    // Re-anchor the hidden overlays, then reveal them immediately
+                    // with their translucent loading mask. Input is captured at
+                    // once so selection feels responsive; the still frame is filled
+                    // in afterwards (capture-ready -> loadFrame -> putImageData).
                     let prep_t0 = std::time::Instant::now();
                     prepare_capture_overlays(&handle);
                     println!(
                         "[timing] prepare_capture_overlays {}ms (at +{}ms)",
                         prep_t0.elapsed().as_secs_f64() * 1000.0,
+                        base.elapsed().as_secs_f64() * 1000.0
+                    );
+                    let reveal_handle = handle.clone();
+                    reveal_handle
+                        .run_on_main_thread(move || {
+                            reveal_capture_overlays(&reveal_handle);
+                        })
+                        .ok();
+                    println!(
+                        "[timing] early reveal scheduled at +{}ms",
                         base.elapsed().as_secs_f64() * 1000.0
                     );
                     let _ = handle.emit("capture-ready", ());
@@ -3666,6 +3748,12 @@ fn reveal_capture_overlays(app: &AppHandle) {
     );
     for (label, window) in app.webview_windows() {
         if !label.starts_with("capture-") {
+            continue;
+        }
+        // Idempotent: the early reveal already showed the window before the frame
+        // was loaded, so skip windows that are visible. The frontend re-invokes
+        // reveal_capture after putImageData as a safety net.
+        if window.is_visible().unwrap_or(false) {
             continue;
         }
         let show_result = window.show();
