@@ -2713,7 +2713,8 @@ pub fn run() {
             update_shelf_edge,
             set_eraser_cursor,
             set_panel_cursor,
-            reveal_capture
+            reveal_capture,
+            log_timing
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -3412,6 +3413,11 @@ pub(crate) fn start_capture(app: &AppHandle) {
         })
         .unwrap_or(0);
 
+    // TEMP DIAG: shared baseline for the whole hotkey -> reveal latency.
+    if let Ok(mut start) = state.session_start.lock() {
+        *start = Some(std::time::Instant::now());
+    }
+
     // Safety net: never leave the full-screen overlays (and input lock) stuck.
     spawn_watchdog(app.clone(), generation);
 
@@ -3426,6 +3432,18 @@ pub(crate) fn start_capture(app: &AppHandle) {
     let handle = app.clone();
     std::thread::spawn(move || {
         let t0 = std::time::Instant::now();
+        // TEMP DIAG: elapsed since the hotkey callback (includes thread spawn).
+        let base = handle
+            .state::<capture::CaptureState>()
+            .session_start
+            .lock()
+            .ok()
+            .and_then(|start| *start)
+            .unwrap_or(t0);
+        println!(
+            "[timing] grab thread spawned at +{}ms",
+            base.elapsed().as_secs_f64() * 1000.0
+        );
         let grab_result = {
             #[cfg(target_os = "macos")]
             {
@@ -3496,8 +3514,18 @@ pub(crate) fn start_capture(app: &AppHandle) {
                     // it invokes reveal_capture when ready. Showing a window only
                     // once it carries its content prevents a blank window flashing
                     // the underlying screen and removes the visible entrance lag.
+                    let prep_t0 = std::time::Instant::now();
                     prepare_capture_overlays(&handle);
+                    println!(
+                        "[timing] prepare_capture_overlays {}ms (at +{}ms)",
+                        prep_t0.elapsed().as_secs_f64() * 1000.0,
+                        base.elapsed().as_secs_f64() * 1000.0
+                    );
                     let _ = handle.emit("capture-ready", ());
+                    println!(
+                        "[timing] emitted capture-ready at +{}ms",
+                        base.elapsed().as_secs_f64() * 1000.0
+                    );
                 }
                 println!(
                     "[timing] present finished in {:.0}ms (total {:.0}ms)",
@@ -3664,10 +3692,24 @@ fn reveal_capture_overlays(app: &AppHandle) {
 fn reveal_capture(app: AppHandle) {
     let state = app.state::<capture::CaptureState>();
     let active = state.active.lock().map(|active| *active).unwrap_or(false);
+    // TEMP DIAG: latency from hotkey to the webview asking for the reveal.
+    if let Some(start) = state.session_start.lock().ok().and_then(|s| *s) {
+        println!(
+            "[timing] reveal_capture invoked at +{}ms (active={active})",
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+    }
     if !active {
         return;
     }
     reveal_capture_overlays(&app);
+}
+
+/// TEMP DIAG: relay frontend performance timing into the dev terminal so the
+/// whole hotkey -> painted-frame chain is visible in one place.
+#[tauri::command]
+fn log_timing(line: String) {
+    println!("[timing] {line}");
 }
 
 /// macOS reveals the overlays from the native frame path itself, so the webview

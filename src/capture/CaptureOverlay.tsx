@@ -351,17 +351,24 @@ export default function CaptureOverlay() {
   useEffect(() => {
     let cancelled = false;
 
+    // TEMP DIAG: mirror timing into the dev terminal via the Rust log_timing.
+    const logLine = (label: string, ms: number) => {
+      const line = `fe ${label} +${ms.toFixed(0)}ms`;
+      console.log(`[timing] ${line}`);
+      invoke("log_timing", { line }).catch(() => undefined);
+    };
+
     async function loadFrame() {
       const t0 = performance.now();
       try {
         const screen = await invoke<ScreenMeta>("get_capture_meta");
-        console.log(`[timing] meta ${(performance.now() - t0).toFixed(0)}ms`);
+        logLine(`meta (get_capture_meta)`, performance.now() - t0);
 
         if (cancelled) return;
 
         const response = await fetch(screen.frameUrl, { cache: "no-store" });
         const buffer = await response.arrayBuffer();
-        console.log(`[timing] rgba fetch ${(performance.now() - t0).toFixed(0)}ms`);
+        logLine(`rgba fetch+arrayBuffer (${buffer.byteLength}B)`, performance.now() - t0);
 
         if (cancelled) return;
 
@@ -392,12 +399,14 @@ export default function CaptureOverlay() {
         setDetectedRect(null);
         pendingDetectedRef.current = null;
         // Window geometry drives automatic detection; a failure is non-fatal.
+        const rectsT0 = performance.now();
         try {
           setWindowRects(await invoke<GlobalRect[]>("get_window_rects"));
         } catch {
           setWindowRects([]);
         }
-        console.log(`[timing] loadFrame ready ${(performance.now() - t0).toFixed(0)}ms`);
+        logLine(`get_window_rects (segment)`, performance.now() - rectsT0);
+        logLine(`loadFrame ready`, performance.now() - t0);
         setAutoDetect(true);
         setPhase("selecting");
       } catch (error) {
@@ -415,6 +424,7 @@ export default function CaptureOverlay() {
     void loadFrame();
 
     const readyPromise = listen("capture-ready", () => {
+      invoke("log_timing", { line: "fe capture-ready event received" }).catch(() => undefined);
       refreshSettings();
       void loadFrame();
     });
@@ -472,7 +482,11 @@ export default function CaptureOverlay() {
     const paintStart = performance.now();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.putImageData(frameData.current, 0, 0);
-    console.log(`[timing] bg paint ${(performance.now() - paintStart).toFixed(0)}ms`);
+    const paintMs = performance.now() - paintStart;
+    console.log(`[timing] bg paint ${paintMs.toFixed(0)}ms`);
+    invoke("log_timing", { line: `fe bg putImageData paint ${paintMs.toFixed(0)}ms` }).catch(
+      () => undefined,
+    );
 
     // Reveal the hidden overlay now that the frame is painted. This is invoked
     // synchronously from the effect rather than via requestAnimationFrame,

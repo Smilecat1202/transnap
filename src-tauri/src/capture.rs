@@ -122,6 +122,9 @@ pub struct CaptureState {
     /// Monotonic session id; incremented on every start so a stale watchdog can
     /// tell a finished/replaced session apart from the one it is guarding.
     pub generation: Mutex<u64>,
+    /// TEMP DIAG: instant the hotkey fired, so every stage can report the
+    /// elapsed latency against one shared baseline.
+    pub session_start: Mutex<Option<std::time::Instant>>,
 }
 
 /// Custom scheme used to stream raw frames to the webview without JSON.
@@ -210,7 +213,13 @@ pub fn capture_with_xcap() -> Result<Vec<RawScreen>, String> {
 }
 
 fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
+    let diag_t0 = std::time::Instant::now();
     let monitors = Monitor::all().map_err(|e| e.to_string())?;
+    println!(
+        "[timing] xcap Monitor::all {}ms ({} monitor(s))",
+        diag_t0.elapsed().as_secs_f64() * 1000.0,
+        monitors.len()
+    );
     let mut screens = Vec::with_capacity(monitors.len());
 
     for (index, monitor) in monitors.iter().enumerate() {
@@ -225,7 +234,12 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
             meta.scale_factor
         );
 
+        let cap_t0 = std::time::Instant::now();
         let image = monitor.capture_image().map_err(|e| e.to_string())?;
+        println!(
+            "[timing] screen {index} capture_image {}ms",
+            cap_t0.elapsed().as_secs_f64() * 1000.0
+        );
         // The grabbed RgbaImage is the authority for the frame's physical size;
         // re-derive the logical size so metadata and pixels can never disagree
         // and trigger a length-assertion panic in the PNG encoder.
@@ -242,6 +256,10 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
         });
     }
 
+    println!(
+        "[timing] xcap capture_with_xcap total {}ms",
+        diag_t0.elapsed().as_secs_f64() * 1000.0
+    );
     Ok(screens)
 }
 
