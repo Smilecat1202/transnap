@@ -2456,6 +2456,39 @@ fn open_settings(app: AppHandle) {
     tray::open_settings_window(&app);
 }
 
+/// Create the primary settings window. The static tauri.conf.json window could
+/// not be made platform-conditional, so its `transparent: true` also applied on
+/// Windows (a translucent, hard-to-read settings page). Build it here instead:
+/// macOS keeps the translucent overlay title bar; Windows gets an opaque window
+/// with its native title bar.
+fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
+    let mut builder = WebviewWindowBuilder::new(
+        app,
+        "main",
+        WebviewUrl::App("index.html".into()),
+    )
+    .title("Transnap")
+    .inner_size(860.0, 620.0)
+    .min_inner_size(760.0, 560.0);
+
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::{LogicalPosition, TitleBarStyle};
+        builder = builder
+            .transparent(true)
+            .title_bar_style(TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .traffic_light_position(LogicalPosition::new(20.0, 22.0));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.transparent(false);
+    }
+
+    builder.build()?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Set when launched by the login-item (the autostart plugin passes
@@ -2527,6 +2560,7 @@ pub fn run() {
         .manage(ShelfState::new())
         .manage(SelectionResultState::default())
         .setup(move |app| {
+            create_main_window(app.handle())?;
             let settings = config::load(app.handle());
             // Move a pre-multi-key bare envelope into the provider map once.
             if let Err(error) =
