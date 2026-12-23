@@ -3544,8 +3544,20 @@ fn present_capture_overlays(app: &AppHandle) {
         {
             let _ = window.set_position(tauri::LogicalPosition::new(meta.x as f64, meta.y as f64));
         }
-        let _ = window.show();
-        let _ = window.set_focus();
+        let show_result = window.show();
+        let focus_result = window.set_focus();
+        let visible = window.is_visible().unwrap_or(false);
+        let geometry = window
+            .outer_position()
+            .and_then(|p| {
+                window
+                    .outer_size()
+                    .map(|s| format!("pos=({},{}) size={}x{}", p.x, p.y, s.width, s.height))
+            })
+            .unwrap_or_else(|_| "geometry=unknown".to_string());
+        println!(
+            "[diag] {label} show={show_result:?} focus={focus_result:?} visible={visible} {geometry}"
+        );
     }
 }
 
