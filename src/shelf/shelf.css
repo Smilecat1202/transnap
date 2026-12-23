@@ -42,21 +42,21 @@
 .shelf-panel {
   display: flex;
   flex-direction: column;
-  flex: none;
+  position: fixed;
+  top: 0;
+  right: -240px;
   width: 240px;
-  height: 100%;
+  height: 100vh;
   /* Fully transparent: there is no backing panel, only the opaque cards. */
   background: transparent;
   border: none;
   box-shadow: none;
   color: var(--tn-text);
-  transform: translateX(100%);
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+  transition: right 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .shelf-root.is-open .shelf-panel {
-  transform: translateX(0);
+  right: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -65,14 +65,12 @@
   }
 }
 
-/* ---------- Header ---------- */
+/* ---------- Clear row (under the tabs) ---------- */
 
-.shelf-header {
+.shelf-clear-row {
   display: flex;
-  align-items: center;
-  /* Extra top clearance so the controls clear the macOS menu bar (the shelf
-     window starts at the very top of the screen with no title bar). */
-  padding: 26px 14px 6px;
+  justify-content: flex-end;
+  margin: -4px 14px 10px;
   flex-shrink: 0;
 }
 
@@ -80,7 +78,6 @@
    destructive action without shouting it at rest. */
 .shelf-clear {
   flex: none;
-  margin-left: auto;
   height: 22px;
   padding: 0 9px;
   display: inline-flex;
@@ -101,30 +98,17 @@
   color: #dc2626;
 }
 
-.shelf-close {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--tn-muted);
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.shelf-close:hover {
-  background: var(--shelf-surface);
-  color: var(--tn-text);
-}
-
 /* Search entry: sits beside the recent/favorite segmented control and shares
    its height and surface treatment. */
+/* Right-side slot holding either the search button or the expanding input
+   plus an exit button. It never leaves the filter row. */
+.shelf-search-slot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .shelf-search-btn {
   flex: none;
   width: 34px;
@@ -150,22 +134,65 @@
   border-color: color-mix(in srgb, var(--tn-accent) 55%, transparent);
 }
 
-/* Search input fills the header while search mode is active. */
+/* The input collapses to zero width while idle, then expands in place with a
+   width transition so it stays in the tab row rather than jumping to a header. */
 .shelf-search-input {
-  flex: 1;
-  min-width: 0;
+  width: 0;
   height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--shelf-border);
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: 8px;
   background: var(--shelf-surface);
   color: var(--tn-text);
   font-size: 12px;
   outline: none;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    width 0.22s ease,
+    opacity 0.18s ease,
+    padding 0.22s ease,
+    border-color 0.22s ease;
+}
+
+.shelf-search-slot.is-searching {
+  flex: 1;
+  min-width: 0;
+}
+
+.shelf-search-slot.is-searching .shelf-search-input {
+  flex: 1;
+  width: auto;
+  padding: 0 10px;
+  border-color: var(--shelf-border);
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .shelf-search-input:focus {
   border-color: color-mix(in srgb, var(--tn-accent) 60%, transparent);
+}
+
+.shelf-search-exit {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--tn-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.shelf-search-exit:hover {
+  color: var(--tn-text);
+  background: color-mix(in srgb, var(--tn-muted) 16%, transparent);
 }
 
 /* ---------- View filter (segmented) ---------- */
@@ -177,7 +204,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 2px 14px 12px;
+  /* Top clearance clears the macOS menu bar; the window starts at screen top. */
+  margin: 26px 14px 12px;
   flex-shrink: 0;
 }
 
@@ -192,6 +220,12 @@
   background: var(--shelf-surface);
   border: 1px solid var(--shelf-border);
   flex-shrink: 0;
+}
+
+/* While searching, the tabs are hidden (search spans the whole history) so the
+   input has room in the narrow panel. */
+.shelf-filters.is-hidden {
+  display: none;
 }
 
 .shelf-filters button {

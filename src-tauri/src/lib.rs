@@ -216,6 +216,29 @@ static ERASER_POINTER_INSIDE: std::sync::atomic::AtomicBool =
 #[cfg(target_os = "macos")]
 static PANEL_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Labels of pin windows currently in click-through mode. The global monitor
+/// reads this set to decide which windows must ignore cursor events.
+#[cfg(target_os = "macos")]
+static PIN_THROUGH_IDS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Raw pointers to the global/local NSEvent monitors driving partial
+/// click-through. Only the main thread ever dereferences them.
+#[cfg(target_os = "macos")]
+static PIN_THROUGH_GLOBAL_MONITOR: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+#[cfg(target_os = "macos")]
+static PIN_THROUGH_LOCAL_MONITOR: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+
+/// Height of the pin toolbar strip in logical points. It must match the
+/// `TOOLBAR_H` constant in PinWindow.tsx; the cursor keeps this strip
+/// interactive even while the rest of the pin is click-through.
+#[cfg(target_os = "macos")]
+const PIN_TOOLBAR_H: f64 = 44.0;
+
+/// Raw pointer to the local NSEvent monitor that catches Esc while the shelf
+/// is open, so the panel can close without being a key webview.
+#[cfg(target_os = "macos")]
+static SHELF_ESC_MONITOR: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+
 /// A full-screen overlay only receives mouse events while it is the key window.
 /// With one overlay per display, moving the pointer to another screen leaves
 /// that window non-key and it gets no move/hover events, so the crosshair and
@@ -688,6 +711,160 @@ fn remove_capture_focus_monitor(app: &AppHandle) {
     let _ = app.run_on_main_thread(remove_capture_focus_monitor_locked);
 }
 
+// ===================== Pin partial click-through (macOS) =====================
+
+/// Recompute cursor-event ignoring for every click-through pin based on the
+/// current pointer location. The toolbar strip stays interactive so the mode
+/// can always be cancelled; the rest of each pin ignores events so the cursor
+/// reaches the app underneath. AppKit coordinates (both `mouseLocation` and
+/// window frames) are bottom-left origin.
+#[cfg(target_os = "macos")]
+fn update_pin_through_ignoring(app: &AppHandle) {
+    let loc = objc2_app_kit::NSEvent::mouseLocation();
+    let ids: Vec<String> = PIN_THROUGH_IDS.lock().unwrap().iter().cloned().collect();
+    for (label, window) in app.webview_windows() {
+        if !label.starts_with("pin-") || !ids.contains(&label) {
+            continue;
+        }
+        let Ok(ptr) = window.ns_window() else {
+            continue;
+        };
+        let ns_win = ptr as *mut objc2_app_kit::NSWindow;
+        let ns_ref = unsafe { ns_win.as_ref() };
+        let Some(ns) = ns_ref else {
+            continue;
+        };
+        let frame = ns.frame();
+        let toolbar_bottom = frame.origin.y + frame.size.height - PIN_TOOLBAR_H;
+        let in_toolbar = loc.x >= frame.origin.x
+            && loc.x <= frame.origin.x + frame.size.width
+            && loc.y >= toolbar_bottom
+            && loc.y <= frame.origin.y + frame.size.height;
+        let _ = window.set_ignore_cursor_events(!in_toolbar);
+    }
+}
+
+/// Install the global and local NSEvent monitors that keep the pin toolbar
+/// reachable while the image is click-through. Both run on the main thread.
+#[cfg(target_os = "macos")]
+fn install_pin_through_monitors(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        use block2::RcBlock;
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2_app_kit::{NSEvent, NSEventMask};
+        use std::ptr::NonNull;
+
+        let mask = NSEventMask::MouseMoved | NSEventMask::LeftMouseDragged;
+
+        // Global monitor: events delivered to other apps. While the pin ignores
+        // cursor events, the underlying app receives them, so this is the path
+        // that fires while the pointer is over the image.
+        let global_handle = handle.clone();
+        let global_block = RcBlock::new(move |_event: NonNull<NSEvent>| {
+            update_pin_through_ignoring(&global_handle);
+        });
+        if let Some(token) =
+            NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global_block)
+        {
+            let ptr: *mut AnyObject = Retained::into_raw(token);
+            *PIN_THROUGH_GLOBAL_MONITOR.lock().unwrap() = Some(ptr as usize);
+        }
+
+        // Local monitor: events delivered to this app once the pointer reaches
+        // the toolbar and the window starts accepting events again.
+        let local_handle = handle.clone();
+        let local_block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            update_pin_through_ignoring(&local_handle);
+            event.as_ptr()
+        });
+        if let Some(token) =
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local_block) }
+        {
+            let ptr: *mut AnyObject = Retained::into_raw(token);
+            *PIN_THROUGH_LOCAL_MONITOR.lock().unwrap() = Some(ptr as usize);
+        }
+    });
+}
+
+/// Remove both monitors and make every pin accept cursor events again.
+#[cfg(target_os = "macos")]
+fn remove_pin_through_monitors(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2_app_kit::NSEvent;
+        if let Some(addr) = PIN_THROUGH_GLOBAL_MONITOR.lock().unwrap().take() {
+            let ptr = addr as *mut AnyObject;
+            if let Some(token) = unsafe { Retained::from_raw(ptr) } {
+                unsafe { NSEvent::removeMonitor(&token) };
+            }
+        }
+        if let Some(addr) = PIN_THROUGH_LOCAL_MONITOR.lock().unwrap().take() {
+            let ptr = addr as *mut AnyObject;
+            if let Some(token) = unsafe { Retained::from_raw(ptr) } {
+                unsafe { NSEvent::removeMonitor(&token) };
+            }
+        }
+        for (label, window) in handle.webview_windows() {
+            if label.starts_with("pin-") {
+                let _ = window.set_ignore_cursor_events(false);
+            }
+        }
+    });
+}
+
+/// Install the monitors only while at least one pin is click-through; remove
+/// them again when none are.
+#[cfg(target_os = "macos")]
+fn refresh_pin_through_monitors(app: &AppHandle) {
+    let need = !PIN_THROUGH_IDS.lock().unwrap().is_empty();
+    let has = PIN_THROUGH_GLOBAL_MONITOR.lock().unwrap().is_some();
+    if need && !has {
+        install_pin_through_monitors(app);
+    } else if !need && has {
+        remove_pin_through_monitors(app);
+    }
+}
+
+/// Toggle partial click-through for one pin. The toolbar strip stays clickable
+/// so the mode can always be cancelled; only the image area lets events pass.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn set_pin_click_through(app: AppHandle, id: String, enabled: bool) -> Result<(), String> {
+    {
+        let mut ids = PIN_THROUGH_IDS.lock().unwrap();
+        if enabled {
+            if !ids.contains(&id) {
+                ids.push(id.clone());
+            }
+        } else {
+            ids.retain(|item| item != &id);
+        }
+    }
+    if !enabled && let Some(window) = app.get_webview_window(&id) {
+        let _ = window.set_ignore_cursor_events(false);
+    }
+    refresh_pin_through_monitors(&app);
+    update_pin_through_ignoring(&app);
+    Ok(())
+}
+
+/// Windows keeps the simple window-level behaviour for now; the partial
+/// click-through refinement is macOS-only and revisited later.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn set_pin_click_through(app: AppHandle, id: String, enabled: bool) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(&id) {
+        window
+            .set_ignore_cursor_events(enabled)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// Set the native cursor while the eraser tool is active. When `active` and
 /// `inside` are both true the pointer is made transparent (the DOM eraser glyph
 /// is the only visible cursor); otherwise the crosshair is restored. Using
@@ -1093,9 +1270,67 @@ fn shelf_set_ignore(app: AppHandle, ignore: bool) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Install a local keyDown monitor that catches Esc while the shelf is open and
+/// forwards it to the webview, which decides whether to exit the search or
+/// close the panel. Returning nil swallows the Esc so it never beeps or leaks
+/// to other controls. Only fires while Transnap is the active app.
+#[cfg(target_os = "macos")]
+fn install_shelf_esc_monitor(app: &AppHandle) {
+    if SHELF_ESC_MONITOR.lock().unwrap().is_some() {
+        return;
+    }
+    let for_monitor = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        use block2::RcBlock;
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2_app_kit::{NSEvent, NSEventMask};
+        use std::ptr::NonNull;
+
+        let mask = NSEventMask::KeyDown;
+        let emit_handle = for_monitor.clone();
+        let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            let ns_event = unsafe { event.as_ref() };
+            if ns_event.keyCode() == 53 {
+                let _ = emit_handle.emit_to("shelf", "shelf://esc", ());
+                return std::ptr::null_mut();
+            }
+            event.as_ptr()
+        });
+        if let Some(token) =
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) }
+        {
+            let ptr: *mut AnyObject = Retained::into_raw(token);
+            *SHELF_ESC_MONITOR.lock().unwrap() = Some(ptr as usize);
+        }
+    });
+}
+
+/// Remove the Esc monitor when the shelf closes.
+#[cfg(target_os = "macos")]
+fn remove_shelf_esc_monitor(app: &AppHandle) {
+    let _ = app.run_on_main_thread(|| {
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2_app_kit::NSEvent;
+        let Some(addr) = SHELF_ESC_MONITOR.lock().unwrap().take() else {
+            return;
+        };
+        let ptr = addr as *mut AnyObject;
+        if let Some(token) = unsafe { Retained::from_raw(ptr) } {
+            unsafe { NSEvent::removeMonitor(&token) };
+        }
+    });
+}
+
 fn open_shelf_internal(app: &AppHandle, explicit: bool) {
     if let Some(panel) = app.get_webview_window("shelf") {
         let _ = panel.set_ignore_cursor_events(false);
+        // An explicitly opened panel takes focus so it is the active target for
+        // the native Esc monitor. Edge-triggered panels close on mouse leave.
+        if explicit {
+            let _ = panel.set_focus();
+        }
         // The opaque Windows shelf starts hidden; reveal it before the panel
         // slides in.
         #[cfg(not(target_os = "macos"))]
@@ -1108,6 +1343,8 @@ fn open_shelf_internal(app: &AppHandle, explicit: bool) {
     let state = app.state::<ShelfState>();
     state.set(true);
     state.set_explicit(explicit);
+    #[cfg(target_os = "macos")]
+    install_shelf_esc_monitor(app);
     // Emit on a later run loop: native orderOut/set-ignore in this same pass
     // otherwise drop the queued IPC before the webview flushes it.
     let delayed = app.clone();
@@ -1130,6 +1367,8 @@ fn close_shelf_internal(app: &AppHandle) {
     let state = app.state::<ShelfState>();
     state.set(false);
     state.set_explicit(false);
+    #[cfg(target_os = "macos")]
+    remove_shelf_esc_monitor(app);
     // Same run-loop caveat as open: emit after the native orderFront settles.
     let delayed = app.clone();
     std::thread::spawn(move || {
@@ -2348,6 +2587,7 @@ pub fn run() {
             pin::toggle_pins,
             pin::update_pin_state,
             pin::get_pin_state,
+            set_pin_click_through,
             store::add_image_item,
             store::add_text_item,
             store::list_items,

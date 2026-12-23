@@ -289,6 +289,21 @@ export default function ShelfWindow() {
     return () => window.clearInterval(timer);
   }, [refresh, open]);
 
+  // Native Esc (forwarded from the Rust NSEvent monitor) exits the search first,
+  // and closes the panel only when not searching.
+  useEffect(() => {
+    const escPromise = listen("shelf://esc", () => {
+      if (searching) {
+        exitSearch();
+      } else {
+        void invoke("shelf_close");
+      }
+    });
+    return () => {
+      void escPromise.then((unlisten) => unlisten());
+    };
+  }, [searching]);
+
   useEffect(() => {
     fetchBoyenoteStatus()
       .then((value) => setBoyenotePaired(value.installed && value.paired))
@@ -577,26 +592,27 @@ export default function ShelfWindow() {
   return (
     <div className={`shelf-root ${open ? "is-open" : ""}`}>
       <div className="shelf-panel">
-        {!searching ? (
-          <header className="shelf-header">
-            <button
-              type="button"
-              className="shelf-clear"
-              onClick={clearShelf}
-            >
-              清空
-            </button>
-            <button
-              type="button"
-              className="shelf-close"
-              aria-label="关闭置物架"
-              onClick={() => invoke("shelf_close")}
-            >
-              ×
-            </button>
-          </header>
-        ) : (
-          <header className="shelf-header">
+        {/* The search box expands inline in this same row, in place of the
+            search button, instead of jumping up into a separate header. */}
+        <div className="shelf-filter-row">
+          <div
+            className={`shelf-filters ${searching ? "is-hidden" : ""}`}
+            role="tablist"
+            aria-label="内容视图"
+          >
+            {FILTERS.map((entry) => (
+              <button
+                key={entry.key}
+                role="tab"
+                aria-selected={filter === entry.key}
+                className={filter === entry.key ? "active" : ""}
+                onClick={() => setFilter(entry.key)}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+          <div className={`shelf-search-slot ${searching ? "is-searching" : ""}`}>
             <input
               autoFocus
               className="shelf-search-input"
@@ -606,50 +622,46 @@ export default function ShelfWindow() {
                 if (event.key === "Escape") exitSearch();
               }}
               placeholder="搜索全部历史…"
+              aria-label="搜索全部历史"
             />
-            <button
-              type="button"
-              className="shelf-close"
-              aria-label="退出搜索"
-              onClick={exitSearch}
-            >
-              ×
-            </button>
-          </header>
-        )}
-
-        {!searching && (
-          <div className="shelf-filter-row">
-            <div className="shelf-filters" role="tablist" aria-label="内容视图">
-              {FILTERS.map((entry) => (
-                <button
-                  key={entry.key}
-                  role="tab"
-                  aria-selected={filter === entry.key}
-                  className={filter === entry.key ? "active" : ""}
-                  onClick={() => setFilter(entry.key)}
-                >
-                  {entry.label}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="shelf-search-btn"
-              aria-label="搜索剪贴板"
-              onClick={() => setSearching(true)}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
+            {searching ? (
+              <button
+                type="button"
+                className="shelf-search-exit"
+                aria-label="退出搜索"
+                onClick={exitSearch}
               >
-                <circle cx="11" cy="11" r="7" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
+                ×
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="shelf-search-btn"
+                aria-label="搜索剪贴板"
+                onClick={() => setSearching(true)}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Clear sits directly under the tabs, beside the list it acts on. It only
+            appears on the "recent" tab because clearing removes non-favorites. */}
+        {filter === "recent" && !searching && items.some((it) => !it.pinned) && (
+          <div className="shelf-clear-row">
+            <button type="button" className="shelf-clear" onClick={clearShelf}>
+              清空
             </button>
           </div>
         )}

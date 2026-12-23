@@ -17,9 +17,129 @@ const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 4;
 const MIN_OPACITY = 0.15;
 const THUMB_ZOOM = 0.2;
+// Height of the toolbar strip living above the image (logical points). Must
+// match PIN_TOOLBAR_H in lib.rs; the window reserves this space so the toolbar
+// is never clipped by the image width.
+const TOOLBAR_H = 44;
+// Minimum window width so the full toolbar always fits, even for tiny pins.
+const MIN_TOOLBAR_W = 470;
 // Annotation stroke width in physical pixels (base image space).
 const ANNOT_LINE_WIDTH = 4;
 const ANNOT_FONT_SIZE = 28;
+
+// Shared outline styling for the toolbar icons.
+function iconSvg(children: React.ReactNode) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+function RotateCcwIcon() {
+  return iconSvg(
+    <>
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+    </>,
+  );
+}
+
+function RotateCwIcon() {
+  return iconSvg(
+    <>
+      <path d="M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+      <path d="M21 3v5h-5" />
+    </>,
+  );
+}
+
+function FlipHorizontalIcon() {
+  return iconSvg(
+    <>
+      <path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3" />
+      <path d="M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3" />
+      <path d="M12 20v2M12 14v2M12 8v2M12 2v2" />
+    </>,
+  );
+}
+
+function FlipVerticalIcon() {
+  return iconSvg(
+    <>
+      <path d="M21 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v3" />
+      <path d="M21 16v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3" />
+      <path d="M2 12h2M8 12h2M14 12h2M20 12h2" />
+    </>,
+  );
+}
+
+// Cursor arrow passing through a rectangle = click-through.
+function ClickThroughIcon() {
+  return iconSvg(
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M9 7l8 5-3.5 1L12 17z" fill="currentColor" stroke="none" />
+    </>,
+  );
+}
+
+function ThumbnailIcon() {
+  return iconSvg(
+    <>
+      <path d="M3 8V5a2 2 0 0 1 2-2h3" />
+      <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+      <path d="M21 16v3a2 2 0 0 1-2 2h-3" />
+      <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
+      <rect x="8.5" y="8.5" width="7" height="7" rx="1.5" />
+    </>,
+  );
+}
+
+function SaveIcon() {
+  return iconSvg(
+    <>
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M5 21h14" />
+    </>,
+  );
+}
+
+function CloseIcon() {
+  return iconSvg(
+    <>
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </>,
+  );
+}
+
+function FadeIcon() {
+  return iconSvg(
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 8a4 4 0 0 0 0 8" />
+    </>,
+  );
+}
+
+function SolidIcon() {
+  return iconSvg(
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none" />
+    </>,
+  );
+}
 
 // Core annotation tools offered on a pinned image.
 type AnnotTool =
@@ -32,6 +152,8 @@ type AnnotTool =
   | "lineStrip";
 
 interface SavedPinState {
+  width: number;
+  height: number;
   zoom: number;
   rotation: number;
   opacity: number;
@@ -78,6 +200,9 @@ export default function PinWindow() {
   const [toolbarVisible, setToolbarVisible] = useState(false);
   const [savedName, setSavedName] = useState<string | null>(null);
   const baseSize = useRef<{ width: number; height: number } | null>(null);
+  // True while a resize originates from our own setSize, so the onResized
+  // handler does not treat it as a manual drag-resize.
+  const applyingLayout = useRef(false);
   const zoomRef = useRef(1);
   const rotationRef = useRef(0);
   const opacityRef = useRef(1);
@@ -118,20 +243,28 @@ export default function PinWindow() {
     }
   }, []);
 
-  // Resize the window to match the current zoom and rotation. At 90°/270° the
-  // visual width/height swap, so the window bounds swap too.
+  // Resize the window to match the current zoom and rotation. The window always
+  // reserves TOOLBAR_H at the top for the toolbar and never narrows below
+  // MIN_TOOLBAR_W, so the toolbar is never clipped by the image. At 90°/270 the
+  // image axes swap, so the image bounds swap too.
   const applyLayout = useCallback(
     async (nextZoom: number, nextRotation: number) => {
       const base = baseSize.current;
       if (!base) return;
       const swapped = nextRotation === 90 || nextRotation === 270;
-      const width = (swapped ? base.height : base.width) * nextZoom;
-      const height = (swapped ? base.width : base.height) * nextZoom;
+      const imgW = (swapped ? base.height : base.width) * nextZoom;
+      const imgH = (swapped ? base.width : base.height) * nextZoom;
+      const winW = Math.max(MIN_TOOLBAR_W, imgW);
+      const winH = imgH + TOOLBAR_H;
+      applyingLayout.current = true;
       await getCurrentWindow()
-        .setSize(
-          new LogicalSize(Math.max(40, width), Math.max(40, height)),
-        )
+        .setSize(new LogicalSize(winW, Math.max(TOOLBAR_H + 40, winH)))
         .catch(() => undefined);
+      // Release the guard on the next turn so the resize event from this
+      // programmatic setSize is not mistaken for a manual resize.
+      window.setTimeout(() => {
+        applyingLayout.current = false;
+      }, 0);
     },
     [],
   );
@@ -154,15 +287,15 @@ export default function PinWindow() {
     }).catch(() => undefined);
   }, []);
 
-  // Load the pinned image once, remember the initial logical size, and—when the
-  // window was rebuilt from disk—restore its zoom/rotation/opacity.
+  // Load the pinned image once, establish the base (unzoomed) logical size, and
+  // —when the window was rebuilt from disk—restore its zoom/rotation/opacity.
   useEffect(() => {
     let createdUrl: string | null = null;
     (async () => {
       const win = getCurrentWindow();
       const factor = await win.scaleFactor();
       const physical = await win.innerSize();
-      baseSize.current = {
+      const windowSize = {
         width: physical.width / factor,
         height: physical.height / factor,
       };
@@ -172,6 +305,8 @@ export default function PinWindow() {
       }).catch(() => null);
 
       if (saved) {
+        // The persisted width/height is the authoritative base image size.
+        baseSize.current = { width: saved.width, height: saved.height };
         zoomRef.current = saved.zoom;
         rotationRef.current = saved.rotation;
         opacityRef.current = saved.opacity;
@@ -190,10 +325,19 @@ export default function PinWindow() {
         setThumbnail(saved.thumbnail);
         setShapes(shapesRef.current);
         if (saved.clickThrough) {
-          await win.setIgnoreCursorEvents(true).catch(() => undefined);
+          // Restore partial click-through (toolbar stays interactive).
+          await invoke("set_pin_click_through", {
+            id: id.current,
+            enabled: true,
+          }).catch(() => undefined);
         }
         // Resize the rebuilt window to match the restored zoom and rotation.
         await applyLayout(saved.zoom, saved.rotation);
+      } else {
+        // Brand-new pin: the window was created at the capture selection size.
+        baseSize.current = windowSize;
+        // Add the reserved toolbar strip and enforce the minimum toolbar width.
+        await applyLayout(1, 0);
       }
 
       const bytes = await invoke<number[]>("get_pin_image", {
@@ -220,6 +364,43 @@ export default function PinWindow() {
       timer = setTimeout(() => {
         void persistCurrent();
       }, 400);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+      if (timer) clearTimeout(timer);
+    };
+  }, [persistCurrent]);
+
+  // When the user drag-resizes the window (rather than our own setSize), derive
+  // the new zoom from the image-area height and update the percentage label.
+  // Height is used because the width can be pinned at MIN_TOOLBAR_W.
+  useEffect(() => {
+    const win = getCurrentWindow();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unlisten: (() => void) | undefined;
+    win.onResized(({ payload }) => {
+      if (applyingLayout.current) return;
+      const base = baseSize.current;
+      if (!base) return;
+      void (async () => {
+        const factor = await win.scaleFactor();
+        const winH = payload.height / factor;
+        const imgH = Math.max(40, winH - TOOLBAR_H);
+        const swapped = rotationRef.current === 90 || rotationRef.current === 270;
+        const baseH = swapped ? base.width : base.height;
+        const next = Math.min(
+          MAX_ZOOM,
+          Math.max(MIN_ZOOM, imgH / baseH),
+        );
+        zoomRef.current = next;
+        setZoom(next);
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          void persistCurrent();
+        }, 400);
+      })();
     }).then((fn) => {
       unlisten = fn;
     });
@@ -279,13 +460,17 @@ export default function PinWindow() {
     [persistCurrent],
   );
 
+  // Toggle partial click-through. The backend keeps the top toolbar strip
+  // interactive while the image area lets clicks pass through, so the user can
+  // always hover the toolbar and click here to turn it back off.
   const toggleClickThrough = useCallback(async () => {
     const next = !clickThroughRef.current;
     clickThroughRef.current = next;
     setClickThrough(next);
-    await getCurrentWindow()
-      .setIgnoreCursorEvents(next)
-      .catch(() => undefined);
+    await invoke("set_pin_click_through", {
+      id: id.current,
+      enabled: next,
+    }).catch(() => undefined);
     await persistCurrent();
   }, [persistCurrent]);
 
@@ -736,52 +921,52 @@ export default function PinWindow() {
   // annotating, the transform shortcuts are suspended to avoid conflicts.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // While an annotation label is focused, let text input work normally.
+      if (textDraft) return;
+      // Outside text input, swallow every key so the system never plays an
+      // "unhandled key" beep; then dispatch the shortcuts we recognise.
+      event.preventDefault();
+
       if (event.key === "Alt") {
-        if (!textDraft && !pickingRef.current) setPickingMode(true);
+        if (!pickingRef.current) setPickingMode(true);
         return;
       }
       if (event.key === " ") {
-        if (!textDraft) {
-          event.preventDefault();
-          toggleAnnotating();
-        }
+        toggleAnnotating();
         return;
       }
       if (event.key === "Enter" && lineStripDraftRef.current) {
-        event.preventDefault();
         finishLineStrip();
         return;
       }
       if (event.key === "Escape") {
         // An in-progress polyline is discarded first, without leaving annotation.
         if (lineStripDraftRef.current) {
-          event.preventDefault();
           cancelLineStrip();
           return;
         }
         if (annotatingRef.current) {
-          event.preventDefault();
           toggleAnnotating();
         } else {
           close();
         }
         return;
       }
+      // While annotating, transform shortcuts are suspended (key already swallowed).
       if (annotatingRef.current) return;
-      if (event.key === "1" && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        event.preventDefault();
+      const noMod = !event.metaKey && !event.ctrlKey && !event.altKey;
+      if (event.key === "1" && noMod) {
         void rotateBy(-90);
-      } else if (event.key === "2" && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        event.preventDefault();
+      } else if (event.key === "2" && noMod) {
         void rotateBy(90);
-      } else if (event.key === "3" && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        event.preventDefault();
+      } else if (event.key === "3" && noMod) {
         void toggleFlip("h");
-      } else if (event.key === "4" && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        event.preventDefault();
+      } else if (event.key === "4" && noMod) {
         void toggleFlip("v");
-      } else if (event.key.toLowerCase() === "t" && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
+      } else if (
+        event.key.toLowerCase() === "t" &&
+        (event.metaKey || event.ctrlKey)
+      ) {
         toggleClickThrough();
       }
     };
@@ -818,46 +1003,50 @@ export default function PinWindow() {
         }
       }}
     >
-      {/* Fixed frame hugging the window edge (does not rotate with the image)
-          so a pinned image is always recognizable, even at low opacity. */}
-      <div className="pin-frame" />
-      {imageUrl ? (
-        <img
-          className={`pin-image ${rotation === 90 || rotation === 270 ? "swapped" : ""}`}
-          src={imageUrl}
-          alt="pinned capture"
+      {/* Image stage below the toolbar: frame, image and annotation canvas live
+          here so the toolbar never overlaps or clips the image. */}
+      <div className="pin-stage">
+        {/* Fixed frame hugging the stage edge (does not rotate with the image)
+            so a pinned image is always recognizable, even at low opacity. */}
+        <div className="pin-frame" />
+        {imageUrl ? (
+          <img
+            className={`pin-image ${rotation === 90 || rotation === 270 ? "swapped" : ""}`}
+            src={imageUrl}
+            alt="pinned capture"
+            style={{
+              opacity,
+              transform: `translate(-50%, -50%) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
+            }}
+            data-tauri-drag-region
+            onWheel={onWheel}
+            onDoubleClick={(event) => {
+              if (event.shiftKey) void toggleThumbnail();
+              else void close();
+            }}
+            draggable={false}
+          />
+        ) : (
+          <div className="pin-loading">加载中…</div>
+        )}
+
+        {/* Annotation overlay in base physical pixels. It shares the image's
+            transform so shapes follow rotation/flip; it only intercepts events
+            while annotation mode is active. */}
+        <canvas
+          ref={annotationCanvasRef}
+          data-shape-count={shapes.length}
+          className={`pin-annotation ${
+            rotation === 90 || rotation === 270 ? "swapped" : ""
+          } ${annotating ? "is-active" : ""}`}
           style={{
-            opacity,
             transform: `translate(-50%, -50%) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
           }}
-          data-tauri-drag-region
-          onWheel={onWheel}
-          onDoubleClick={(event) => {
-            if (event.shiftKey) void toggleThumbnail();
-            else void close();
-          }}
-          draggable={false}
+          onPointerDown={annotating ? onAnnotPointerDown : undefined}
+          onPointerMove={annotating ? onAnnotPointerMove : undefined}
+          onPointerUp={annotating ? onAnnotPointerUp : undefined}
         />
-      ) : (
-        <div className="pin-loading">加载中…</div>
-      )}
-
-      {/* Annotation overlay in base physical pixels. It shares the image's
-          transform so shapes follow rotation/flip; it only intercepts events
-          while annotation mode is active. */}
-      <canvas
-        ref={annotationCanvasRef}
-        data-shape-count={shapes.length}
-        className={`pin-annotation ${
-          rotation === 90 || rotation === 270 ? "swapped" : ""
-        } ${annotating ? "is-active" : ""}`}
-        style={{
-          transform: `translate(-50%, -50%) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
-        }}
-        onPointerDown={annotating ? onAnnotPointerDown : undefined}
-        onPointerMove={annotating ? onAnnotPointerMove : undefined}
-        onPointerUp={annotating ? onAnnotPointerUp : undefined}
-      />
+      </div>
 
       {textDraft && naturalSize.current && (
         <input
@@ -989,7 +1178,7 @@ export default function PinWindow() {
           title="缩小"
           onClick={() => applyZoom(zoom / 1.2)}
         >
-          −
+          <span className="pin-toolbar-glyph">−</span>
         </button>
         <span className="pin-zoom-label">{Math.round(zoom * 100)}%</span>
         <button
@@ -997,7 +1186,7 @@ export default function PinWindow() {
           title="放大"
           onClick={() => applyZoom(zoom * 1.2)}
         >
-          +
+          <span className="pin-toolbar-glyph">+</span>
         </button>
         <span className="pin-toolbar-sep" />
         <button
@@ -1005,14 +1194,14 @@ export default function PinWindow() {
           title="逆时针旋转 90°（1）"
           onClick={() => rotateBy(-90)}
         >
-          ⟲
+          <RotateCcwIcon />
         </button>
         <button
           type="button"
           title="顺时针旋转 90°（2）"
           onClick={() => rotateBy(90)}
         >
-          ⟳
+          <RotateCwIcon />
         </button>
         <button
           type="button"
@@ -1020,7 +1209,7 @@ export default function PinWindow() {
           className={flipH ? "active" : ""}
           onClick={() => toggleFlip("h")}
         >
-          ↔
+          <FlipHorizontalIcon />
         </button>
         <button
           type="button"
@@ -1028,7 +1217,7 @@ export default function PinWindow() {
           className={flipV ? "active" : ""}
           onClick={() => toggleFlip("v")}
         >
-          ↕
+          <FlipVerticalIcon />
         </button>
         <span className="pin-toolbar-sep" />
         <button
@@ -1036,14 +1225,14 @@ export default function PinWindow() {
           title="降低不透明度"
           onClick={() => applyOpacity(opacity - 0.15)}
         >
-          淡
+          <FadeIcon />
         </button>
         <button
           type="button"
           title="恢复不透明度"
           onClick={() => applyOpacity(1)}
         >
-          实
+          <SolidIcon />
         </button>
         <span className="pin-toolbar-sep" />
         <button
@@ -1052,7 +1241,7 @@ export default function PinWindow() {
           className={clickThrough ? "active" : ""}
           onClick={toggleClickThrough}
         >
-          穿透
+          <ClickThroughIcon />
         </button>
         <button
           type="button"
@@ -1060,7 +1249,7 @@ export default function PinWindow() {
           className={thumbnail ? "active" : ""}
           onClick={toggleThumbnail}
         >
-          缩略
+          <ThumbnailIcon />
         </button>
         <button
           type="button"
@@ -1068,20 +1257,18 @@ export default function PinWindow() {
           className={savedName ? "active" : ""}
           onClick={savePin}
         >
-          {savedName ? "已存" : "保存"}
+          <SaveIcon />
+        </button>
+        <span className="pin-toolbar-sep" />
+        <button
+          type="button"
+          className="pin-toolbar-close"
+          title="关闭（Esc / 双击）"
+          onClick={close}
+        >
+          <CloseIcon />
         </button>
       </div>
-
-      {/* The close button lives outside the wrapping toolbar so it can never be
-          clipped when the pinned window is shrunk below the toolbar width. */}
-      <button
-        type="button"
-        className={`pin-close ${toolbarVisible ? "visible" : ""}`}
-        title="关闭（Esc / 双击）"
-        onClick={close}
-      >
-        ×
-      </button>
     </div>
   );
 }

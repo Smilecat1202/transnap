@@ -6,8 +6,18 @@
   background: transparent;
 }
 
-/* Fixed frame around the whole window. It is a sibling of the rotating image
-   so it stays axis-aligned and stays fully visible regardless of image opacity. */
+/* Image stage: the area below the reserved toolbar strip. The image, frame and
+   annotation canvas live here so the toolbar never overlaps the image. */
+.pin-stage {
+  position: absolute;
+  top: 44px;
+  left: 0;
+  width: 100vw;
+  height: calc(100vh - 44px);
+}
+
+/* Fixed frame around the image stage (a sibling of the rotating image) so it
+   stays axis-aligned and visible regardless of image opacity. */
 .pin-frame {
   position: absolute;
   inset: 0;
@@ -25,8 +35,8 @@
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   display: block;
   object-fit: fill;
   user-select: none;
@@ -35,9 +45,10 @@
 }
 
 /* At 90°/270° the unrotated image swaps axes; the rotate() transform then
-   makes it fill the (already swapped) window exactly. */
+   makes it fill the (already swapped) stage exactly. The stage height is
+   100vh minus the 44px toolbar strip. */
 .pin-image.swapped {
-  width: 100vh;
+  width: calc(100vh - 44px);
   height: 100vw;
 }
 
@@ -47,13 +58,13 @@
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
 }
 
 .pin-annotation.swapped {
-  width: 100vh;
+  width: calc(100vh - 44px);
   height: 100vw;
 }
 
@@ -164,32 +175,25 @@
   border-radius: 8px;
 }
 
+/* Top toolbar strip. It occupies the reserved 44px band across the window and
+   never floats over the image, so its width is independent of the image. */
 .pin-toolbar {
   position: absolute;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 15;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 5px 8px;
-  background: rgba(28, 28, 30, 0.82);
+  gap: 2px;
+  height: 44px;
+  padding: 0 10px;
+  background: rgba(28, 28, 30, 0.85);
   backdrop-filter: blur(12px);
-  border-radius: 10px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.15s ease;
   white-space: nowrap;
-  /* Keep the toolbar inside the window; when it cannot fit, the remaining
-     controls are reached by scrolling rather than clipped off-screen. */
-  max-width: calc(100% - 52px);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.pin-toolbar::-webkit-scrollbar {
-  display: none;
 }
 
 .pin-toolbar.visible {
@@ -198,15 +202,29 @@
 }
 
 .pin-toolbar button {
-  min-width: 30px;
-  height: 28px;
-  padding: 0 8px;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: #f2f2f7;
-  font-size: 13px;
   cursor: pointer;
+}
+
+.pin-toolbar button svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+
+.pin-toolbar-glyph {
+  font-size: 19px;
+  line-height: 1;
 }
 
 .pin-toolbar button:hover {
@@ -219,52 +237,22 @@
 }
 
 .pin-zoom-label {
-  min-width: 42px;
+  flex: 0 0 auto;
+  min-width: 44px;
   text-align: center;
   font-size: 12px;
   color: #d1d1d6;
 }
 
 .pin-toolbar-sep {
+  flex: 0 0 auto;
   width: 1px;
-  height: 18px;
-  margin: 0 3px;
+  height: 20px;
+  margin: 0 4px;
   background: rgba(255, 255, 255, 0.18);
 }
 
-/* Standalone close control anchored to the top-right corner. It is independent
-   of the wrapping toolbar so a tiny pinned window can always be dismissed. */
-.pin-close {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  z-index: 20;
-  width: 26px;
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: rgba(28, 28, 30, 0.85);
-  backdrop-filter: blur(12px);
-  color: #f2f2f7;
-  font-size: 17px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 0.15s ease,
-    background 0.15s ease;
-}
-
-.pin-close.visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.pin-close:hover {
-  background: #ef4444;
+/* Close is the last toolbar control; it turns red on hover. */
+.pin-toolbar-close:hover {
+  background: #ef4444 !important;
 }
