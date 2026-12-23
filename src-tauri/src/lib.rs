@@ -1716,13 +1716,22 @@ fn create_edge_window(app: &AppHandle) {
         Ok(window) => {
             #[cfg(target_os = "windows")]
             {
+                // The first WM_GETMINMAXINFO fires before tao attaches the
+                // window state, so CreateWindowEx clamps the initial width to
+                // SM_CXMINTRACK (~262 physical here). Now that state is attached,
+                // min_inner_size(1) lets a follow-up SetWindowPos keep the real
+                // narrow bar instead of re-clamping it.
+                let scale = monitor.scale_factor();
+                let _ = window.set_size(tauri::PhysicalSize::new(
+                    (edge_width * scale).round() as u32,
+                    (edge_height * scale).round() as u32,
+                ));
                 log_window("edge", &window);
                 use windows::Win32::UI::WindowsAndMessaging::{
                     GetSystemMetrics, SM_CXMINTRACK, SM_CYMINTRACK,
                 };
                 let min_track_x = unsafe { GetSystemMetrics(SM_CXMINTRACK) };
                 let min_track_y = unsafe { GetSystemMetrics(SM_CYMINTRACK) };
-                let scale = monitor.scale_factor();
                 println!(
                     "[diag] edge scale={scale} SM_CXMINTRACK={min_track_x} SM_CYMINTRACK={min_track_y} requested_logical=({edge_width},{edge_height})"
                 );
