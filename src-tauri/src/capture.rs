@@ -292,7 +292,7 @@ fn capture_monitor_direct(
     height: i32,
 ) -> Result<Vec<u8>, String> {
     use windows::Win32::Graphics::Gdi::{
-        BITMAPINFO, BITMAPINFOHEADER, BI_BITFIELDS, BitBlt, CreateCompatibleBitmap,
+        BITMAPINFO, BITMAPINFOHEADER, BI_BITFIELDS, BI_RGB, BitBlt, CreateCompatibleBitmap,
         CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetWindowDC,
         HGDIOBJ, ReleaseDC, SelectObject, SRCCOPY,
     };
@@ -376,6 +376,37 @@ fn capture_monitor_direct(
         println!(
             "[timing] direct GetDIBits(RGBA) {}ms",
             dib_t0.elapsed().as_secs_f64() * 1000.0
+        );
+
+        // TEMP DIAG: read the same bitmap through BI_RGB (known-good BGRA byte
+        // order) and compare pixel 0, to prove whether channels are swapped.
+        let mut rgb_info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                biSizeImage: (width as u32) * (height as u32) * 4,
+                ..Default::default()
+            },
+            bmiColors: [Default::default()],
+        };
+        let mut bgra_buffer = vec![0u8; (width as usize) * (height as usize) * 4];
+        let rgb_scanned = GetDIBits(
+            mem_dc,
+            bitmap,
+            0,
+            height as u32,
+            Some(bgra_buffer.as_mut_ptr() as *mut core::ffi::c_void),
+            &mut rgb_info,
+            DIB_RGB_COLORS,
+        );
+        let bf_first: Vec<u8> = buffer.iter().take(4).copied().collect();
+        let rgb_first: Vec<u8> = bgra_buffer.iter().take(4).copied().collect();
+        println!(
+            "[diag] pixel0 BITFIELDS(RGBA) {bf_first:?} vs BI_RGB(BGRA) {rgb_first:?} (scanned={rgb_scanned})"
         );
 
         let _ = DeleteObject(HGDIOBJ(bitmap.0));
