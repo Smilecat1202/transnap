@@ -1687,6 +1687,11 @@ fn create_edge_window(app: &AppHandle) {
         WebviewWindowBuilder::new(app, "edge", WebviewUrl::App("index.html#/edge".into()))
             .position(x, y)
             .inner_size(edge_width, edge_height)
+            // Windows clamps even borderless popups to the system minimum track
+            // width (SM_CXMINTRACK, ~131 logical at 200% DPI) during creation.
+            // Report a tiny minimum in WM_GETMINMAXINFO so the real 5pt bar is
+            // not widened into a visible blank block.
+            .min_inner_size(1.0, 1.0)
             .decorations(false)
             .always_on_top(true)
             .skip_taskbar(true)
