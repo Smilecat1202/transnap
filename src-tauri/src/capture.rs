@@ -278,12 +278,12 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
     Ok(screens)
 }
 
-/// Direct GDI grab for one monitor in physical pixels.
+/// Grab one monitor directly through GDI in physical pixels.
 ///
-/// xcap's `capture_image` runs a Rust-level BGRA -> RGBA swap over every pixel,
-/// which is slow in a debug build. Here `GetDIBits` is handed BI_BITFIELDS
-/// masks describing a memory layout of R,G,B,A, so the OS performs the channel
-/// reorder while copying — no per-pixel Rust loop and no extra allocation.
+/// A 32-bpp `GetDIBits` reliably returns bytes in B,G,R,A order; in-place
+/// swapping the first and third byte of each pixel yields the R,G,B,A layout the
+/// web `ImageData` expects. The swap is a trivial stride loop (auto-vectorized
+/// in release) and stays far cheaper than xcap's generic capture pipeline.
 #[cfg(windows)]
 fn capture_monitor_direct(
     src_x: i32,
@@ -292,22 +292,11 @@ fn capture_monitor_direct(
     height: i32,
 ) -> Result<Vec<u8>, String> {
     use windows::Win32::Graphics::Gdi::{
-        BITMAPINFO, BITMAPINFOHEADER, BI_BITFIELDS, BI_RGB, BitBlt, CreateCompatibleBitmap,
+        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BitBlt, CreateCompatibleBitmap,
         CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetWindowDC,
         HGDIOBJ, ReleaseDC, SelectObject, SRCCOPY,
     };
     use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
-
-    /// BITMAPINFOHEADER followed by three channel masks. The stock BITMAPINFO
-    /// only reserves one RGBQUAD, so a dedicated layout carries the BI_BITFIELDS
-    /// red/green/blue masks that GetDIBits expects.
-    #[repr(C)]
-    struct BitmapInfoBitfields {
-        header: BITMAPINFOHEADER,
-        mask_red: u32,
-        mask_green: u32,
-        mask_blue: u32,
-    }
 
     unsafe {
         let desktop = GetDesktopWindow();
@@ -344,22 +333,19 @@ fn capture_monitor_direct(
             blit_t0.elapsed().as_secs_f64() * 1000.0
         );
 
-        let mut info = BitmapInfoBitfields {
-            header: BITMAPINFOHEADER {
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: width,
                 // Negative height => top-down rows, matching the frame's origin.
                 biHeight: -height,
                 biPlanes: 1,
                 biBitCount: 32,
-                biCompression: BI_BITFIELDS.0,
+                biCompression: BI_RGB.0,
                 biSizeImage: (width as u32) * (height as u32) * 4,
                 ..Default::default()
             },
-            // Little-endian byte order R, G, B, A in the destination buffer.
-            mask_red: 0x000000FF,
-            mask_green: 0x0000FF00,
-            mask_blue: 0x00FF0000,
+            bmiColors: [Default::default()],
         };
 
         let mut buffer = vec![0u8; (width as usize) * (height as usize) * 4];
@@ -370,76 +356,33 @@ fn capture_monitor_direct(
             0,
             height as u32,
             Some(buffer.as_mut_ptr() as *mut core::ffi::c_void),
-            &mut info as *mut BitmapInfoBitfields as *mut BITMAPINFO,
+            &mut info,
             DIB_RGB_COLORS,
         );
         println!(
-            "[timing] direct GetDIBits(RGBA) {}ms",
+            "[timing] direct GetDIBits(BGRA) {}ms",
             dib_t0.elapsed().as_secs_f64() * 1000.0
-        );
-
-        // TEMP DIAG: read the same bitmap through BI_RGB (known-good BGRA byte
-        // order) and compare pixel 0, to prove whether channels are swapped.
-        let mut rgb_info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                biSizeImage: (width as u32) * (height as u32) * 4,
-                ..Default::default()
-            },
-            bmiColors: [Default::default()],
-        };
-        let mut bgra_buffer = vec![0u8; (width as usize) * (height as usize) * 4];
-        let rgb_scanned = GetDIBits(
-            mem_dc,
-            bitmap,
-            0,
-            height as u32,
-            Some(bgra_buffer.as_mut_ptr() as *mut core::ffi::c_void),
-            &mut rgb_info,
-            DIB_RGB_COLORS,
-        );
-        let bf_first: Vec<u8> = buffer.iter().take(4).copied().collect();
-        let rgb_first: Vec<u8> = bgra_buffer.iter().take(4).copied().collect();
-        println!(
-            "[diag] pixel0 BITFIELDS(RGBA) {bf_first:?} vs BI_RGB(BGRA) {rgb_first:?} (scanned={rgb_scanned})"
         );
 
         let _ = DeleteObject(HGDIOBJ(bitmap.0));
         let _ = DeleteDC(mem_dc);
         ReleaseDC(Some(desktop), screen_dc);
 
-        // TEMP DIAG: inspect channel order and alpha to diagnose the color shift.
-        if !buffer.is_empty() {
-            let mut alpha_min = 255u8;
-            let mut alpha_max = 0u8;
-            let mut opaque = 0usize;
-            for px in buffer.chunks_exact(4) {
-                let alpha = px[3];
-                if alpha < alpha_min {
-                    alpha_min = alpha;
-                }
-                if alpha > alpha_max {
-                    alpha_max = alpha;
-                }
-                if alpha == 255 {
-                    opaque += 1;
-                }
-            }
-            let first: Vec<u8> = buffer.iter().take(16).copied().collect();
-            println!(
-                "[diag] first 16 bytes (RGBA groups) {first:?} | alpha min={alpha_min} max={alpha_max} opaque={opaque}/{}",
-                buffer.len() / 4
-            );
-        }
-
         if scanned == 0 {
             return Err("GetDIBits returned 0 scan lines".to_string());
         }
+
+        // GetDIBits returns B,G,R,A; swap the first and third byte of each
+        // pixel in place to produce the R,G,B,A order ImageData expects.
+        let swap_t0 = std::time::Instant::now();
+        for pixel in buffer.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        println!(
+            "[timing] BGRA->RGBA swap {}ms",
+            swap_t0.elapsed().as_secs_f64() * 1000.0
+        );
+
         Ok(buffer)
     }
 }
