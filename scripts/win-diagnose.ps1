@@ -30,9 +30,9 @@ if (-not $targetPids) {
 $rows = New-Object System.Collections.ArrayList
 $callback = [WinDiag+EnumWindowsProc]{
     param($hWnd, $lParam)
-    $pid = 0
-    [void][WinDiag]::GetWindowThreadProcessId($hWnd, [ref]$pid)
-    if ($targetPids -contains $pid) {
+    $procId = 0
+    [void][WinDiag]::GetWindowThreadProcessId($hWnd, [ref]$procId)
+    if ($targetPids -contains $procId) {
         $title = New-Object System.Text.StringBuilder 256
         [void][WinDiag]::GetWindowText($hWnd, $title, 256)
         $class = New-Object System.Text.StringBuilder 256
