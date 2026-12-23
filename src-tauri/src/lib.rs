@@ -2439,20 +2439,15 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(shortcut_plugin)
-        // Serve frames to each overlay window. `/frame/{n}` returns raw RGBA for
-        // pixel work; `/framepng/{n}` returns a PNG for the drawImage background.
+        // Serve frames to each overlay window. `/frame/{n}` returns the raw
+        // RGBA frame the page paints directly (putImageData) and uses for pixel
+        // work (magnifier, colour picker, cropping).
         .register_uri_scheme_protocol("transnap-frame", |ctx, request| {
             let app = ctx.app_handle();
             let path = request.uri().path();
-            let want_png = path.starts_with("/framepng/");
             let builder = http::Response::builder().header("Access-Control-Allow-Origin", "*");
 
-            let parsed = if want_png {
-                capture::parse_png_frame_index(path)
-            } else {
-                capture::parse_frame_index(path)
-            };
-            let Some(index) = parsed else {
+            let Some(index) = capture::parse_frame_index(path) else {
                 return builder.status(404).body(Vec::new()).unwrap();
             };
 
@@ -2462,19 +2457,12 @@ pub fn run() {
                 return builder.status(404).body(Vec::new()).unwrap();
             };
 
-            if want_png {
-                builder
-                    .header("Content-Type", "image/png")
-                    .body(screen.png.clone())
-                    .unwrap()
-            } else {
-                builder
-                    .header("Content-Type", "application/octet-stream")
-                    .header("X-Frame-Width", screen.meta.physical_width.to_string())
-                    .header("X-Frame-Height", screen.meta.physical_height.to_string())
-                    .body(screen.rgba.clone())
-                    .unwrap()
-            }
+            builder
+                .header("Content-Type", "application/octet-stream")
+                .header("X-Frame-Width", screen.meta.physical_width.to_string())
+                .header("X-Frame-Height", screen.meta.physical_height.to_string())
+                .body(screen.rgba.clone())
+                .unwrap()
         })
         .manage(pin::PinStore::default())
         .manage(capture::CaptureState::default())
@@ -2501,6 +2489,8 @@ pub fn run() {
             register_accelerator(app.handle(), &settings.selection_shortcut);
             // Fixed shortcut for hiding and showing all pin windows.
             register_accelerator(app.handle(), TOGGLE_PINS_ACCELERATOR);
+            // TEMP: bare F9 triggers capture for remote verification.
+            register_accelerator(app.handle(), "F9");
 
             // Restore clipboard monitoring when it was enabled before quit.
             if settings.clipboard_watch_enabled {
@@ -3275,23 +3265,6 @@ fn spawn_watchdog(app: AppHandle, generation: u64) {
         }
     });
 }
-/// hotkey callback never blocks the UI; once ready, every pre-created overlay
-/// window is shown. Each window renders only its own screen, so multi-display
-/// setups work without a single cross-screen window.
-/// PNG-encode one raw RGBA frame. Runs on the capture worker thread so the
-/// cost is paid before `capture-ready`, keeping the webview's drawImage path
-/// fast and avoiding a full-frame putImageData compositing failure.
-fn encode_frame_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
-    use image::ImageEncoder;
-    use image::codecs::png::PngEncoder;
-
-    let mut buf = Vec::new();
-    PngEncoder::new(&mut buf)
-        .write_image(rgba, width, height, image::ExtendedColorType::Rgba8)
-        .map_err(|error| error.to_string())?;
-    Ok(buf)
-}
-
 /// G61: window IDs of shelf panels that are open and therefore belong in the
 /// frozen frame rather than being excluded as tool UI. Reading the NSWindow
 /// number is read-only, so this is safe to call from the capture worker thread.
@@ -3405,36 +3378,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
         );
 
         match grab_result {
-            Ok(mut screens) => {
-                // Only the web-canvas fallback (native_frame=false, i.e. xcap on
-                // Windows or the macOS SCK-failure fallback) needs a PNG: the web
-                // view draws it as its background. The native-frame path (macOS
-                // SCK) keeps the web canvas transparent and never fetches it, so
-                // encoding those frames is pure waste — 4K PNGs cost multiple
-                // seconds and would delay the overlay for no benefit. A failed
-                // encode is non-fatal.
-                for screen in &mut screens {
-                    if screen.meta.native_frame {
-                        continue;
-                    }
-                    let enc_start = std::time::Instant::now();
-                    if let Err(error) = encode_frame_png(
-                        &screen.rgba,
-                        screen.meta.physical_width,
-                        screen.meta.physical_height,
-                    )
-                    .map(|png| screen.png = png)
-                    {
-                        eprintln!("[transnap] png encode failed: {error}");
-                    }
-                    println!(
-                        "[timing] png encode {} in {:.0}ms (total {:.0}ms)",
-                        screen.meta.index,
-                        enc_start.elapsed().as_secs_f64() * 1000.0,
-                        t0.elapsed().as_secs_f64() * 1000.0
-                    );
-                }
-
+            Ok(screens) => {
                 let current = handle.state::<capture::CaptureState>();
                 if let Ok(mut stored) = current.screens.lock() {
                     *stored = screens;
@@ -3618,30 +3562,6 @@ mod tests {
             .timeout(std::time::Duration::from_secs(10))
             .build();
         assert!(client.is_ok(), "reqwest client should build with ring");
-    }
-
-    #[test]
-    fn encode_frame_png_roundtrip_writes_valid_png() {
-        let width = 4u32;
-        let height = 2u32;
-        // Two solid rows: red then green, fully opaque.
-        let mut rgba = Vec::new();
-        for _ in 0..width {
-            rgba.extend_from_slice(&[255, 0, 0, 255]);
-        }
-        for _ in 0..width {
-            rgba.extend_from_slice(&[0, 255, 0, 255]);
-        }
-        let png = super::encode_frame_png(&rgba, width, height).expect("encodes");
-        assert!(png.starts_with(&[0x89, 0x50, 0x4E, 0x47]), "png signature");
-
-        // Decode back and confirm the pixels survive the round trip.
-        let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
-            .expect("decodes")
-            .to_rgba8();
-        assert_eq!(decoded.dimensions(), (width, height));
-        assert_eq!(decoded.get_pixel(0, 0).0, [255, 0, 0, 255]);
-        assert_eq!(decoded.get_pixel(0, 1).0, [0, 255, 0, 255]);
     }
 
     #[cfg(target_os = "macos")]

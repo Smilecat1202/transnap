@@ -100,14 +100,12 @@ pub struct ScreenMeta {
     pub native_frame: bool,
 }
 
-/// One captured screen: metadata plus the full-resolution raw RGBA frame.
-/// `png` is the same frame PNG-encoded once, so the overlay can display it via
-/// the reliable drawImage path instead of a full-frame putImageData.
+/// One captured screen: metadata plus the full-resolution raw RGBA frame. The
+/// overlay paints it directly (putImageData), so no PNG round-trip is needed.
 #[derive(Debug)]
 pub struct RawScreen {
     pub meta: ScreenMeta,
     pub rgba: Vec<u8>,
-    pub png: Vec<u8>,
     // The native still frame, kept so the overlay can show it through an opaque
     // NSImageView instead of relying on a web canvas. Only populated on the
     // ScreenCaptureKit path; the xcap fallback leaves it None.
@@ -239,7 +237,6 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
         screens.push(RawScreen {
             meta,
             rgba,
-            png: Vec::new(),
             #[cfg(target_os = "macos")]
             cg_image: None,
         });
@@ -369,7 +366,6 @@ fn capture_screencapturekit_impl(
         screens.push(RawScreen {
             meta,
             rgba,
-            png: Vec::new(),
             cg_image: Some(image.clone()),
         });
     }
@@ -380,13 +376,6 @@ fn capture_screencapturekit_impl(
 /// Parse a frame request path such as `/frame/2` into its screen index.
 pub fn parse_frame_index(path: &str) -> Option<usize> {
     path.strip_prefix("/frame/")
-        .and_then(|raw| raw.split('/').next())
-        .and_then(|raw| raw.parse::<usize>().ok())
-}
-
-/// Parse a PNG frame request such as `/framepng/2` into its screen index.
-pub fn parse_png_frame_index(path: &str) -> Option<usize> {
-    path.strip_prefix("/framepng/")
         .and_then(|raw| raw.split('/').next())
         .and_then(|raw| raw.parse::<usize>().ok())
 }

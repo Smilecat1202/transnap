@@ -451,44 +451,24 @@ export default function CaptureOverlay() {
     const currentMeta = meta;
     if (!frameData.current || !canvas || !currentMeta) return;
 
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
     // The opaque native frame view owns the frozen still image. Keep the web
     // canvas transparent so it can never cover it or leak live content;
     // frameData stays loaded for the magnifier, colour picker and cropping.
     if (currentMeta.nativeFrame) {
-      canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
       return;
     }
 
-    let cancelled = false;
+    // Web-canvas path: blit the already-loaded raw frame straight into the
+    // canvas. putImageData writes physical pixels (the canvas is physical-sized
+    // and CSS-stretched to fill), avoiding a PNG encode/decode round-trip.
     const paintStart = performance.now();
-    (async () => {
-      // The PNG is encoded on the Rust worker thread before capture-ready.
-      // createImageBitmap returns a 0x0 bitmap for this large PNG in WKWebView,
-      // so decode through an HTMLImageElement (img.decode), then draw it — no
-      // expensive in-page PNG compression and no full-frame putImageData.
-      const pngUrl = currentMeta.frameUrl.replace("/frame/", "/framepng/");
-      const response = await fetch(pngUrl);
-      const blob = await response.blob();
-
-      const objectUrl = URL.createObjectURL(blob);
-      try {
-        const img = new Image();
-        img.src = objectUrl;
-        await img.decode();
-        if (cancelled) return;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0);
-        console.log(`[timing] bg paint ${(performance.now() - paintStart).toFixed(0)}ms`);
-      } finally {
-        URL.revokeObjectURL(objectUrl);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.putImageData(frameData.current, 0, 0);
+    console.log(`[timing] bg paint ${(performance.now() - paintStart).toFixed(0)}ms`);
   }, [phase, meta]);
 
   // Keep the ref in lockstep so pointer handlers always read the current rect.
