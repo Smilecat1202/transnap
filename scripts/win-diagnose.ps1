@@ -18,6 +18,7 @@ public static class WinDiag {
     [DllImport("user32.dll")] public static extern int GetClassName(IntPtr hWnd, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtrW(IntPtr hWnd, int index);
 }
 "@
 
@@ -40,9 +41,13 @@ $callback = [WinDiag+EnumWindowsProc]{
         $rect = New-Object WinDiag+RECT
         [void][WinDiag]::GetWindowRect($hWnd, [ref]$rect)
         $visible = [WinDiag]::IsWindowVisible($hWnd)
+        $exStyle = [WinDiag]::GetWindowLongPtrW($hWnd, -20).ToInt64()
         [void]$rows.Add([PSCustomObject]@{
             HWND    = ("0x{0:X}" -f $hWnd.ToInt64())
             Visible = $visible
+            Topmost = (($exStyle -band 0x8) -ne 0)
+            Layered = (($exStyle -band 0x80000) -ne 0)
+            ExStyle = ("0x{0:X}" -f $exStyle)
             Left    = $rect.Left
             Top     = $rect.Top
             Width   = $rect.Right - $rect.Left
