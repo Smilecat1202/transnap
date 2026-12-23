@@ -2698,7 +2698,8 @@ pub fn run() {
             open_tool,
             update_shelf_edge,
             set_eraser_cursor,
-            set_panel_cursor
+            set_panel_cursor,
+            reveal_capture
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -3470,7 +3471,12 @@ pub(crate) fn start_capture(app: &AppHandle) {
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
-                    present_capture_overlays(&handle);
+                    // Keep the overlays hidden until the webview paints the frame;
+                    // it invokes reveal_capture when ready. Showing a window only
+                    // once it carries its content prevents a blank window flashing
+                    // the underlying screen and removes the visible entrance lag.
+                    prepare_capture_overlays(&handle);
+                    let _ = handle.emit("capture-ready", ());
                 }
                 println!(
                     "[timing] present finished in {:.0}ms (total {:.0}ms)",
@@ -3478,6 +3484,9 @@ pub(crate) fn start_capture(app: &AppHandle) {
                     t0.elapsed().as_secs_f64() * 1000.0
                 );
 
+                // Windows already emitted above (before the reveal); macOS emits
+                // here after the native frames are ordered in.
+                #[cfg(target_os = "macos")]
                 let _ = handle.emit("capture-ready", ());
             }
             Err(error) => {
@@ -3568,22 +3577,12 @@ fn present_capture_overlays(
     });
 }
 
-/// Non-macOS: re-anchor and show the pre-created overlay windows once the grab
-/// is stored, so they never appear before the frame is ready.
+/// Re-anchor the hidden overlay windows for the current monitor geometry, but
+/// keep them hidden. Called once the grab is stored, before the webview is told
+/// to load its frame, so the eventual reveal shows a fully painted window.
 #[cfg(not(target_os = "macos"))]
-fn present_capture_overlays(app: &AppHandle) {
+fn prepare_capture_overlays(app: &AppHandle) {
     let monitors = xcap::Monitor::all().unwrap_or_default();
-    let capture_labels: Vec<String> = app
-        .webview_windows()
-        .keys()
-        .filter(|label| label.starts_with("capture-"))
-        .cloned()
-        .collect();
-    println!(
-        "[transnap] presenting capture overlays: {} window(s), {} monitor(s)",
-        capture_labels.len(),
-        monitors.len()
-    );
     for (label, window) in app.webview_windows() {
         if !label.starts_with("capture-") {
             continue;
@@ -3595,6 +3594,30 @@ fn present_capture_overlays(app: &AppHandle) {
             && let Ok(meta) = capture::monitor_meta(monitor, index)
         {
             let _ = window.set_position(tauri::LogicalPosition::new(meta.x as f64, meta.y as f64));
+        }
+    }
+}
+
+/// Show the overlays only after the webview has painted its frozen frame. The
+/// active guard means a session dismissed while the frame was loading is never
+/// revealed into an orphaned full-screen window.
+#[cfg(not(target_os = "macos"))]
+fn reveal_capture_overlays(app: &AppHandle) {
+    let monitors = xcap::Monitor::all().unwrap_or_default();
+    let capture_labels: Vec<String> = app
+        .webview_windows()
+        .keys()
+        .filter(|label| label.starts_with("capture-"))
+        .cloned()
+        .collect();
+    println!(
+        "[transnap] revealing capture overlays: {} window(s), {} monitor(s)",
+        capture_labels.len(),
+        monitors.len()
+    );
+    for (label, window) in app.webview_windows() {
+        if !label.starts_with("capture-") {
+            continue;
         }
         let show_result = window.show();
         let focus_result = window.set_focus();
@@ -3612,6 +3635,26 @@ fn present_capture_overlays(app: &AppHandle) {
         );
     }
 }
+
+/// Invoked by the capture webview once the frozen frame has been painted, so
+/// the overlay is revealed only when it already carries its content.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn reveal_capture(app: AppHandle) {
+    let state = app.state::<capture::CaptureState>();
+    let active = state.active.lock().map(|active| *active).unwrap_or(false);
+    if !active {
+        return;
+    }
+    reveal_capture_overlays(&app);
+}
+
+/// macOS reveals the overlays from the native frame path itself, so the webview
+/// notification has nothing to do. Kept as a registered no-op so the command
+/// list stays identical across platforms.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn reveal_capture() {}
 
 #[cfg(test)]
 mod tests {

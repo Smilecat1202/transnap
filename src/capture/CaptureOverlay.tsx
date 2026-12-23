@@ -471,6 +471,27 @@ export default function CaptureOverlay() {
     console.log(`[timing] bg paint ${(performance.now() - paintStart).toFixed(0)}ms`);
   }, [phase, meta]);
 
+  // Windows path: the overlay is kept hidden until the frame above is painted.
+  // Effects run in declaration order, so the paint effect has already run by the
+  // time this one schedules its frame callback. Two animation frames let the
+  // compositor commit the painted content before the Rust side reveals the
+  // window, so it never appears blank or flashes the underlying screen.
+  useEffect(() => {
+    if (!meta || meta.nativeFrame || !frameData.current) return;
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        invoke("reveal_capture").catch((error) => {
+          console.warn("[capture] reveal failed", error);
+        });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
+  }, [meta]);
+
   // Keep the ref in lockstep so pointer handlers always read the current rect.
   useEffect(() => {
     rectRef.current = rect;
