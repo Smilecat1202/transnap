@@ -845,6 +845,24 @@ export default function SettingsPage() {
                 {tab === "general" && (
                   <div className="card-stack">
                     <section className="form-card">
+                      <h2>立即截图</h2>
+                      <p className="card-desc">
+                        框选屏幕，松手即可复制、标注或保存
+                      </p>
+                      <button
+                        type="button"
+                        className="primary-btn"
+                        onClick={() =>
+                          invoke("trigger_capture").catch((error) =>
+                            toast.error(`启动失败：${String(error)}`),
+                          )
+                        }
+                      >
+                        开始截图
+                      </button>
+                    </section>
+
+                    <section className="form-card">
                       <h2>外观</h2>
                       <p className="card-desc">
                         选择浅色、深色，或跟随系统自动切换

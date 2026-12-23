@@ -2786,7 +2786,8 @@ pub fn run() {
             set_eraser_cursor,
             set_panel_cursor,
             reveal_capture,
-            log_timing
+            log_timing,
+            trigger_capture
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -3459,6 +3460,13 @@ fn preserved_window_ids(app: &AppHandle) -> Vec<u32> {
     }
 
     ids
+}
+
+/// Frontend entry point for starting a capture (used by the settings window's
+/// capture button, and useful when the global shortcut is unavailable).
+#[tauri::command]
+fn trigger_capture(app: AppHandle) {
+    start_capture(&app);
 }
 
 pub(crate) fn start_capture(app: &AppHandle) {
