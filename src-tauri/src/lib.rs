@@ -3178,7 +3178,14 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
         }
         #[cfg(not(target_os = "macos"))]
         {
-            window_builder = window_builder.transparent(false);
+            // An opaque slate backing is painted by the OS/webview before the
+            // webview composites its first frame. The hidden-window compositor
+            // does not guarantee a frame is ready when show() runs, so without
+            // this the reveal can flash a transparent window showing only its
+            // border. The frozen canvas covers it fully once it is painted.
+            window_builder = window_builder
+                .transparent(false)
+                .background_color(tauri::Color(15, 23, 42, 255));
         }
 
         #[cfg(target_os = "macos")]
