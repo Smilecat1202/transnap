@@ -2475,6 +2475,8 @@ pub fn run() {
             register_accelerator(app.handle(), TOGGLE_PINS_ACCELERATOR);
             // TEMP-DIAG: modifier-free capture trigger for remote verification.
             register_accelerator(app.handle(), "F9");
+            // TEMP-DIAG: modifier-free shelf trigger for remote verification.
+            register_accelerator(app.handle(), "F10");
 
             // Restore clipboard monitoring when it was enabled before quit.
             if settings.clipboard_watch_enabled {
@@ -2810,6 +2812,13 @@ fn handle_shortcut(
     }
 
     let settings = config::load(app);
+
+    if let Ok(f10) = "F10".parse::<Shortcut>()
+        && shortcut == &f10
+    {
+        open_shelf_window(app);
+        return;
+    }
 
     if let Ok(toggle_pins) = TOGGLE_PINS_ACCELERATOR.parse::<Shortcut>()
         && shortcut == &toggle_pins
