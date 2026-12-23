@@ -215,7 +215,7 @@ pub fn capture_with_xcap() -> Result<Vec<RawScreen>, String> {
 fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
     let diag_t0 = std::time::Instant::now();
     let monitors = Monitor::all().map_err(|e| e.to_string())?;
-    println!(
+    crate::diag!(
         "[timing] xcap Monitor::all {}ms ({} monitor(s))",
         diag_t0.elapsed().as_secs_f64() * 1000.0,
         monitors.len()
@@ -259,7 +259,7 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
             meta.logical_height = (meta.physical_height as f64 / meta.scale_factor).round() as u32;
             image.into_raw()
         };
-        println!(
+        crate::diag!(
             "[timing] screen {index} frame grab {}ms",
             cap_t0.elapsed().as_secs_f64() * 1000.0
         );
@@ -271,7 +271,7 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
         });
     }
 
-    println!(
+    crate::diag!(
         "[timing] xcap capture_with_xcap total {}ms",
         diag_t0.elapsed().as_secs_f64() * 1000.0
     );
@@ -328,7 +328,7 @@ fn capture_monitor_direct(
             SRCCOPY,
         )
         .map_err(|e| format!("BitBlt failed: {e}"))?;
-        println!(
+        crate::diag!(
             "[timing] direct BitBlt {}ms",
             blit_t0.elapsed().as_secs_f64() * 1000.0
         );
@@ -359,7 +359,7 @@ fn capture_monitor_direct(
             &mut info,
             DIB_RGB_COLORS,
         );
-        println!(
+        crate::diag!(
             "[timing] direct GetDIBits(BGRA) {}ms",
             dib_t0.elapsed().as_secs_f64() * 1000.0
         );
@@ -387,7 +387,7 @@ fn capture_monitor_direct(
             *raw.add(offset + 2) = blue;
             offset += 4;
         }
-        println!(
+        crate::diag!(
             "[timing] BGRA->RGBA swap {}ms",
             swap_t0.elapsed().as_secs_f64() * 1000.0
         );

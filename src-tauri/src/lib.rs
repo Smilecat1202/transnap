@@ -1,3 +1,24 @@
+/// TEMP DIAG: behaves like `println!`, but also appends the formatted line to
+/// `transnap-timing.log` in the system temp directory. Release builds on
+/// Windows run as the window subsystem with no attached console, so their
+/// `println!` output is lost; the file lets us measure real release timing.
+#[macro_export]
+macro_rules! diag {
+    ($($arg:tt)*) => {{
+        let line = format!($($arg)*);
+        println!("{line}");
+        let path = std::env::temp_dir().join("transnap-timing.log");
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            use std::io::Write;
+            let _ = writeln!(file, "{line}");
+        }
+    }};
+}
+
 mod batch;
 mod boyenote;
 mod capture;
@@ -3520,7 +3541,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
             .ok()
             .and_then(|start| *start)
             .unwrap_or(t0);
-        println!(
+        diag!(
             "[timing] grab thread spawned at +{}ms",
             base.elapsed().as_secs_f64() * 1000.0
         );
@@ -3544,7 +3565,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
                 capture::capture_with_xcap()
             }
         };
-        println!(
+        diag!(
             "[timing] grab finished in {:.0}ms",
             t0.elapsed().as_secs_f64() * 1000.0
         );
@@ -3596,7 +3617,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
                     // in afterwards (capture-ready -> loadFrame -> putImageData).
                     let prep_t0 = std::time::Instant::now();
                     prepare_capture_overlays(&handle);
-                    println!(
+                    diag!(
                         "[timing] prepare_capture_overlays {}ms (at +{}ms)",
                         prep_t0.elapsed().as_secs_f64() * 1000.0,
                         base.elapsed().as_secs_f64() * 1000.0
@@ -3608,17 +3629,17 @@ pub(crate) fn start_capture(app: &AppHandle) {
                             reveal_capture_overlays(&inner_handle);
                         })
                         .ok();
-                    println!(
+                    diag!(
                         "[timing] early reveal scheduled at +{}ms",
                         base.elapsed().as_secs_f64() * 1000.0
                     );
                     let _ = handle.emit("capture-ready", ());
-                    println!(
+                    diag!(
                         "[timing] emitted capture-ready at +{}ms",
                         base.elapsed().as_secs_f64() * 1000.0
                     );
                 }
-                println!(
+                diag!(
                     "[timing] present finished in {:.0}ms (total {:.0}ms)",
                     present_start.elapsed().as_secs_f64() * 1000.0,
                     t0.elapsed().as_secs_f64() * 1000.0
@@ -3791,7 +3812,7 @@ fn reveal_capture(app: AppHandle) {
     let active = state.active.lock().map(|active| *active).unwrap_or(false);
     // TEMP DIAG: latency from hotkey to the webview asking for the reveal.
     if let Some(start) = state.session_start.lock().ok().and_then(|s| *s) {
-        println!(
+        diag!(
             "[timing] reveal_capture invoked at +{}ms (active={active})",
             start.elapsed().as_secs_f64() * 1000.0
         );
@@ -3806,7 +3827,7 @@ fn reveal_capture(app: AppHandle) {
 /// whole hotkey -> painted-frame chain is visible in one place.
 #[tauri::command]
 fn log_timing(line: String) {
-    println!("[timing] {line}");
+    diag!("[timing] {line}");
 }
 
 /// macOS reveals the overlays from the native frame path itself, so the webview
