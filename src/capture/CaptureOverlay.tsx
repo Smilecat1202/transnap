@@ -469,28 +469,16 @@ export default function CaptureOverlay() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.putImageData(frameData.current, 0, 0);
     console.log(`[timing] bg paint ${(performance.now() - paintStart).toFixed(0)}ms`);
-  }, [phase, meta]);
 
-  // Windows path: the overlay is kept hidden until the frame above is painted.
-  // Effects run in declaration order, so the paint effect has already run by the
-  // time this one schedules its frame callback. Two animation frames let the
-  // compositor commit the painted content before the Rust side reveals the
-  // window, so it never appears blank or flashes the underlying screen.
-  useEffect(() => {
-    if (!meta || meta.nativeFrame || !frameData.current) return;
-    let second = 0;
-    const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => {
-        invoke("reveal_capture").catch((error) => {
-          console.warn("[capture] reveal failed", error);
-        });
-      });
+    // Reveal the hidden overlay now that the frame is painted. This is invoked
+    // synchronously from the effect rather than via requestAnimationFrame,
+    // because rAF is throttled while the window is hidden and would delay (or
+    // stall) the reveal. Repeated calls after the window is already visible are
+    // harmless on the Rust side.
+    invoke("reveal_capture").catch((error) => {
+      console.warn("[capture] reveal failed", error);
     });
-    return () => {
-      cancelAnimationFrame(first);
-      cancelAnimationFrame(second);
-    };
-  }, [meta]);
+  }, [phase, meta]);
 
   // Keep the ref in lockstep so pointer handlers always read the current rect.
   useEffect(() => {
