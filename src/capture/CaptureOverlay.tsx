@@ -352,12 +352,17 @@ export default function CaptureOverlay() {
     let cancelled = false;
 
     async function loadFrame() {
+      const t0 = performance.now();
       try {
         const screen = await invoke<ScreenMeta>("get_capture_meta");
+        console.log(`[timing] meta ${(performance.now() - t0).toFixed(0)}ms`);
+
         if (cancelled) return;
 
         const response = await fetch(screen.frameUrl);
         const buffer = await response.arrayBuffer();
+        console.log(`[timing] rgba fetch ${(performance.now() - t0).toFixed(0)}ms`);
+
         if (cancelled) return;
 
         const data = new ImageData(
@@ -389,6 +394,7 @@ export default function CaptureOverlay() {
         } catch {
           setWindowRects([]);
         }
+        console.log(`[timing] loadFrame ready ${(performance.now() - t0).toFixed(0)}ms`);
         setAutoDetect(true);
         setPhase("selecting");
       } catch (error) {
@@ -454,6 +460,7 @@ export default function CaptureOverlay() {
     }
 
     let cancelled = false;
+    const paintStart = performance.now();
     (async () => {
       // The PNG is encoded on the Rust worker thread before capture-ready.
       // createImageBitmap returns a 0x0 bitmap for this large PNG in WKWebView,
@@ -473,6 +480,7 @@ export default function CaptureOverlay() {
         if (!ctx) return;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0);
+        console.log(`[timing] bg paint ${(performance.now() - paintStart).toFixed(0)}ms`);
       } finally {
         URL.revokeObjectURL(objectUrl);
       }

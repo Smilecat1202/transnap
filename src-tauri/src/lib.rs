@@ -190,6 +190,34 @@ fn set_arrow_cursor(_app: &AppHandle) {
     }
 }
 
+/// Disable the DWM entrance/transition animation for a borderless overlay so
+/// the window appears instantly (no scale-up or fade) when ordered in. The
+/// attribute is set once at creation and persists for the window's lifetime.
+#[cfg(target_os = "windows")]
+fn disable_window_transitions(window: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::{HWND, TRUE};
+    use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
+
+    let Ok(raw_hwnd) = window.hwnd() else {
+        return;
+    };
+    // Tauri's HWND comes from its own windows-crate version; re-wrap the raw
+    // window pointer for the windows-crate version this crate links.
+    let hwnd = HWND(raw_hwnd.0);
+    let force = TRUE;
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &force as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&force) as u32,
+        )
+    };
+    if let Err(error) = result {
+        eprintln!("[transnap] failed to disable window transitions: {error}");
+    }
+}
+
 /// Raw pointer to the active local NSEvent monitor. Only the main thread ever
 /// dereferences it; the pointer itself is just a machine word, so storing it
 /// behind a `Mutex` is `Send`.
@@ -3142,7 +3170,12 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
         })?;
 
         #[cfg(not(target_os = "macos"))]
-        window_builder.build()?;
+        {
+            let overlay = window_builder.build()?;
+            // Suppress the DWM scale-up/fade so the overlay appears instantly.
+            #[cfg(target_os = "windows")]
+            disable_window_transitions(&overlay);
+        }
     }
     println!(
         "[transnap] pre-created {monitors_count} hidden capture window(s)",
@@ -3345,6 +3378,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
     // already carrying its frame — with no entrance animation or black flash.
     let handle = app.clone();
     std::thread::spawn(move || {
+        let t0 = std::time::Instant::now();
         let grab_result = {
             #[cfg(target_os = "macos")]
             {
@@ -3365,6 +3399,10 @@ pub(crate) fn start_capture(app: &AppHandle) {
                 capture::capture_with_xcap()
             }
         };
+        println!(
+            "[timing] grab finished in {:.0}ms",
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
 
         match grab_result {
             Ok(mut screens) => {
@@ -3379,6 +3417,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
                     if screen.meta.native_frame {
                         continue;
                     }
+                    let enc_start = std::time::Instant::now();
                     if let Err(error) = encode_frame_png(
                         &screen.rgba,
                         screen.meta.physical_width,
@@ -3388,6 +3427,12 @@ pub(crate) fn start_capture(app: &AppHandle) {
                     {
                         eprintln!("[transnap] png encode failed: {error}");
                     }
+                    println!(
+                        "[timing] png encode {} in {:.0}ms (total {:.0}ms)",
+                        screen.meta.index,
+                        enc_start.elapsed().as_secs_f64() * 1000.0,
+                        t0.elapsed().as_secs_f64() * 1000.0
+                    );
                 }
 
                 let current = handle.state::<capture::CaptureState>();
@@ -3398,6 +3443,7 @@ pub(crate) fn start_capture(app: &AppHandle) {
                 // Main thread: present the overlays. On macOS the native frames
                 // are loaded into the still-hidden windows first, then they are
                 // ordered in without animation so they appear complete.
+                let present_start = std::time::Instant::now();
                 #[cfg(target_os = "macos")]
                 {
                     // Gather the native still frames (cheap retain) before moving
@@ -3430,6 +3476,11 @@ pub(crate) fn start_capture(app: &AppHandle) {
                 {
                     present_capture_overlays(&handle);
                 }
+                println!(
+                    "[timing] present finished in {:.0}ms (total {:.0}ms)",
+                    present_start.elapsed().as_secs_f64() * 1000.0,
+                    t0.elapsed().as_secs_f64() * 1000.0
+                );
 
                 let _ = handle.emit("capture-ready", ());
             }

@@ -80,11 +80,14 @@ body {
 }
 
 /* Grey dim blocks around the selection. Position/size come from inline style;
-   the selection itself has no block, so the frozen frame stays bright there. */
+   the selection itself has no block, so the frozen frame stays bright there.
+   z-index sits above the opaque frozen canvas (which paints the frame on the
+   Windows web-canvas path) so the dim is never hidden under it. */
 .dim-block {
   position: absolute;
   background: rgba(15, 23, 42, 0.55);
   pointer-events: none;
+  z-index: 2;
 }
 
 /* Full-screen ellipse dim layer (the oval is cut out via evenodd). */
@@ -92,10 +95,12 @@ body {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  z-index: 2;
 }
 
 /* Selection outline (the inside is the bright cut-out). A white halo plus a
-   soft blue glow keep it readable on both light and busy backgrounds. */
+   soft blue glow keep it readable on both light and busy backgrounds. It must
+   stay above the dim layer. */
 .selection-border {
   position: absolute;
   border: 2px solid #3b82f6;
@@ -105,6 +110,7 @@ body {
     0 0 0 4px rgba(59, 130, 246, 0.35);
   box-sizing: border-box;
   pointer-events: none;
+  z-index: 3;
 }
 
 /* Ellipse outline: 50% radius turns the bounding box into an oval. */
