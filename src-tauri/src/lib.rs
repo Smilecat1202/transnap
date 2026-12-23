@@ -1710,7 +1710,18 @@ fn create_edge_window(app: &AppHandle) {
     match result {
         Ok(window) => {
             #[cfg(target_os = "windows")]
-            log_window("edge", &window);
+            {
+                log_window("edge", &window);
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    GetSystemMetrics, SM_CXMINTRACK, SM_CYMINTRACK,
+                };
+                let min_track_x = unsafe { GetSystemMetrics(SM_CXMINTRACK) };
+                let min_track_y = unsafe { GetSystemMetrics(SM_CYMINTRACK) };
+                let scale = monitor.scale_factor();
+                println!(
+                    "[diag] edge scale={scale} SM_CXMINTRACK={min_track_x} SM_CYMINTRACK={min_track_y} requested_logical=({edge_width},{edge_height})"
+                );
+            }
             #[cfg(target_os = "macos")]
             disable_webview_background(&window);
         }
