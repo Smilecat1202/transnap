@@ -1093,28 +1093,35 @@ fn write_png_to_clipboard(png: &[u8]) -> Result<(), String> {
 }
 
 /// Copy a capture from a raw (octet-stream) IPC body, avoiding the cost of
-/// JSON-encoding tens of megabytes. The history entry is written on a background
-/// thread so the overlay can close as soon as the clipboard write finishes.
+/// JSON-encoding tens of megabytes. The clipboard write runs on the blocking
+/// pool so the main thread (and the overlay's close) never stalls on PNG decode.
 #[tauri::command]
-fn copy_capture_png(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+async fn copy_capture_png(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(png) = request.body() else {
         return Err("expected a raw binary body".to_string());
     };
     let png = png.to_vec();
-    write_png_to_clipboard(&png)?;
 
+    // Record history in the background; it must not block the clipboard result.
     let bg_app = app.clone();
+    let history_png = png.clone();
     std::thread::spawn(move || {
-        let _ = store::insert_image(&bg_app, png, None);
+        let _ = store::insert_image(&bg_app, history_png, None);
     });
-    Ok(())
+
+    // Offload the PNG decode + pasteboard write off the UI event loop.
+    tauri::async_runtime::spawn_blocking(move || write_png_to_clipboard(&png))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// JSON-variant copy used by the history/shelf windows and the QR tool, where
 /// the bytes arrive as a field inside a structured argument.
 #[tauri::command]
-fn copy_png_to_clipboard(png: Vec<u8>) -> Result<(), String> {
-    write_png_to_clipboard(&png)
+async fn copy_png_to_clipboard(png: Vec<u8>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || write_png_to_clipboard(&png))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// Run native on-device OCR over PNG bytes and return text blocks with boxes.
