@@ -218,6 +218,26 @@ fn disable_window_transitions(window: &tauri::WebviewWindow) {
     }
 }
 
+/// Temporary diagnostic: record a freshly built window's label, HWND and
+/// physical geometry so the Win32 enumeration can be mapped back to a label.
+#[cfg(target_os = "windows")]
+fn log_window(label: &str, window: &tauri::WebviewWindow) {
+    let hwnd = window
+        .hwnd()
+        .map(|h| format!("0x{:X}", h.0 as usize))
+        .unwrap_or_else(|_| "unknown".to_string());
+    let pos = window
+        .outer_position()
+        .map(|p| format!("({},{})", p.x, p.y))
+        .unwrap_or_else(|_| "unknown".to_string());
+    let size = window
+        .outer_size()
+        .map(|s| format!("{}x{}", s.width, s.height))
+        .unwrap_or_else(|_| "unknown".to_string());
+    let visible = window.is_visible().unwrap_or(false);
+    println!("[winlog] label={label} hwnd={hwnd} visible={visible} pos={pos} size={size}");
+}
+
 /// Raw pointer to the active local NSEvent monitor. Only the main thread ever
 /// dereferences it; the pointer itself is just a machine word, so storing it
 /// behind a `Mutex` is `Send`.
@@ -1689,6 +1709,8 @@ fn create_edge_window(app: &AppHandle) {
 
     match result {
         Ok(window) => {
+            #[cfg(target_os = "windows")]
+            log_window("edge", &window);
             #[cfg(target_os = "macos")]
             disable_webview_background(&window);
         }
@@ -1834,6 +1856,8 @@ fn create_shelf_window(app: &AppHandle) {
     match result {
         Ok(window) => {
             let _ = window.set_ignore_cursor_events(true);
+            #[cfg(target_os = "windows")]
+            log_window("shelf", &window);
             #[cfg(target_os = "macos")]
             disable_webview_background(&window);
         }
@@ -3164,7 +3188,10 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
             let overlay = window_builder.build()?;
             // Suppress the DWM scale-up/fade so the overlay appears instantly.
             #[cfg(target_os = "windows")]
-            disable_window_transitions(&overlay);
+            {
+                disable_window_transitions(&overlay);
+                log_window(&label, &overlay);
+            }
         }
     }
     println!(

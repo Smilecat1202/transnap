@@ -212,7 +212,7 @@ pub fn pin_capture(
         id
     };
 
-    WebviewWindowBuilder::new(
+    let pin_build = WebviewWindowBuilder::new(
         &app,
         id.as_str(),
         WebviewUrl::App(format!("index.html#/pin?id={id}").into()),
@@ -225,8 +225,16 @@ pub fn pin_capture(
     .skip_taskbar(true)
     .resizable(true)
     .shadow(false)
-    .build()
-    .map_err(|error| error.to_string())?;
+    .build();
+
+    #[allow(unused_variables)]
+    match pin_build {
+        Ok(window) => {
+            #[cfg(target_os = "windows")]
+            crate::log_window(&id, &window);
+        }
+        Err(error) => return Err(error.to_string()),
+    }
 
     // Persist the PNG and its initial geometry so the pin survives restarts.
     std::fs::write(pins_dir(&app)?.join(format!("{id}.png")), &png)
@@ -402,6 +410,8 @@ pub fn restore_pins(app: &AppHandle) {
                 if record.click_through {
                     let _ = window.set_ignore_cursor_events(true);
                 }
+                #[cfg(target_os = "windows")]
+                crate::log_window(&record.id, &window);
                 // The frontend applies zoom/rotation/opacity on mount and resizes
                 // the window accordingly.
             }

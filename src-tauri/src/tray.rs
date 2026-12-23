@@ -52,8 +52,13 @@ pub(crate) fn open_settings_window(app: &AppHandle) {
 
     let result = builder.build();
 
-    if let Err(error) = result {
-        eprintln!("[transnap] failed to recreate settings window: {error}");
+    #[allow(unused_variables)]
+    match result {
+        Ok(window) => {
+            #[cfg(target_os = "windows")]
+            crate::log_window(MAIN_WINDOW, &window);
+        }
+        Err(error) => eprintln!("[transnap] failed to recreate settings window: {error}"),
     }
 }
 
