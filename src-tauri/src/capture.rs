@@ -373,10 +373,19 @@ fn capture_monitor_direct(
         }
 
         // GetDIBits returns B,G,R,A; swap the first and third byte of each
-        // pixel in place to produce the R,G,B,A order ImageData expects.
+        // pixel in place to produce the R,G,B,A order ImageData expects. A raw
+        // pointer loop avoids the iterator/swap abstraction that makes the safe
+        // version slow in debug builds; release builds auto-vectorize it anyway.
         let swap_t0 = std::time::Instant::now();
-        for pixel in buffer.chunks_exact_mut(4) {
-            pixel.swap(0, 2);
+        let total_bytes = buffer.len();
+        let raw = buffer.as_mut_ptr();
+        let mut offset = 0usize;
+        while offset < total_bytes {
+            let blue = *raw.add(offset);
+            let red = *raw.add(offset + 2);
+            *raw.add(offset) = red;
+            *raw.add(offset + 2) = blue;
+            offset += 4;
         }
         println!(
             "[timing] BGRA->RGBA swap {}ms",
