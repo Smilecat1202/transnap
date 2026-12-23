@@ -3611,26 +3611,17 @@ pub(crate) fn start_capture(app: &AppHandle) {
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
-                    // Re-anchor the hidden overlays, then reveal them immediately
-                    // with their translucent loading mask. Input is captured at
-                    // once so selection feels responsive; the still frame is filled
-                    // in afterwards (capture-ready -> loadFrame -> putImageData).
+                    // Re-anchor the still-hidden overlays. They stay hidden until
+                    // the webview has fetched the frame and painted it; the
+                    // frontend then invokes reveal_capture, which orders the
+                    // windows in already carrying their content. Showing only
+                    // after the frame is painted prevents the opaque backing from
+                    // flashing black before the content is ready.
                     let prep_t0 = std::time::Instant::now();
                     prepare_capture_overlays(&handle);
                     diag!(
                         "[timing] prepare_capture_overlays {}ms (at +{}ms)",
                         prep_t0.elapsed().as_secs_f64() * 1000.0,
-                        base.elapsed().as_secs_f64() * 1000.0
-                    );
-                    let reveal_handle = handle.clone();
-                    let inner_handle = reveal_handle.clone();
-                    reveal_handle
-                        .run_on_main_thread(move || {
-                            reveal_capture_overlays(&inner_handle);
-                        })
-                        .ok();
-                    diag!(
-                        "[timing] early reveal scheduled at +{}ms",
                         base.elapsed().as_secs_f64() * 1000.0
                     );
                     let _ = handle.emit("capture-ready", ());
