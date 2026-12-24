@@ -1,104 +1,71 @@
 #!/usr/bin/env python3
-"""Synthesize a compact two-stage camera shutter sound (PCM WAV).
+"""Synthesize a light, crisp camera shutter sound (PCM WAV).
 
-The sound is fully synthesized (no third-party audio, no licensing issue):
-a short bright "click" (mirror up), a brief gap, then a slightly longer,
-lower "clack" with a resonant thunk (shutter curtain / mirror down).
+Fully synthesized (no third-party audio, no licensing issue). White noise is
+shaped in the frequency domain to match the native shutter spectrum: a peak in
+the ~2-5 kHz band with almost no low-frequency body (a low thunk is what made
+the earlier version sound like a broken gong). Three short time-domain clicks
+then mirror the native shutter timing, and the level stays low.
 """
-import math
 import os
-import random
-import struct
 import wave
 
+import numpy as np
+
 SR = 22050  # Hz, mono, 16-bit PCM
-DUR = 0.20
+DUR = 0.34
 N = int(SR * DUR)
 
-random.seed(7)
-white = [random.uniform(-1.0, 1.0) for _ in range(N)]
+rng = np.random.default_rng(11)
+white = rng.standard_normal(N)
+
+# --- Frequency-domain shaping -------------------------------------------------
+spec = np.fft.rfft(white)
+freqs = np.fft.rfftfreq(N, 1 / SR)
+
+# Target magnitude curve, interpolated from anchor points (Hz -> linear gain).
+anchors = np.array(
+    [
+        (0, 0.0),
+        (300, 0.05),
+        (1000, 0.7),
+        (2000, 0.9),
+        (3000, 1.0),
+        (5000, 0.95),
+        (7000, 0.55),
+        (9000, 0.3),
+        (11025, 0.2),
+    ]
+)
+gain = np.interp(freqs, anchors[:, 0], anchors[:, 1])
+bp = np.fft.irfft(spec * gain, n=N)
 
 
-def one_pole_lowpass(x, alpha):
-    out = [0.0] * len(x)
-    acc = 0.0
-    for i, v in enumerate(x):
-        acc += alpha * (v - acc)
-        out[i] = acc
-    return out
+def click(start, length, decay, gain_):
+    t = np.arange(N) / SR - start
+    window = np.where((t >= 0) & (t <= length), np.exp(-t * decay), 0.0)
+    return bp * window * gain_
 
 
-dull = one_pole_lowpass(white, 0.25)          # low-frequency body
-bright = [white[i] - dull[i] for i in range(N)]  # high-frequency click
+# Three short transients timed like the native shutter: a tiny click, the main
+# mirror/curtain click, and a faint late echo.
+out = (
+    click(0.004, 0.014, 150.0, 0.8)
+    + click(0.082, 0.020, 110.0, 1.0)
+    + click(0.285, 0.016, 130.0, 0.6)
+)
 
-
-def burst(i, start, length, attack, decay, src, gain=1.0):
-    t = (i - start) / SR
-    if t < 0.0 or t > length:
-        return 0.0
-    a = attack
-    g = (t / a) if t < a else math.exp(-(t - a) * decay)
-    return src[i] * g * gain
-
-
-def thunk(i, start, length, freq, decay):
-    t = (i - start) / SR
-    if t < 0.0 or t > length:
-        return 0.0
-    # cosine starts at its peak so the low body lands instantly on the attack.
-    return math.cos(2.0 * math.pi * freq * t) * math.exp(-t * decay)
-
-
-out = [0.0] * N
-for i in range(N):
-    # Stage 1: mirror-up click, very short and bright; decays fast so a clear
-    # gap separates the two stages.
-    c1 = burst(i, 0.000, 0.028, 0.0008, 60.0, bright, 0.95)
-    # Stage 2: curtain/mirror-down clack after a short gap. A strong, instant
-    # re-attack makes the two stages read as a clear "click-clack".
-    c2 = burst(i, 0.048, 0.140, 0.0008, 14.0, bright, 0.9)
-    body = burst(i, 0.048, 0.140, 0.0008, 12.0, dull, 0.75)
-    low = thunk(i, 0.048, 0.140, 140.0, 20.0) * 0.7
-    out[i] = c1 + c2 + body + low
-
-def rms(seg):
-    if not seg:
-        return 0.0
-    return math.sqrt(sum(v * v for v in seg) / len(seg))
-
-
-# Balance the two stages by perceived loudness (RMS), not by a single sample:
-# white noise has a high crest factor, so a global peak normalization would
-# leave the second stage sounding quiet. Bring stage 2 to ~92% of stage 1 RMS.
-i1_end = int(0.030 * SR)
-i2_start = int(0.048 * SR)
-i2_end = int(0.188 * SR)
-r1 = rms(out[:i1_end])
-r2 = rms(out[i2_start:i2_end])
-if r2 > 0.0:
-    balance = (r1 * 0.92) / r2
-    for i in range(i2_start, i2_end):
-        out[i] *= balance
-
-# Normalize by RMS to a level whose noise crest stays under full scale, then
-# apply a hard clip guard so a stray noise peak cannot distort.
-target_rms = 0.20
-overall = rms(out)
-scale = target_rms / overall if overall > 0 else 1.0
-peak = max(abs(v * scale) for v in out)
-if peak > 0.95:
-    scale *= 0.95 / peak
-
-frames = bytearray()
-for v in out:
-    sample = int(max(-1.0, min(1.0, v * scale)) * 32767)
-    frames += struct.pack("<h", sample)
+# Keep it quiet and clean: normalize to a modest peak (the real sound peaks
+# around 0.24) with a hard clip guard.
+TARGET_PEAK = 0.3
+out *= TARGET_PEAK / (np.abs(out).max() or 1.0)
+out = np.clip(out, -1.0, 1.0)
 
 target = os.path.join(os.path.dirname(__file__), "shutter.wav")
 with wave.open(target, "wb") as w:
     w.setnchannels(1)
     w.setsampwidth(2)
     w.setframerate(SR)
-    w.writeframes(bytes(frames))
+    w.writeframes((out * 32767).astype("<i2").tobytes())
 
 print("wrote", target, os.path.getsize(target), "bytes")
