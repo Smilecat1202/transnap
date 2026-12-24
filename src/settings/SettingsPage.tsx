@@ -1456,7 +1456,7 @@ export default function SettingsPage() {
                                 },
                               });
                             }}
-                            placeholder="如：Agnes、我的中转"
+                            placeholder="如：我的中转、自建服务"
                           />
                         </div>
                         <div className="ai-field">

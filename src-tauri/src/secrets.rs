@@ -253,7 +253,7 @@ mod tests {
         let mut vault = VaultFile::default();
         vault
             .keys
-            .insert("agnes".to_string(), seal(&dek, b"key-a").unwrap());
+            .insert("custom".to_string(), seal(&dek, b"key-a").unwrap());
         vault
             .keys
             .insert("deepseek".to_string(), seal(&dek, b"key-b").unwrap());
@@ -261,7 +261,7 @@ mod tests {
         let json = serde_json::to_string(&vault).unwrap();
         let back: VaultFile = serde_json::from_str(&json).unwrap();
         assert_eq!(
-            open(&dek, back.keys.get("agnes").unwrap()).unwrap(),
+            open(&dek, back.keys.get("custom").unwrap()).unwrap(),
             b"key-a"
         );
         assert_eq!(

@@ -123,22 +123,22 @@ mod tests {
     #[test]
     fn join_endpoint_keeps_base_path_segment() {
         assert_eq!(
-            join_endpoint("https://api.agnes-ai.cn/v1", "models")
+            join_endpoint("https://api.my-relay.example/v1", "models")
                 .unwrap()
                 .as_str(),
-            "https://api.agnes-ai.cn/v1/models",
+            "https://api.my-relay.example/v1/models",
         );
         assert_eq!(
-            join_endpoint("https://api.agnes-ai.cn/v1/", "/models")
+            join_endpoint("https://api.my-relay.example/v1/", "/models")
                 .unwrap()
                 .as_str(),
-            "https://api.agnes-ai.cn/v1/models",
+            "https://api.my-relay.example/v1/models",
         );
         assert_eq!(
-            join_endpoint("https://api.agnes-ai.cn/v1", "chat/completions")
+            join_endpoint("https://api.my-relay.example/v1", "chat/completions")
                 .unwrap()
                 .as_str(),
-            "https://api.agnes-ai.cn/v1/chat/completions",
+            "https://api.my-relay.example/v1/chat/completions",
         );
         assert_eq!(
             join_endpoint("http://localhost:11434/v1", "models")
