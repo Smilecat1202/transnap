@@ -107,6 +107,9 @@ export default function SelectionWindow() {
     if (!target) return;
     try {
       await invoke("copy_text_to_clipboard", { text: target });
+      // File the translation in the shelf, mirroring the capture flow. A
+      // storage failure is isolated so it can't undo the clipboard copy.
+      invoke("record_translation_text", { text: target }).catch(() => {});
       toast.success("已复制");
     } catch {
       toast.error("复制失败");
