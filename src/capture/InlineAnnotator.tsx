@@ -36,6 +36,15 @@ import "./annotation.css";
 // a half-pixel offset.
 const IS_WINDOWS = navigator.userAgent.includes("Windows");
 
+// Measured on Windows (WebView2): how far the input must move up so its glyphs
+// sit exactly on the canvas label's top anchor. Values are per text size
+// because the sub-pixel rounding does not scale perfectly linearly.
+const WINDOWS_INPUT_Y_OFFSET: Record<TextSize, number> = {
+  small: -2.5,
+  medium: -3,
+  large: -4,
+};
+
 interface InlineAnnotatorProps {
   imageUrl: string;
   logicalWidth: number;
@@ -939,12 +948,14 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
               top: textDraft.y / scaleRef.current,
               width: inputWidth,
               // On Windows, pin the box to the font size so the intrinsic
-              // input height cannot drop the centered glyphs below the canvas
-              // label's top anchor. On macOS the default line-height is used.
+              // input height cannot drop the centered glyphs, and lift it by
+              // the measured offset to match the canvas label's top anchor.
+              // On macOS the default line-height is used.
               ...(IS_WINDOWS
                 ? {
                     height: TEXT_SIZES[textSize],
                     lineHeight: TEXT_SIZES[textSize],
+                    transform: `translateY(${WINDOWS_INPUT_Y_OFFSET[textSize]}px)`,
                   }
                 : {}),
               color,
