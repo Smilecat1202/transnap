@@ -208,6 +208,11 @@ const FILTERS: { key: ShelfFilter; label: string }[] = [
 // Slide-out duration in shelf.css; the click-through re-arm sits just past it.
 const REARM_DELAY = 300;
 
+// Cursor movement (CSS px) below this between two polls counts as "stationary".
+// At the 50 ms active poll rate a genuinely moving pointer crosses it quickly,
+// while a still pointer (even as cards animate underneath) stays locked.
+const POINTER_STATIONARY_PX = 2;
+
 // Render the list in pages so a long history does not mount hundreds of cards
 // (and fire hundreds of image IPC calls) on the first reveal.
 const PAGE_SIZE = 40;
@@ -245,6 +250,10 @@ export default function ShelfWindow() {
   const rafRef = useRef(0);
   const flyTimerRef = useRef(0);
   const pinTimerRef = useRef(0);
+  // Last viewport-relative cursor Y emitted by the native poller. When the
+  // pointer barely moves between polls we keep the active card instead of
+  // re-hit-testing against rectangles that are mid-animation.
+  const lastPointerYRef = useRef<number | null>(null);
   // Mirror of focusId readable inside the polling closure without re-running
   // the effect; used to keep the active card "sticky" across pointer jitter.
   const focusIdRef = useRef<string | null>(null);
@@ -279,6 +288,7 @@ export default function ShelfWindow() {
     const closePromise = listen("shelf://close", () => {
       setOpen(false);
       setFocusId(null);
+      lastPointerYRef.current = null;
       setSearching(false);
       setSearchQuery("");
       setDebouncedSearch("");
@@ -428,9 +438,23 @@ export default function ShelfWindow() {
       (event) => {
         cancelAnimationFrame(rafRef.current);
         if (event.payload === null) {
+          lastPointerYRef.current = null;
           rafRef.current = requestAnimationFrame(reset);
         } else {
           const y = event.payload;
+          const lastY = lastPointerYRef.current;
+          lastPointerYRef.current = y;
+          // Pointer is effectively stationary and a card is already active:
+          // keep it. Re-hit-testing here would bounce focus between neighbours
+          // whose rectangles are changing from the accordion, image load, or
+          // the keepInView scroll. A real physical move re-runs the hit test.
+          if (
+            lastY !== null &&
+            focusIdRef.current !== null &&
+            Math.abs(y - lastY) < POINTER_STATIONARY_PX
+          ) {
+            return;
+          }
           rafRef.current = requestAnimationFrame(() => apply(y));
         }
       },
