@@ -236,6 +236,13 @@ export default function CaptureOverlay() {
   // Whether the current annotation session has already been baked into the
   // native frame. Prevents a second flush from the unmount cleanup.
   const annotateFlushedRef = useRef(false);
+  // Guards the terminal finish actions (copy / save / pin). On macOS one
+  // physical Enter can reach the handler twice (native focus monitor and the
+  // DOM keydown, and a focused button also fires click); without this the
+  // action ran twice and the shutter sound played twice. Once an action
+  // succeeds it stays locked (the window closes); it is reset only on a
+  // precondition miss or failure so the user can retry.
+  const finishActionInFlightRef = useRef(false);
   const [toolbarWidth, setToolbarWidth] = useState(TOOLBAR_WIDTH);
   // Bumped on every new drag so a stale async encode from a previous selection
   // can never overwrite the current one.
@@ -1360,9 +1367,14 @@ export default function CaptureOverlay() {
   }, [mergePngIntoFrame]);
 
   const handleCopy = useCallback(async () => {
+    if (finishActionInFlightRef.current) return;
+    finishActionInFlightRef.current = true;
     await commitAnnotations();
     const region = rectRef.current;
-    if (!region || !meta) return;
+    if (!region || !meta) {
+      finishActionInFlightRef.current = false;
+      return;
+    }
     try {
       // Raw RGBA travels as the octet-stream body with dimensions in headers;
       // the backend writes the clipboard with no PNG decode and closes at once.
@@ -1377,6 +1389,7 @@ export default function CaptureOverlay() {
       finish();
     } catch (error) {
       // Keep the overlay open and surface the failure so the user can retry.
+      finishActionInFlightRef.current = false;
       toast.error(`复制失败：${String(error)}`);
     }
   }, [commitAnnotations, extractRegionRGBA, finish, playShutter, meta]);
@@ -1407,8 +1420,13 @@ export default function CaptureOverlay() {
   // Pin the current selection to the screen as an always-on-top window.
   // Declared before the keyboard effect so the P shortcut can call it.
   const handlePin = useCallback(async () => {
+    if (finishActionInFlightRef.current) return;
+    finishActionInFlightRef.current = true;
     await commitAnnotations();
-    if (!rect || !pngBytes.current || !meta) return;
+    if (!rect || !pngBytes.current || !meta) {
+      finishActionInFlightRef.current = false;
+      return;
+    }
     try {
       await invoke("pin_capture", {
         png: Array.from(pngBytes.current),
@@ -1421,6 +1439,7 @@ export default function CaptureOverlay() {
       finish();
     } catch (error) {
       // Keep the overlay open and report why pinning failed.
+      finishActionInFlightRef.current = false;
       toast.error(`贴图失败：${String(error)}`);
     }
   }, [commitAnnotations, rect, meta, finish, playShutter]);
@@ -1768,8 +1787,13 @@ export default function CaptureOverlay() {
   }, []);
 
   const handleSave = useCallback(async () => {
+    if (finishActionInFlightRef.current) return;
+    finishActionInFlightRef.current = true;
     await commitAnnotations();
-    if (!pngBytes.current) return;
+    if (!pngBytes.current) {
+      finishActionInFlightRef.current = false;
+      return;
+    }
     const png = Array.from(pngBytes.current);
     try {
       const stamp = new Date()
@@ -1787,6 +1811,7 @@ export default function CaptureOverlay() {
       playShutter();
     } catch (error) {
       // The backend keeps the overlay open on a write failure.
+      finishActionInFlightRef.current = false;
       toast.error(`保存失败：${String(error)}`);
     }
   }, [commitAnnotations, playShutter]);
