@@ -54,18 +54,48 @@ pub fn recognize_text_png(png: &[u8]) -> Result<Vec<OcrBlock>, String> {
     let lines = result.Lines().map_err(|e| e.to_string())?;
     for line in lines {
         let words = line.Words().map_err(|e| e.to_string())?;
+
+        // Merge the line's words into one line-level block, matching the macOS
+        // Vision granularity where each observation is a whole line. Windows
+        // splits CJK text into one word per character.
+        let mut line_text = String::new();
+        let mut min_x = f32::MAX;
+        let mut min_y = f32::MAX;
+        let mut max_x = f32::MIN;
+        let mut max_y = f32::MIN;
+        let mut prev_right: Option<f32> = None;
+
         for word in words {
             let bounds = word.BoundingRect().map_err(|e| e.to_string())?;
+            let text = word.Text().map_err(|e| e.to_string())?.to_string_lossy();
+
+            // Insert a space only when adjacent boxes have a visible gap (a Latin
+            // word boundary). CJK glyphs sit nearly flush and are concatenated.
+            if let Some(prev) = prev_right {
+                if bounds.X - prev > bounds.Height * 0.3 {
+                    line_text.push(' ');
+                }
+            }
+            line_text.push_str(&text);
+            prev_right = Some(bounds.X + bounds.Width);
+
+            min_x = min_x.min(bounds.X);
+            min_y = min_y.min(bounds.Y);
+            max_x = max_x.max(bounds.X + bounds.Width);
+            max_y = max_y.max(bounds.Y + bounds.Height);
+        }
+
+        if !line_text.is_empty() {
             blocks.push(OcrBlock {
-                text: word.Text().map_err(|e| e.to_string())?.to_string_lossy(),
+                text: line_text,
                 // Windows.Media.Ocr does not expose per-word confidence.
                 confidence: 1.0,
                 // BoundingRect is already in top-left pixel coordinates;
                 // normalize against the bitmap dimensions.
-                x: bounds.X as f32 / pixel_width,
-                y: bounds.Y as f32 / pixel_height,
-                width: bounds.Width as f32 / pixel_width,
-                height: bounds.Height as f32 / pixel_height,
+                x: min_x / pixel_width,
+                y: min_y / pixel_height,
+                width: (max_x - min_x) / pixel_width,
+                height: (max_y - min_y) / pixel_height,
             });
         }
     }
