@@ -194,7 +194,7 @@ impl PinStore {
 /// Create a borderless, always-on-top pin window for a captured PNG.
 /// Position and size are logical points on the primary monitor.
 #[tauri::command]
-pub fn pin_capture(
+pub async fn pin_capture(
     app: AppHandle,
     png: Vec<u8>,
     x: f64,
@@ -202,7 +202,6 @@ pub fn pin_capture(
     width: f64,
     height: f64,
 ) -> Result<String, String> {
-    let t0 = std::time::Instant::now();
     let base_width = width.max(40.0);
     let base_height = height.max(40.0);
 
@@ -212,9 +211,13 @@ pub fn pin_capture(
         store.insert(&id, png.clone());
         id
     };
-    eprintln!("[pin-timing] store ready at {:?} id={}", t0.elapsed(), id);
 
-    eprintln!("[pin-timing] build() start at {:?}", t0.elapsed());
+    // Build on the async runtime rather than the main thread. A synchronous
+    // command occupies the main-thread event loop while it runs, and on Windows
+    // WebView2 creation needs that same loop to pump its initialization
+    // messages; building synchronously inside the command therefore deadlocks
+    // until the watchdog dismisses the session. The async command leaves the
+    // main loop free to service window creation.
     let pin_build = WebviewWindowBuilder::new(
         &app,
         id.as_str(),
@@ -229,17 +232,14 @@ pub fn pin_capture(
     .resizable(true)
     .shadow(false)
     .build();
-    eprintln!("[pin-timing] build() done at {:?}", t0.elapsed());
 
     if let Err(error) = pin_build {
-        eprintln!("[pin-timing] build ERROR at {:?}: {}", t0.elapsed(), error);
         return Err(error.to_string());
     }
 
     // Persist the PNG and its initial geometry so the pin survives restarts.
     std::fs::write(pins_dir(&app)?.join(format!("{id}.png")), &png)
         .map_err(|error| error.to_string())?;
-    eprintln!("[pin-timing] png write done at {:?}", t0.elapsed());
     upsert_persisted(
         &app,
         PersistedPin {
@@ -259,7 +259,6 @@ pub fn pin_capture(
             annotations: serde_json::json!([]),
         },
     )?;
-    eprintln!("[pin-timing] persist done at {:?}", t0.elapsed());
 
     // While pins are globally hidden, a freshly created pin must stay hidden too
     // so the visibility flag stays consistent with the actual windows.
@@ -269,7 +268,6 @@ pub fn pin_capture(
         let _ = window.hide();
     }
 
-    eprintln!("[pin-timing] pin_capture returning at {:?}", t0.elapsed());
     Ok(id)
 }
 
