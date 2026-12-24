@@ -48,7 +48,32 @@ pub fn play_shutter_sound() {
     sound.play();
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Play the embedded shutter sound on Windows. The PCM WAV is compiled into the
+/// binary (see assets/make_shutter.py), so it works offline and needs no files.
+#[cfg(target_os = "windows")]
+pub fn play_shutter_sound() {
+    use windows::Win32::Media::Audio::{
+        PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT,
+    };
+    use windows::core::PCWSTR;
+
+    // Static bytes stay valid for the whole async playback. With SND_MEMORY the
+    // PCWSTR is interpreted as a pointer to in-memory WAV bytes, not a string.
+    const WAV: &[u8] = include_bytes!("../assets/shutter.wav");
+    let sound = PCWSTR(WAV.as_ptr() as *const u16);
+
+    // Async keeps the UI thread free; NODEFAULT suppresses the fallback beep if
+    // the buffer ever fails to parse.
+    let _ = unsafe {
+        PlaySoundW(
+            sound,
+            None,
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        )
+    };
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn play_shutter_sound() {}
 
 /// Check (and on macOS explicitly request) screen capture permission.
