@@ -122,7 +122,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "general", label: "通用" },
   { key: "shortcuts", label: "快捷键" },
   { key: "capture", label: "截图" },
-  { key: "clipboard", label: "剪贴板" },
+  { key: "clipboard", label: "置物架" },
   { key: "ai", label: "AI 模型" },
   { key: "translate", label: "翻译" },
   { key: "toolbox", label: "工具箱" },
@@ -1215,15 +1215,15 @@ export default function SettingsPage() {
                 </section>
 
                 <section className="form-card">
-                  <h2>剪贴板历史</h2>
+                  <h2>自动记录</h2>
                   <div className="setting-row">
                     <span className="setting-label">
-                      自动保存剪贴板历史（密码类应用自动忽略）
+                      自动保存复制的内容（密码类应用自动忽略）
                     </span>
                     <Switch
                       checked={watching}
                       onChange={toggleWatching}
-                      ariaLabel="自动保存剪贴板历史"
+                      ariaLabel="自动保存复制的内容"
                     />
                   </div>
                 </section>

@@ -212,8 +212,9 @@ impl Default for AppSettings {
             // T for Translate; Alt keeps it clear of the browser's
             // reopen-tab shortcut and the other capture accelerators.
             selection_shortcut: "CommandOrControl+Alt+T".to_string(),
-            // Off by default: recording clipboard is opt-in for privacy.
-            clipboard_watch_enabled: false,
+            // On by default so the shelf captures copies out of the box. It can
+            // be switched off or paused, and password apps are always ignored.
+            clipboard_watch_enabled: true,
             target_language: "zh-Hans".to_string(),
             source_language: "auto".to_string(),
             theme: "system".to_string(),

@@ -691,7 +691,7 @@ export default function ShelfWindow() {
               <button
                 type="button"
                 className="shelf-search-btn"
-                aria-label="搜索剪贴板"
+                aria-label="搜索置物架"
                 onClick={() => setSearching(true)}
               >
                 <svg
