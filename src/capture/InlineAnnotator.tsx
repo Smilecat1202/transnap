@@ -775,6 +775,19 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   redoFnRef.current = redo;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // E toggles rectangle/ellipse for the combined shape tool (Snipaste).
+      if (
+        event.key.toLowerCase() === "e" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        tool === "rect"
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        setShapeKind((kind) => (kind === "ellipse" ? "rect" : "ellipse"));
+        return;
+      }
       if (!(event.metaKey || event.ctrlKey)) return;
       const key = event.key.toLowerCase();
       if (key === "z" && !event.shiftKey) {
@@ -789,7 +802,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, []);
+  }, [tool]);
 
   // Follow the pointer at the window level so the eraser stays attached even when
   // the move's target is another element (e.g. near the canvas edge). The canvas

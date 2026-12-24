@@ -344,9 +344,15 @@ function highlightShapeOutline(
 function drawArrow(ctx: CanvasRenderingContext2D, s: ArrowShape) {
   const angle = Math.atan2(s.y2 - s.y1, s.x2 - s.x1);
   const head = 10 + s.lineWidth * 2;
+  // Stroke the shaft and each barb as separate subpaths so the tip has no line
+  // join: a continuous shaft-to-barb path would add an asymmetric miter spike.
   ctx.beginPath();
   ctx.moveTo(s.x1, s.y1);
   ctx.lineTo(s.x2, s.y2);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(s.x2, s.y2);
   ctx.lineTo(
     s.x2 - head * Math.cos(angle - Math.PI / 6),
     s.y2 - head * Math.sin(angle - Math.PI / 6),
