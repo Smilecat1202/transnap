@@ -366,6 +366,15 @@ export default function SettingsPage() {
   const isToolEnabled = (key: string) =>
     !(settings?.disabledTools ?? []).includes(key);
 
+  // Display name for a provider: a preset's fixed label, otherwise the custom
+  // name the user entered, falling back to "自定义".
+  const providerDisplayName = useCallback(
+    (provider: AppSettings["provider"]) =>
+      presets.find((preset) => preset.id === provider.providerId)?.label ??
+      (provider.customName.trim() || "自定义"),
+    [presets],
+  );
+
   // Persist the key for the active provider when the field loses focus, so we
   // don't write on every keystroke. An empty value clears just that entry.
   const persistApiKey = useCallback(async () => {
@@ -401,6 +410,7 @@ export default function SettingsPage() {
           providerId: id,
           baseUrl: isPreset ? baseUrl : settings.provider.baseUrl,
           model: isPreset ? defaultModel : settings.provider.model,
+          customName: isPreset ? "" : settings.provider.customName,
           apiKey: "",
         },
       });
@@ -1302,10 +1312,7 @@ export default function SettingsPage() {
                       <div className="cp-row">
                         <span className="cp-caption">服务商</span>
                         <span className="cp-value">
-                          {presets.find(
-                            (preset) =>
-                              preset.id === settings.provider.providerId,
-                          )?.label ?? "自定义"}
+                          {providerDisplayName(settings.provider)}
                         </span>
                       </div>
                       <div className="cp-row">
@@ -1336,7 +1343,7 @@ export default function SettingsPage() {
                 {editing && (
                   <>
                     <p className="card-desc">
-                      选择预设服务商，或接入任意 OpenAI 兼容端点（含本地 Ollama）。API Key 经本地加密保存，读取不弹窗。
+                      预设服务商只需粘贴 API Key，接口地址已内置；选择「自定义」可接入任意 OpenAI 兼容端点（含本地 Ollama）。Key 经本地加密保存，读取不弹窗。
                     </p>
 
                     <div className="provider-grid">
@@ -1373,34 +1380,51 @@ export default function SettingsPage() {
                       </button>
                     </div>
 
-                    <div className="ai-field">
-                      <label htmlFor="ai-base-url">接口地址</label>
-                      <input
-                        id="ai-base-url"
-                        type="text"
-                        spellCheck={false}
-                        autoComplete="off"
-                        autoCapitalize="off"
-                        readOnly={
-                          settings.provider.providerId !== "custom"
-                        }
-                        value={settings.provider.baseUrl}
-                        onChange={(event) => {
-                          setConnectionError("");
-                          patch({
-                            provider: {
-                              ...settings.provider,
-                              baseUrl: event.target.value,
-                            },
-                          });
-                        }}
-                      />
-                      {settings.provider.providerId !== "custom" && (
-                        <span className="field-hint">
-                          预设服务商地址固定
-                        </span>
-                      )}
-                    </div>
+                    {settings.provider.providerId === "custom" && (
+                      <>
+                        <div className="ai-field">
+                          <label htmlFor="ai-custom-name">服务商名称</label>
+                          <input
+                            id="ai-custom-name"
+                            type="text"
+                            spellCheck={false}
+                            autoComplete="off"
+                            value={settings.provider.customName}
+                            onChange={(event) => {
+                              setConnectionError("");
+                              patch({
+                                provider: {
+                                  ...settings.provider,
+                                  customName: event.target.value,
+                                },
+                              });
+                            }}
+                            placeholder="如：Agnes、我的中转"
+                          />
+                        </div>
+                        <div className="ai-field">
+                          <label htmlFor="ai-base-url">接口地址</label>
+                          <input
+                            id="ai-base-url"
+                            type="text"
+                            spellCheck={false}
+                            autoComplete="off"
+                            autoCapitalize="off"
+                            value={settings.provider.baseUrl}
+                            onChange={(event) => {
+                              setConnectionError("");
+                              patch({
+                                provider: {
+                                  ...settings.provider,
+                                  baseUrl: event.target.value,
+                                },
+                              });
+                            }}
+                            placeholder="https://example.com/v1"
+                          />
+                        </div>
+                      </>
+                    )}
 
                     <div className="ai-field">
                       <label htmlFor="ai-key">API Key</label>
@@ -1575,12 +1599,9 @@ export default function SettingsPage() {
                     <span className="mb-caption">当前模型</span>
                     <span className="mb-value">
                       {settings.provider.model
-                        ? `${
-                            presets.find(
-                              (preset) =>
-                                preset.id === settings.provider.providerId,
-                            )?.label ?? "自定义"
-                          } · ${settings.provider.model}`
+                        ? `${providerDisplayName(
+                            settings.provider,
+                          )} · ${settings.provider.model}`
                         : "尚未配置模型"}
                     </span>
                   </div>

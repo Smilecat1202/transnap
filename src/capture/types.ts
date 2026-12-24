@@ -13,6 +13,7 @@ export interface ProviderConfig {
   providerId: string;
   baseUrl: string;
   model: string;
+  customName: string;
   apiKey: string;
 }
 

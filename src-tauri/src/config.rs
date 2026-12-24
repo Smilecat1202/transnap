@@ -16,15 +16,11 @@ pub struct ProviderPreset {
     pub default_model: &'static str,
 }
 
-/// Built-in providers. Any other OpenAI-compatible service (including a local
-/// Ollama) is configured through the single `custom` entry instead.
+/// Built-in providers. Their endpoints are fixed and hidden from the UI; the
+/// user only pastes an API key. Any other OpenAI-compatible service (a former
+/// preset such as Agnes, or a local Ollama) is configured through the single
+/// `custom` entry, where the URL and a display name are editable.
 pub const PROVIDER_PRESETS: &[ProviderPreset] = &[
-    ProviderPreset {
-        id: "agnes",
-        label: "Agnes",
-        base_url: "https://api.agnes-ai.cn/v1",
-        default_model: "agnes-3.0-flash",
-    },
     ProviderPreset {
         id: "deepseek",
         label: "DeepSeek",
@@ -65,6 +61,10 @@ pub struct ProviderConfig {
     /// For presets this is always the preset's fixed URL.
     pub base_url: String,
     pub model: String,
+    /// User-supplied display name for the `custom` provider (e.g. "Agnes").
+    /// Always empty for built-in presets, which use their fixed label.
+    #[serde(default)]
+    pub custom_name: String,
     /// API key. Never serialized to disk; it is kept in the local encrypted
     /// vault via the `secrets` module and injected at runtime.
     #[serde(skip, default)]
@@ -79,8 +79,9 @@ impl ProviderConfig {
             .find(|preset| preset.id == self.provider_id)
     }
 
-    /// Backfill `provider_id` for configs written before this field existed and
-    /// pin preset URLs back to their authoritative value.
+    /// Backfill `provider_id` for configs written before this field existed,
+    /// pin preset URLs back to their authoritative value, and migrate any
+    /// provider that is no longer a preset (e.g. the former Agnes) to custom.
     pub fn normalize(&mut self) {
         if self.provider_id.is_empty() {
             self.provider_id = match PROVIDER_PRESETS
@@ -93,6 +94,12 @@ impl ProviderConfig {
         }
         if let Some(preset) = self.preset() {
             self.base_url = preset.base_url.to_string();
+            // Presets never carry a custom name.
+            self.custom_name.clear();
+        } else {
+            // Unknown id (a removed preset, or anything unrecognized) becomes a
+            // custom endpoint, keeping its URL and display name editable.
+            self.provider_id = CUSTOM_PROVIDER_ID.to_string();
         }
     }
 }
@@ -107,6 +114,7 @@ impl Default for ProviderConfig {
             provider_id: preset.id.to_string(),
             base_url: preset.base_url.to_string(),
             model: preset.default_model.to_string(),
+            custom_name: String::new(),
             api_key: String::new(),
         }
     }
@@ -347,12 +355,24 @@ mod tests {
 
     #[test]
     fn legacy_provider_url_is_mapped_to_its_preset() {
-        let legacy = r#"{"provider":{"baseUrl":"https://api.agnes-ai.cn/v1","model":"x"}}"#;
+        let legacy = r#"{"provider":{"baseUrl":"https://api.deepseek.com/v1","model":"x"}}"#;
         let mut settings: AppSettings = serde_json::from_str(legacy).expect("旧配置应能解析");
         settings.provider.normalize();
-        assert_eq!(settings.provider.provider_id, "agnes");
+        assert_eq!(settings.provider.provider_id, "deepseek");
         assert_ne!(settings.provider.provider_id, CUSTOM_PROVIDER_ID);
+        assert_eq!(settings.provider.base_url, "https://api.deepseek.com/v1");
+    }
+
+    #[test]
+    fn removed_preset_agnes_migrates_to_custom_keeping_url() {
+        // Agnes was dropped from built-in presets. A saved Agnes config becomes
+        // a custom endpoint and keeps its URL so the connection still works.
+        let legacy = r#"{"provider":{"providerId":"agnes","baseUrl":"https://api.agnes-ai.cn/v1","model":"x","customName":"Agnes"}}"#;
+        let mut settings: AppSettings = serde_json::from_str(legacy).expect("旧配置应能解析");
+        settings.provider.normalize();
+        assert_eq!(settings.provider.provider_id, CUSTOM_PROVIDER_ID);
         assert_eq!(settings.provider.base_url, "https://api.agnes-ai.cn/v1");
+        assert_eq!(settings.provider.custom_name, "Agnes");
     }
 
     #[test]
@@ -371,6 +391,7 @@ mod tests {
             provider_id: "deepseek".to_string(),
             base_url: "https://tampered.example/v1".to_string(),
             model: "m".to_string(),
+            custom_name: String::new(),
             api_key: String::new(),
         };
         provider.normalize();
