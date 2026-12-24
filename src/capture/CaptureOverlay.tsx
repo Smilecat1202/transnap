@@ -1418,6 +1418,9 @@ export default function CaptureOverlay() {
     const text = translatePairs.map((pair) => pair.target).join("\n");
     try {
       await invoke("copy_text_to_clipboard", { text });
+      // File the generated translation in the shelf for later review. Kept
+      // separate from the clipboard copy so a storage failure can't undo it.
+      invoke("record_translation_text", { text }).catch(() => {});
       setTranslateCopied(true);
       setTimeout(() => setTranslateCopied(false), 1500);
     } catch (error) {

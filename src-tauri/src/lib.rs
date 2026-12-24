@@ -2375,6 +2375,15 @@ fn copy_text_to_clipboard(text: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Record a finished translation in the shelf so it can be revisited later.
+/// The translation is newly generated output, so unlike the generic copy path
+/// it is deliberately stored rather than suppressed as a self-written copy.
+#[tauri::command]
+fn record_translation_text(app: AppHandle, text: String) -> Result<(), String> {
+    crate::store::insert_text(&app, text, Some("Transnap 翻译".to_string()))?;
+    Ok(())
+}
+
 /// Generate a QR code PNG from text (offline).
 #[tauri::command]
 fn generate_qr(text: String) -> Result<Vec<u8>, String> {
@@ -2782,6 +2791,7 @@ pub fn run() {
             clipboard_watch::read_clipboard_for_pin,
             copy_as_plain_text,
             copy_text_to_clipboard,
+            record_translation_text,
             update_plain_text_shortcut,
             set_plain_text_enabled,
             update_selection_shortcut,
