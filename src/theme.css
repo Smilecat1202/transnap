@@ -155,6 +155,12 @@ html.os-windows body {
   background: var(--win-window-bg);
 }
 
+/* Pin overlays must stay transparent to show the desktop through them. */
+html.os-windows.pin-window,
+html.os-windows.pin-window body {
+  background: transparent;
+}
+
 /* Square off the glass pane and fill it with the solid window colour so no
    white ring shows around the rounded transparent corners. */
 html.os-windows .glass-window {

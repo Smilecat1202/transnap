@@ -26,6 +26,12 @@ const isEdgeWindow = hash.startsWith("#/edge");
 const isToolWindow = hash.startsWith("#/tool/");
 const isSelectionWindow = hash.startsWith("#/selection");
 
+// Pin windows are transparent overlays; tag them so the opaque Windows
+// surface background (meant for solid settings/shelf windows) does not apply.
+if (isPinWindow) {
+  document.documentElement.classList.add("pin-window");
+}
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     {isSelectionWindow ? (
