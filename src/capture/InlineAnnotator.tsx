@@ -149,6 +149,10 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     active: boolean;
   } | null>(null);
   const scaleRef = useRef(1);
+  // Index of the label currently open in the DOM input. While editing, that
+  // shape is hidden on the canvas so the input is the only visible copy (no
+  // double-stacked glyphs). -1 when nothing is being edited.
+  const editingIndexRef = useRef(-1);
   // Monotonic counter giving each text draft a unique id/key.
   const draftIdRef = useRef(0);
   // Minimum travel (physical px) before a press becomes a drag rather than a
@@ -362,15 +366,28 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     if (!canvas || !base) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    // Hide the label currently open in the input so it is not painted twice.
+    const hidden = editingIndexRef.current;
+    const shapes =
+      hidden >= 0
+        ? shapesRef.current.filter((_, index) => index !== hidden)
+        : shapesRef.current;
     render(
       ctx,
       base,
-      shapesRef.current,
+      shapes,
       canvas.width,
       canvas.height,
       eraserHoverRef.current >= 0 ? eraserHoverRef.current : undefined,
     );
   }, []);
+
+  // Keep the canvas in sync with the editing state: hide the label open in the
+  // input, and repaint it back once the input closes (confirm, cancel, unmount).
+  useEffect(() => {
+    editingIndexRef.current = textDraft?.editIndex ?? -1;
+    repaint();
+  }, [textDraft, repaint]);
 
   // Load the capture into an offscreen base at natural (physical) resolution.
   useEffect(() => {
@@ -470,6 +487,10 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     }
 
     if (tool === "text") {
+      // Commit any label currently being edited first, so clicking elsewhere —
+      // another label or empty frame — never silently drops its text. This has
+      // to run before the hit test because committing can append a new shape.
+      if (textDraft) confirmText();
       // Press an existing label: decide on release whether it was a click
       // (edit) or a drag (move). Search top-most first so the uppermost wins.
       for (let i = shapesRef.current.length - 1; i >= 0; i--) {
@@ -488,10 +509,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
         };
         return;
       }
-      // A press on empty frame: first commit whatever is being typed so the
-      // existing label stays in place, then open a brand-new empty draft.
-      // (Overwriting the draft directly would silently drop the current text.)
-      if (textDraft) confirmText();
+      // A press on empty frame opens a brand-new empty draft.
       setHoverText(false);
       setTextDraft({
         id: ++draftIdRef.current,
