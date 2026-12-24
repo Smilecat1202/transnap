@@ -111,7 +111,11 @@ function centerPosition(width: number, height: number): { x: number; y: number }
 // ("豆包文本" / "豆包截图"). The CSS single-line ellipsis handles truncation.
 function deriveTitle(item: HistoryItem): string {
   const color = colorValueOf(item.text);
-  if (color) return item.text?.trim() ?? color;
+  if (color) {
+    const value = item.text?.trim() ?? color;
+    // Hex already self-describes with "#"; label the bare r, g, b triple.
+    return value.startsWith("#") ? value : `RGB ${value}`;
+  }
 
   const app = item.sourceApp?.trim();
   if (item.kind === "image") {
