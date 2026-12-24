@@ -57,6 +57,7 @@ import {
   IconOcr,
   IconTranslate,
   IconQr,
+  IconExplain,
 } from "./icons";
 import "./capture.css";
 
@@ -85,6 +86,8 @@ type Phase =
   | "ocr-result"
   | "translate"
   | "translate-result"
+  | "explain"
+  | "explain-result"
   | "qr-result";
 
 /// Modal result/busy panels that own the pointer while open. The canvas must
@@ -97,6 +100,8 @@ const PANEL_PHASES: ReadonlySet<Phase> = new Set([
   "ocr-result",
   "translate",
   "translate-result",
+  "explain",
+  "explain-result",
   "qr-result",
 ]);
 
@@ -191,6 +196,14 @@ export default function CaptureOverlay() {
   const [translateError, setTranslateError] = useState("");
   const [translateCopied, setTranslateCopied] = useState(false);
   const [translateStage, setTranslateStage] = useState("");
+  // AI explain: each turn pairs the user's question with the streamed answer;
+  // the session id lets follow-ups reuse the image and prior conversation.
+  const [explainTurns, setExplainTurns] = useState<
+    { question: string; answer: string }[]
+  >([]);
+  const [explainError, setExplainError] = useState("");
+  const [explainBusy, setExplainBusy] = useState(false);
+  const [explainInput, setExplainInput] = useState("");
   // QR codes detected in the current selection; empty means no code, so the
   // toolbar entry stays hidden.
   const [qrPayloads, setQrPayloads] = useState<string[]>([]);
@@ -202,6 +215,15 @@ export default function CaptureOverlay() {
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameData = useRef<ImageData | null>(null);
   const pngBytes = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  // Active AI-explain session and its busy flag. Refs (not state) so the
+  // streaming listener and submit guard read the freshest values without
+  // re-subscribing.
+  const explainSessionRef = useRef<string | null>(null);
+  const explainBusyRef = useRef(false);
+  const explainListRef = useRef<HTMLDivElement | null>(null);
+  // Whether the transcript is pinned to the latest token. Stays true until the
+  // user scrolls up to read history, so auto-scroll never fights them.
+  const explainStickRef = useRef(true);
   // Whether the current region's PNG has finished encoding. The toolbar renders
   // immediately on release; actions that need the bytes enable once this flips.
   const [pngReady, setPngReady] = useState(false);
@@ -1969,6 +1991,89 @@ export default function CaptureOverlay() {
     }
   }, []);
 
+  // Send one explain request. The first call (no session yet) carries the PNG
+  // so the model sees the screenshot; follow-ups pass only the session id and
+  // reuse the image/history stored in the backend.
+  const submitExplain = useCallback(async (rawQuestion: string) => {
+    const question = rawQuestion.trim();
+    if (!question || explainBusyRef.current) return;
+    const isFirst = explainSessionRef.current === null;
+    if (isFirst && !pngBytes.current) return;
+
+    setExplainError("");
+    setExplainBusy(true);
+    explainBusyRef.current = true;
+    setExplainInput("");
+    setExplainTurns((prev) => [...prev, { question, answer: "" }]);
+    setPhase("explain");
+
+    const unlisten = await listen<{ sessionId: string; token: string }>(
+      "explain-token",
+      (event) => {
+        const { sessionId, token } = event.payload;
+        // Until the first invoke resolves there is no id yet, so while busy we
+        // accept tokens; afterwards we pin to the returned session.
+        if (
+          explainSessionRef.current &&
+          sessionId !== explainSessionRef.current
+        ) {
+          return;
+        }
+        setExplainTurns((prev) => {
+          const next = [...prev];
+          const last = next[next.length - 1];
+          if (!last) return prev;
+          next[next.length - 1] = { ...last, answer: last.answer + token };
+          return next;
+        });
+      },
+    );
+
+    try {
+      const id = await invoke<string>("explain_capture", {
+        question,
+        png: isFirst ? Array.from(pngBytes.current as Uint8Array) : null,
+        sessionId: isFirst ? null : explainSessionRef.current,
+      });
+      explainSessionRef.current = id;
+      setPhase("explain-result");
+    } catch (error) {
+      setExplainError(String(error));
+      // Drop the optimistically-added empty turn so the panel never shows a
+      // dangling question; a first failure returns to the toolbar.
+      setExplainTurns((prev) => {
+        const next = [...prev];
+        const last = next[next.length - 1];
+        if (last && last.answer === "") next.pop();
+        return next;
+      });
+      setPhase(isFirst ? "selected" : "explain-result");
+      toast.error(`解释失败：${String(error)}`);
+    } finally {
+      setExplainBusy(false);
+      explainBusyRef.current = false;
+      unlisten();
+    }
+  }, []);
+
+  const handleExplain = useCallback(() => {
+    // Reset to a fresh conversation for the current capture.
+    explainSessionRef.current = null;
+    setExplainTurns([]);
+    setExplainInput("");
+    setExplainError("");
+    explainStickRef.current = true;
+    void submitExplain("请解释这张截图的内容");
+  }, [submitExplain]);
+
+  // Follow the streamed answer while the transcript is pinned to the bottom.
+  useEffect(() => {
+    const el = explainListRef.current;
+    if (el && explainStickRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [explainTurns]);
+
   if (phase === "loading") {
     return (
       <div className="capture-loading">
@@ -2351,6 +2456,23 @@ export default function CaptureOverlay() {
               <IconTranslate />
             </button>
           </Tooltip>
+          <Tooltip
+            label="AI 解释"
+            placement={toolbarPlacement.placeBelow ? "up" : "down"}
+          >
+            <button
+              type="button"
+              className="tool-btn"
+              aria-label="AI 解释"
+              disabled={!pngReady}
+              onClick={() => {
+                exitSubTools();
+                handleExplain();
+              }}
+            >
+              <IconExplain />
+            </button>
+          </Tooltip>
           <BoyenoteButton
             icon
             pairedOnly
@@ -2583,6 +2705,77 @@ export default function CaptureOverlay() {
                 返回
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* AI explain: a multi-turn transcript. The same panel renders while
+          streaming (phase "explain") and when idle ("explain-result"), so the
+          answer grows in place instead of hiding behind a busy mask. */}
+      {(phase === "explain" || phase === "explain-result") && (
+        <div className="ocr-mask">
+          <div className="ocr-panel explain-panel">
+            <div className="ocr-head">
+              <h2>AI 解释</h2>
+              <button
+                type="button"
+                className="ocr-x"
+                onClick={() => setPhase("selected")}
+                aria-label="关闭"
+              >
+                <IconClose />
+              </button>
+            </div>
+            <div
+              className="explain-list"
+              ref={explainListRef}
+              onScroll={() => {
+                const el = explainListRef.current;
+                if (!el) return;
+                explainStickRef.current =
+                  el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+              }}
+            >
+              {explainTurns.map((turn, index) => (
+                <div key={index} className="explain-turn">
+                  <p className="explain-question">{turn.question}</p>
+                  <div className="explain-answer">
+                    {turn.answer ? (
+                      <p>{turn.answer}</p>
+                    ) : (
+                      <span className="explain-thinking">
+                        <span className="ocr-spinner explain-inline-spinner" />
+                        正在思考…
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {explainError && <p className="ocr-error">{explainError}</p>}
+            <form
+              className="explain-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitExplain(explainInput);
+              }}
+            >
+              <input
+                type="text"
+                className="explain-input"
+                value={explainInput}
+                placeholder="继续追问，比如：这是什么意思？"
+                onChange={(event) => setExplainInput(event.target.value)}
+                disabled={explainBusy}
+              />
+              <button
+                type="submit"
+                className="ocr-btn primary explain-send"
+                disabled={explainBusy || !explainInput.trim()}
+              >
+                {explainBusy ? "回答中" : "发送"}
+              </button>
+            </form>
           </div>
         </div>
       )}

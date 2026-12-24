@@ -212,6 +212,18 @@ export function IconQr(props: IconProps) {
   );
 }
 
+// AI explain: a chat bubble carrying a question mark, signalling a Q&A about
+// the screenshot rather than a one-shot transform such as OCR or translation.
+export function IconExplain(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+      <path d="M9.1 9a2.6 2.6 0 0 1 5 .9c0 1.7-1.6 2.1-2.1 2.6" />
+      <circle cx="12" cy="16.7" r="0.7" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function IconCopy(props: IconProps) {
   return (
     <svg {...base(props)}>
