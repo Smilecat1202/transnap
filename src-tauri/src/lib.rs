@@ -1644,9 +1644,8 @@ fn shelf_poll_step(app: &AppHandle) {
             open_shelf_internal(app, false);
         }
     } else {
-        let panel_frame = app
-            .get_webview_window("shelf")
-            .and_then(|panel| window_frame(&panel));
+        let panel = app.get_webview_window("shelf");
+        let panel_frame = panel.as_ref().and_then(|window| window_frame(window));
         let inside = panel_frame
             .map(|frame| point_in_frame(mx, my, frame))
             .unwrap_or(false);
@@ -1654,8 +1653,17 @@ fn shelf_poll_step(app: &AppHandle) {
         if inside {
             // Emit viewport-relative cursor Y so the webview expands the card
             // under the pointer without relying on its own (unreliable) events.
+            // window_frame is in physical pixels on Windows, while the webview
+            // hit-tests CSS logical pixels; convert by the monitor scale or the
+            // cursor lands on the wrong (lower) card on HiDPI displays.
+            let scale = panel
+                .as_ref()
+                .and_then(|window| window.scale_factor().ok())
+                .unwrap_or(1.0)
+                .max(1.0);
             if let Some((_, fy, _, _)) = panel_frame {
-                let _ = app.emit_to("shelf", "shelf://pointer", Some(my - fy));
+                let _ = app
+                    .emit_to("shelf", "shelf://pointer", Some((my - fy) / scale));
             }
         } else {
             // Reset the hover focus. A hover-opened panel closes immediately on
