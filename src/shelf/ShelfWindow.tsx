@@ -654,6 +654,18 @@ export default function ShelfWindow() {
               </button>
             ))}
           </div>
+          {filter === "recent" &&
+            !searching &&
+            items.some((it) => !it.pinned) && (
+              <button
+                type="button"
+                className="shelf-clear"
+                onClick={clearShelf}
+                title="清空（保留收藏）"
+              >
+                清空
+              </button>
+            )}
           <div className={`shelf-search-slot ${searching ? "is-searching" : ""}`}>
             <input
               autoFocus
@@ -697,16 +709,6 @@ export default function ShelfWindow() {
             )}
           </div>
         </div>
-
-        {/* Clear sits directly under the tabs, beside the list it acts on. It only
-            appears on the "recent" tab because clearing removes non-favorites. */}
-        {filter === "recent" && !searching && items.some((it) => !it.pinned) && (
-          <div className="shelf-clear-row">
-            <button type="button" className="shelf-clear" onClick={clearShelf}>
-              清空
-            </button>
-          </div>
-        )}
 
         <div className="shelf-list" ref={listRef} onScroll={handleListScroll}>
           {visibleItems.length === 0 && (
