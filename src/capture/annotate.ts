@@ -367,20 +367,20 @@ function drawArrow(ctx: CanvasRenderingContext2D, s: ArrowShape) {
 
 function drawMosaic(
   ctx: CanvasRenderingContext2D,
-  base: HTMLCanvasElement,
   s: MosaicShape,
 ) {
-  const source = base.getContext("2d");
-  if (!source) return;
+  const canvasW = ctx.canvas.width;
+  const canvasH = ctx.canvas.height;
 
   const x = Math.max(0, Math.round(s.x));
   const y = Math.max(0, Math.round(s.y));
-  const w = Math.min(base.width - x, Math.round(s.w));
-  const h = Math.min(base.height - y, Math.round(s.h));
+  const w = Math.min(canvasW - x, Math.round(s.w));
+  const h = Math.min(canvasH - y, Math.round(s.h));
   if (w <= 0 || h <= 0) return;
 
-  // Read the whole region once and sample block centres from memory.
-  const frame = source.getImageData(x, y, w, h).data;
+  // Sample the composited frame (base + earlier annotations) so the mosaic
+  // pixelates whatever is beneath it, not just the original screenshot.
+  const frame = ctx.getImageData(x, y, w, h).data;
 
   const block = Math.max(2, Math.round(s.blockSize));
   for (let bx = 0; bx < w; bx += block) {
@@ -478,15 +478,14 @@ function boxBlurVertical(
 
 function drawBlur(
   ctx: CanvasRenderingContext2D,
-  base: HTMLCanvasElement,
   s: BlurShape,
 ) {
-  const source = base.getContext("2d");
-  if (!source) return;
+  const canvasW = ctx.canvas.width;
+  const canvasH = ctx.canvas.height;
   const x = Math.max(0, Math.round(s.x));
   const y = Math.max(0, Math.round(s.y));
-  const w = Math.min(base.width - x, Math.round(s.w));
-  const h = Math.min(base.height - y, Math.round(s.h));
+  const w = Math.min(canvasW - x, Math.round(s.w));
+  const h = Math.min(canvasH - y, Math.round(s.h));
   if (w <= 0 || h <= 0) return;
 
   const radius = Math.max(1, Math.round(s.radius));
@@ -494,12 +493,14 @@ function drawBlur(
   // outside the region; this keeps the region edges soft instead of hard.
   const sx0 = Math.max(0, x - radius);
   const sy0 = Math.max(0, y - radius);
-  const sx1 = Math.min(base.width, x + w + radius);
-  const sy1 = Math.min(base.height, y + h + radius);
+  const sx1 = Math.min(canvasW, x + w + radius);
+  const sy1 = Math.min(canvasH, y + h + radius);
   const sw = sx1 - sx0;
   const sh = sy1 - sy0;
 
-  const frame = source.getImageData(sx0, sy0, sw, sh);
+  // Sample the composited frame (base + earlier annotations) so the blur
+  // obscures whatever is beneath it, not just the original screenshot.
+  const frame = ctx.getImageData(sx0, sy0, sw, sh);
   const src = frame.data;
   const buf = new Uint8ClampedArray(src.length);
   // Three stacked box passes approximate a Gaussian while staying a separable,
@@ -520,13 +521,14 @@ function drawBlur(
   ctx.putImageData(out, x, y);
 }
 
-/** Paint every committed shape onto the canvas, assuming the base is already
- * drawn (or transparent, for an overlay that sits above a separate image).
- * Mosaic/blur need the base canvas to sample pixels; pass it when present. */
+/**
+ * Paint every committed shape onto the canvas, assuming the base image is
+ * already drawn. Mosaic/blur sample the composited target canvas, so earlier
+ * annotations beneath them are covered as well.
+ */
 export function renderShapes(
   ctx: CanvasRenderingContext2D,
   shapes: Shape[],
-  base?: HTMLCanvasElement,
   highlightIndex?: number,
 ) {
   shapes.forEach((shape, i) => {
@@ -588,10 +590,10 @@ export function renderShapes(
         ctx.fillRect(shape.x, shape.y, shape.w, shape.h);
         break;
       case "mosaic":
-        if (base) drawMosaic(ctx, base, shape);
+        drawMosaic(ctx, shape);
         break;
       case "blur":
-        if (base) drawBlur(ctx, base, shape);
+        drawBlur(ctx, shape);
         break;
       case "number":
         ctx.fillStyle = shape.color;
@@ -627,5 +629,5 @@ export function render(
 ) {
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
   ctx.drawImage(base, 0, 0);
-  renderShapes(ctx, shapes, base, highlightIndex);
+  renderShapes(ctx, shapes, highlightIndex);
 }
