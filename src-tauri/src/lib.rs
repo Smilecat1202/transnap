@@ -1922,16 +1922,21 @@ fn create_shelf_window(app: &AppHandle) {
             .shadow(false)
             .focused(false);
 
-    // macOS keeps the transparent window alive and slides the panel in place.
-    // Windows uses an opaque window that is hidden until the panel is opened, so
-    // a closed shelf never leaves a solid block at the screen edge.
+    // Both platforms keep a transparent window (only the cards are opaque) and
+    // hide it until the panel opens, so a closed shelf never blocks the edge.
+    // On Windows the default DWM blur-backing composites WebView2 unreliably
+    // (it renders opaque black), so drive DirectComposition through
+    // WS_EX_NOREDIRECTIONBITMAP, the same transparent path used by pin windows.
     #[cfg(target_os = "macos")]
     {
         builder = builder.transparent(true);
     }
     #[cfg(not(target_os = "macos"))]
     {
-        builder = builder.transparent(false).visible(false);
+        builder = builder
+            .transparent(true)
+            .no_redirection_bitmap(true)
+            .visible(false);
     }
 
     let result = builder.build();

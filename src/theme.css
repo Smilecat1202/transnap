@@ -161,6 +161,12 @@ html.os-windows.pin-window body {
   background: transparent;
 }
 
+/* The shelf is a transparent edge overlay too; only its cards are opaque. */
+html.os-windows.shelf-window,
+html.os-windows.shelf-window body {
+  background: transparent;
+}
+
 /* Square off the glass pane and fill it with the solid window colour so no
    white ring shows around the rounded transparent corners. */
 html.os-windows .glass-window {

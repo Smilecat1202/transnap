@@ -38,6 +38,12 @@ if (isCaptureWindow) {
   document.documentElement.classList.add("capture-window");
 }
 
+// Shelf panels are transparent overlays (only the cards are opaque), matching
+// macOS; tag them so the solid Windows window background does not apply.
+if (isShelfWindow) {
+  document.documentElement.classList.add("shelf-window");
+}
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     {isSelectionWindow ? (
