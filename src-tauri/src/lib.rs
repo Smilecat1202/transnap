@@ -218,23 +218,26 @@ static ERASER_POINTER_INSIDE: std::sync::atomic::AtomicBool =
 #[cfg(target_os = "macos")]
 static PANEL_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Labels of pin windows currently in click-through mode. The global monitor
-/// reads this set to decide which windows must ignore cursor events.
-#[cfg(target_os = "macos")]
+/// Labels of pin windows currently in click-through mode. The polling thread
+/// reads this set to decide which windows ignore cursor events.
 static PIN_THROUGH_IDS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-/// Raw pointers to the global/local NSEvent monitors driving partial
-/// click-through. Only the main thread ever dereferences them.
-#[cfg(target_os = "macos")]
-static PIN_THROUGH_GLOBAL_MONITOR: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
-#[cfg(target_os = "macos")]
-static PIN_THROUGH_LOCAL_MONITOR: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+/// Whether the click-through polling thread is currently alive.
+static PIN_POLL_RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Last toolbar-visibility state pushed to each pin, so an event is emitted
+/// only when the value actually changes.
+static PIN_HOVER_STATE: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, bool>>,
+> = std::sync::LazyLock::new(|| {
+    std::sync::Mutex::new(std::collections::HashMap::new())
+});
 
 /// Height of the pin toolbar strip in logical points. It must match the
 /// `TOOLBAR_H` constant in PinWindow.tsx; the cursor keeps this strip
 /// interactive even while the rest of the pin is click-through.
-#[cfg(target_os = "macos")]
-const PIN_TOOLBAR_H: f64 = 44.0;
+pub(crate) const PIN_TOOLBAR_H: f64 = 44.0;
 
 /// Raw pointer to the local NSEvent monitor that catches Esc while the shelf
 /// is open, so the panel can close without being a key webview.
@@ -715,125 +718,137 @@ fn remove_capture_focus_monitor(app: &AppHandle) {
 
 // ===================== Pin partial click-through (macOS) =====================
 
-/// Recompute cursor-event ignoring for every click-through pin based on the
-/// current pointer location. The toolbar strip stays interactive so the mode
-/// can always be cancelled; the rest of each pin ignores events so the cursor
-/// reaches the app underneath. AppKit coordinates (both `mouseLocation` and
-/// window frames) are bottom-left origin.
+/// Pointer position relative to a pin window. Returns `(in_window, in_toolbar)`.
+/// AppKit uses bottom-left coordinates, so the toolbar is the highest band.
 #[cfg(target_os = "macos")]
-fn update_pin_through_ignoring(app: &AppHandle) {
+fn pin_pointer_state(window: &tauri::WebviewWindow) -> Option<(bool, bool)> {
+    let Ok(ptr) = window.ns_window() else {
+        return None;
+    };
+    let ns_win = ptr as *mut objc2_app_kit::NSWindow;
+    let ns = (unsafe { ns_win.as_ref() })?;
     let loc = objc2_app_kit::NSEvent::mouseLocation();
-    let ids: Vec<String> = PIN_THROUGH_IDS.lock().unwrap().iter().cloned().collect();
-    for (label, window) in app.webview_windows() {
-        if !label.starts_with("pin-") || !ids.contains(&label) {
-            continue;
-        }
-        let Ok(ptr) = window.ns_window() else {
-            continue;
-        };
-        let ns_win = ptr as *mut objc2_app_kit::NSWindow;
-        let ns_ref = unsafe { ns_win.as_ref() };
-        let Some(ns) = ns_ref else {
-            continue;
-        };
-        let frame = ns.frame();
-        let toolbar_bottom = frame.origin.y + frame.size.height - PIN_TOOLBAR_H;
-        let in_toolbar = loc.x >= frame.origin.x
-            && loc.x <= frame.origin.x + frame.size.width
-            && loc.y >= toolbar_bottom
-            && loc.y <= frame.origin.y + frame.size.height;
-        let _ = window.set_ignore_cursor_events(!in_toolbar);
-    }
+    let frame = ns.frame();
+    let in_window = loc.x >= frame.origin.x
+        && loc.x <= frame.origin.x + frame.size.width
+        && loc.y >= frame.origin.y
+        && loc.y <= frame.origin.y + frame.size.height;
+    let toolbar_bottom = frame.origin.y + frame.size.height - PIN_TOOLBAR_H;
+    let in_toolbar = in_window && loc.y >= toolbar_bottom;
+    Some((in_window, in_toolbar))
 }
 
-/// Install the global and local NSEvent monitors that keep the pin toolbar
-/// reachable while the image is click-through. Both run on the main thread.
-#[cfg(target_os = "macos")]
-fn install_pin_through_monitors(app: &AppHandle) {
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        use block2::RcBlock;
-        use objc2::rc::Retained;
-        use objc2::runtime::AnyObject;
-        use objc2_app_kit::{NSEvent, NSEventMask};
-        use std::ptr::NonNull;
+/// Windows uses top-left physical screen coordinates. The window geometry from
+/// Tauri is physical too, so the logical toolbar height is scaled to physical
+/// pixels before comparison.
+#[cfg(target_os = "windows")]
+fn pin_pointer_state(window: &tauri::WebviewWindow) -> Option<(bool, bool)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-        let mask = NSEventMask::MouseMoved | NSEventMask::LeftMouseDragged;
+    let mut point = POINT::default();
+    unsafe { GetCursorPos(&mut point) }.ok()?;
+    let position = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let toolbar_height = (PIN_TOOLBAR_H * scale) as i32;
+    let right = position.x + size.width as i32;
+    let bottom = position.y + size.height as i32;
+    let in_window = point.x >= position.x
+        && point.x <= right
+        && point.y >= position.y
+        && point.y <= bottom;
+    let in_toolbar = in_window && point.y <= position.y + toolbar_height;
+    Some((in_window, in_toolbar))
+}
 
-        // Global monitor: events delivered to other apps. While the pin ignores
-        // cursor events, the underlying app receives them, so this is the path
-        // that fires while the pointer is over the image.
-        let global_handle = handle.clone();
-        let global_block = RcBlock::new(move |_event: NonNull<NSEvent>| {
-            update_pin_through_ignoring(&global_handle);
-        });
-        if let Some(token) =
-            NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global_block)
-        {
-            let ptr: *mut AnyObject = Retained::into_raw(token);
-            *PIN_THROUGH_GLOBAL_MONITOR.lock().unwrap() = Some(ptr as usize);
+/// Recompute cursor-event ignoring and toolbar visibility for every pin based
+/// on the current pointer location. One 100ms poll drives both, so the
+/// behaviour stays deterministic even while the window ignores cursor events
+/// and the page cannot receive mouse events itself. Closed pins are pruned and
+/// the poller stops once no pin windows remain. Must run on the main thread
+/// because it touches AppKit/Win32 window state.
+fn update_pin_through_ignoring(app: &AppHandle) {
+    let windows = app.webview_windows();
+
+    // Prune click-through ids whose window is gone.
+    let through: Vec<String> = {
+        let mut ids = PIN_THROUGH_IDS.lock().unwrap();
+        ids.retain(|id| windows.contains_key(id));
+        ids.iter().cloned().collect()
+    };
+
+    let pin_labels: Vec<String> = windows
+        .keys()
+        .filter(|label| label.starts_with("pin-"))
+        .cloned()
+        .collect();
+
+    if pin_labels.is_empty() {
+        PIN_HOVER_STATE.lock().unwrap().clear();
+        stop_pin_poller();
+        return;
+    }
+
+    let mut hover_state = PIN_HOVER_STATE.lock().unwrap();
+
+    for label in pin_labels {
+        let Some(window) = windows.get(&label) else {
+            continue;
+        };
+        let Some((in_window, in_toolbar)) = pin_pointer_state(window) else {
+            continue;
+        };
+        let is_through = through.contains(&label);
+
+        // While click-through, only the toolbar strip accepts events; otherwise
+        // the whole window stays interactive.
+        let ignore = if is_through { !in_toolbar } else { false };
+        let _ = window.set_ignore_cursor_events(ignore);
+
+        // The toolbar shows whenever the pointer is anywhere over the window,
+        // including in click-through mode. It acts as a visible guide so the
+        // user can move up onto the strip (which stays interactive) without
+        // having to locate a hidden area; the image region still passes clicks.
+        let toolbar_visible = in_window;
+
+        if hover_state.get(&label) != Some(&toolbar_visible) {
+            hover_state.insert(label.clone(), toolbar_visible);
+            let _ = window.emit("pin-toolbar-visible", toolbar_visible);
         }
+    }
 
-        // Local monitor: events delivered to this app once the pointer reaches
-        // the toolbar and the window starts accepting events again.
-        let local_handle = handle.clone();
-        let local_block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
-            update_pin_through_ignoring(&local_handle);
-            event.as_ptr()
-        });
-        if let Some(token) =
-            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local_block) }
-        {
-            let ptr: *mut AnyObject = Retained::into_raw(token);
-            *PIN_THROUGH_LOCAL_MONITOR.lock().unwrap() = Some(ptr as usize);
+    // Drop hover entries for pins that no longer exist.
+    hover_state.retain(|id, _| windows.contains_key(id));
+}
+
+/// Spawn the background polling thread once. It re-checks the pointer every
+/// 100ms and schedules the window-state update onto the main thread. Polling
+/// is used instead of NSEvent global monitors because those are not delivered
+/// reliably once a window ignores cursor events.
+fn ensure_pin_poller(app: &AppHandle) {
+    if PIN_POLL_RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        while PIN_POLL_RUNNING.load(std::sync::atomic::Ordering::SeqCst) {
+            let update_handle = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                update_pin_through_ignoring(&update_handle);
+            });
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
     });
 }
 
-/// Remove both monitors and make every pin accept cursor events again.
-#[cfg(target_os = "macos")]
-fn remove_pin_through_monitors(app: &AppHandle) {
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        use objc2::rc::Retained;
-        use objc2::runtime::AnyObject;
-        use objc2_app_kit::NSEvent;
-        if let Some(addr) = PIN_THROUGH_GLOBAL_MONITOR.lock().unwrap().take() {
-            let ptr = addr as *mut AnyObject;
-            if let Some(token) = unsafe { Retained::from_raw(ptr) } {
-                unsafe { NSEvent::removeMonitor(&token) };
-            }
-        }
-        if let Some(addr) = PIN_THROUGH_LOCAL_MONITOR.lock().unwrap().take() {
-            let ptr = addr as *mut AnyObject;
-            if let Some(token) = unsafe { Retained::from_raw(ptr) } {
-                unsafe { NSEvent::removeMonitor(&token) };
-            }
-        }
-        for (label, window) in handle.webview_windows() {
-            if label.starts_with("pin-") {
-                let _ = window.set_ignore_cursor_events(false);
-            }
-        }
-    });
-}
-
-/// Install the monitors only while at least one pin is click-through; remove
-/// them again when none are.
-#[cfg(target_os = "macos")]
-fn refresh_pin_through_monitors(app: &AppHandle) {
-    let need = !PIN_THROUGH_IDS.lock().unwrap().is_empty();
-    let has = PIN_THROUGH_GLOBAL_MONITOR.lock().unwrap().is_some();
-    if need && !has {
-        install_pin_through_monitors(app);
-    } else if !need && has {
-        remove_pin_through_monitors(app);
-    }
+/// Mark the polling thread for shutdown; the loop exits after its current tick.
+fn stop_pin_poller() {
+    PIN_POLL_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Toggle partial click-through for one pin. The toolbar strip stays clickable
 /// so the mode can always be cancelled; only the image area lets events pass.
-#[cfg(target_os = "macos")]
 #[tauri::command]
 fn set_pin_click_through(app: AppHandle, id: String, enabled: bool) -> Result<(), String> {
     {
@@ -846,25 +861,31 @@ fn set_pin_click_through(app: AppHandle, id: String, enabled: bool) -> Result<()
             ids.retain(|item| item != &id);
         }
     }
-    if !enabled && let Some(window) = app.get_webview_window(&id) {
-        let _ = window.set_ignore_cursor_events(false);
-    }
-    refresh_pin_through_monitors(&app);
+    ensure_pin_poller(&app);
     update_pin_through_ignoring(&app);
     Ok(())
 }
 
-/// Windows keeps the simple window-level behaviour for now; the partial
-/// click-through refinement is macOS-only and revisited later.
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-fn set_pin_click_through(app: AppHandle, id: String, enabled: bool) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(&id) {
-        window
-            .set_ignore_cursor_events(enabled)
-            .map_err(|error| error.to_string())?;
+/// Force every pin out of click-through mode. This is the reliable escape hatch
+/// invoked from the tray menu: a system tray click is delivered even when every
+/// pin window ignores cursor events. Each window is made interactive again and
+/// its toolbar is shown immediately so the user can operate it.
+pub(crate) fn release_all_pin_through(app: &AppHandle) {
+    PIN_THROUGH_IDS.lock().unwrap().clear();
+
+    let windows = app.webview_windows();
+    let mut hover_state = PIN_HOVER_STATE.lock().unwrap();
+    for (label, window) in windows.iter() {
+        if !label.starts_with("pin-") {
+            continue;
+        }
+        let _ = window.set_ignore_cursor_events(false);
+        hover_state.insert(label.clone(), true);
+        let _ = window.emit("pin-toolbar-visible", true);
+        // Tell the frontend to clear its click-through toggle so the toolbar
+        // button no longer shows as active after the mode has been cancelled.
+        let _ = window.emit("pin-click-through", false);
     }
-    Ok(())
 }
 
 /// Set the native cursor while the eraser tool is active. When `active` and

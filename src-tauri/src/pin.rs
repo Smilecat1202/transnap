@@ -218,12 +218,15 @@ pub async fn pin_capture(
     // messages; building synchronously inside the command therefore deadlocks
     // until the watchdog dismisses the session. The async command leaves the
     // main loop free to service window creation.
+    // The window reserves a TOOLBAR_H strip above the image, so its top is
+    // shifted up by that height; the image area then covers the exact selection.
+    let win_y = y - crate::PIN_TOOLBAR_H;
     let pin_build = WebviewWindowBuilder::new(
         &app,
         id.as_str(),
         WebviewUrl::App(format!("index.html#/pin?id={id}").into()),
     )
-    .position(x, y)
+    .position(x, win_y)
     .inner_size(base_width, base_height)
     .decorations(false)
     .transparent(true)
@@ -245,7 +248,7 @@ pub async fn pin_capture(
         PersistedPin {
             id: id.clone(),
             x,
-            y,
+            y: win_y,
             width: base_width,
             height: base_height,
             zoom: 1.0,
@@ -267,6 +270,9 @@ pub async fn pin_capture(
     {
         let _ = window.hide();
     }
+
+    // Start the shared poller that drives toolbar visibility and click-through.
+    crate::ensure_pin_poller(&app);
 
     Ok(id)
 }
@@ -410,6 +416,10 @@ pub fn restore_pins(app: &AppHandle) {
             Ok(window) => {
                 if record.click_through {
                     let _ = window.set_ignore_cursor_events(true);
+                    crate::PIN_THROUGH_IDS
+                        .lock()
+                        .unwrap()
+                        .push(record.id.clone());
                 }
                 // The frontend applies zoom/rotation/opacity on mount and resizes
                 // the window accordingly.
@@ -419,6 +429,9 @@ pub fn restore_pins(app: &AppHandle) {
     }
 
     store.ensure_next_id_at_least(highest);
+
+    // Re-created pins need the same poller that drives hover and click-through.
+    crate::ensure_pin_poller(app);
 }
 
 /// Close a pin window, drop its in-memory image, and delete its persisted data.

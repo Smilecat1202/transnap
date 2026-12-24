@@ -65,6 +65,10 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     // Neutral label: the item toggles visibility, so the text reads both ways.
     let toggle_pins_item =
         MenuItem::with_id(app, "toggle-pins", "显示/隐藏所有贴图", true, None::<&str>)?;
+    // Escape hatch for click-through: a tray click is delivered even when every
+    // pin window ignores cursor events.
+    let release_through_item =
+        MenuItem::with_id(app, "release-through", "取消所有贴图穿透", true, None::<&str>)?;
     let tool_separator = PredefinedMenuItem::separator(app)?;
     let qr_item = MenuItem::with_id(app, "tool-qr", "二维码", true, None::<&str>)?;
     let batch_item = MenuItem::with_id(app, "tool-batch", "图片批处理", true, None::<&str>)?;
@@ -80,6 +84,7 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &shelf_item,
             &pins_separator,
             &toggle_pins_item,
+            &release_through_item,
             &tool_separator,
             &qr_item,
             &batch_item,
@@ -103,6 +108,7 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 // regardless of the resulting visibility.
                 let _ = crate::pin::toggle_pins(app.clone());
             }
+            "release-through" => crate::release_all_pin_through(app),
             "tool-qr" => crate::open_tools_window(app, "qr"),
             "tool-batch" => crate::open_tools_window(app, "batch"),
             "tool-ocr" => crate::open_tools_window(app, "ocr"),

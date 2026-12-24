@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize } from "@tauri-apps/api/dpi";
 import {
@@ -198,6 +199,25 @@ export default function PinWindow() {
     screenY: number;
   } | null>(null);
   const [toolbarVisible, setToolbarVisible] = useState(false);
+
+  // Toolbar visibility is driven by the backend poller so it keeps working even
+  // while this window ignores cursor events (click-through), when the page gets
+  // no mouse events of its own.
+  useEffect(() => {
+    const unlistenToolbar = listen<boolean>("pin-toolbar-visible", (event) => {
+      setToolbarVisible(event.payload);
+    });
+    // The tray "release all" command cancels click-through outside this window,
+    // so sync both the ref and the toggle's highlighted state when it arrives.
+    const unlistenThrough = listen<boolean>("pin-click-through", (event) => {
+      clickThroughRef.current = event.payload;
+      setClickThrough(event.payload);
+    });
+    return () => {
+      unlistenToolbar.then((stop) => stop());
+      unlistenThrough.then((stop) => stop());
+    };
+  }, []);
   const [savedName, setSavedName] = useState<string | null>(null);
   const baseSize = useRef<{ width: number; height: number } | null>(null);
   // True while a resize originates from our own setSize, so the onResized
@@ -992,8 +1012,6 @@ export default function PinWindow() {
   return (
     <div
       className="pin-root"
-      onMouseEnter={() => setToolbarVisible(true)}
-      onMouseLeave={() => setToolbarVisible(false)}
       onPointerMove={(event) => {
         if (pickingRef.current) sampleAt(event);
       }}
