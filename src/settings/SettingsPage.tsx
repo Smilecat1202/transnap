@@ -210,6 +210,11 @@ interface AiPreset {
   defaultModel: string;
 }
 
+// First-run "not configured" state: no preset or custom endpoint chosen yet.
+function isProviderUnconfigured(provider: AppSettings["provider"]) {
+  return !provider.providerId && !provider.baseUrl && !provider.model;
+}
+
 export default function SettingsPage() {
   const [tab, setTab] = useState<TabKey>("general");
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -329,6 +334,18 @@ export default function SettingsPage() {
       .catch(() => setApiKey(""));
     setModelOptions([]);
   }, [activeProviderId]);
+
+  // First run with no provider configured: route straight into the AI provider
+  // setup (and open the editor) rather than showing a preset nobody chose.
+  const setupRouted = useRef(false);
+  useEffect(() => {
+    if (!settings || setupRouted.current) return;
+    setupRouted.current = true;
+    if (isProviderUnconfigured(settings.provider)) {
+      setTab("ai");
+      setEditing(true);
+    }
+  }, [settings, isProviderUnconfigured]);
 
   // Persist settings with a short debounce.
   useEffect(() => {
@@ -453,8 +470,8 @@ export default function SettingsPage() {
     if (!settings) return;
     const baseUrl = settings.provider.baseUrl.trim();
     if (!baseUrl) {
-      setConnectionError("请先填写接口地址");
-      toast.error("请先填写接口地址");
+      setConnectionError("请先选择服务商");
+      toast.error("请先选择服务商");
       return;
     }
     setTesting(true);
@@ -1312,13 +1329,15 @@ export default function SettingsPage() {
                       <div className="cp-row">
                         <span className="cp-caption">服务商</span>
                         <span className="cp-value">
-                          {providerDisplayName(settings.provider)}
+                          {isProviderUnconfigured(settings.provider)
+                            ? "未配置"
+                            : providerDisplayName(settings.provider)}
                         </span>
                       </div>
                       <div className="cp-row">
                         <span className="cp-caption">模型</span>
                         <span className="cp-value">
-                          {settings.provider.model || "未选择模型"}
+                          {settings.provider.model || "未配置"}
                         </span>
                       </div>
                     </div>
@@ -1335,7 +1354,9 @@ export default function SettingsPage() {
                         setEditing(true);
                       }}
                     >
-                      编辑配置
+                      {isProviderUnconfigured(settings.provider)
+                        ? "开始配置"
+                        : "编辑配置"}
                     </button>
                   </>
                 )}

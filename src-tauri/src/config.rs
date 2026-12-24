@@ -79,10 +79,20 @@ impl ProviderConfig {
             .find(|preset| preset.id == self.provider_id)
     }
 
+    /// Whether the provider has never been configured (a blank first-run state).
+    pub fn is_unconfigured(&self) -> bool {
+        self.provider_id.is_empty() && self.base_url.is_empty() && self.model.is_empty()
+    }
+
     /// Backfill `provider_id` for configs written before this field existed,
     /// pin preset URLs back to their authoritative value, and migrate any
     /// provider that is no longer a preset (e.g. the former Agnes) to custom.
+    /// A fully blank config is left untouched as the first-run "not configured"
+    /// state so the UI can route the user straight into provider setup.
     pub fn normalize(&mut self) {
+        if self.is_unconfigured() {
+            return;
+        }
         if self.provider_id.is_empty() {
             self.provider_id = match PROVIDER_PRESETS
                 .iter()
@@ -105,15 +115,13 @@ impl ProviderConfig {
 }
 
 impl Default for ProviderConfig {
+    /// Blank first-run state: no provider is chosen until the user picks one.
+    /// The settings UI detects this and opens provider setup automatically.
     fn default() -> Self {
-        let preset = PROVIDER_PRESETS
-            .iter()
-            .find(|preset| preset.id == "openai")
-            .expect("openai preset exists");
         Self {
-            provider_id: preset.id.to_string(),
-            base_url: preset.base_url.to_string(),
-            model: preset.default_model.to_string(),
+            provider_id: String::new(),
+            base_url: String::new(),
+            model: String::new(),
             custom_name: String::new(),
             api_key: String::new(),
         }
@@ -373,6 +381,16 @@ mod tests {
         assert_eq!(settings.provider.provider_id, CUSTOM_PROVIDER_ID);
         assert_eq!(settings.provider.base_url, "https://api.agnes-ai.cn/v1");
         assert_eq!(settings.provider.custom_name, "Agnes");
+    }
+
+    #[test]
+    fn default_provider_stays_unconfigured() {
+        let provider = ProviderConfig::default();
+        assert!(provider.is_unconfigured());
+        // Normalizing a blank first-run config must not invent a provider.
+        let mut clone = provider.clone();
+        clone.normalize();
+        assert!(clone.is_unconfigured());
     }
 
     #[test]
