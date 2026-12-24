@@ -229,10 +229,12 @@
   border-color: #334155;
 }
 
-/* Rainbow ring signals a full-gamut custom color picker. */
+/* Rainbow ring signals a full-gamut custom color picker. Extend under the
+   border so the wheel fills the whole button (matching the preset dots)
+   instead of leaving a blank ring around it. */
 .custom-color-wheel {
   position: absolute;
-  inset: 0;
+  inset: -2px;
   border-radius: 50%;
   background: conic-gradient(
     #ef4444,
@@ -251,7 +253,7 @@
 /* The center disc carries the currently selected color. */
 .custom-color-current {
   position: absolute;
-  inset: 4px;
+  inset: 3px;
   border-radius: 50%;
   box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.22);
 }
