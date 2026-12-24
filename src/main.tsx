@@ -32,6 +32,12 @@ if (isPinWindow) {
   document.documentElement.classList.add("pin-window");
 }
 
+// Capture overlays own the solid slate backing on Windows; tag them so that
+// opaque background does not leak into the shelf or other solid windows.
+if (isCaptureWindow) {
+  document.documentElement.classList.add("capture-window");
+}
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     {isSelectionWindow ? (

@@ -831,10 +831,10 @@ html.os-windows .capture-loading p {
 /* Opaque backing for the whole capture surface on Windows. The frozen canvas
    paints over it once ready; until then the window stays solid slate instead
    of turning transparent or showing only an edge. */
-html.os-windows,
-html.os-windows body,
-html.os-windows #root,
-html.os-windows .capture-root {
+html.os-windows.capture-window,
+html.os-windows.capture-window body,
+html.os-windows.capture-window #root,
+html.os-windows.capture-window .capture-root {
   background: #0f172a;
 }
 
