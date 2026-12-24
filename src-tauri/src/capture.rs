@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::time::Instant;
 
 use serde::Serialize;
 use tauri::Manager;
@@ -115,13 +116,27 @@ pub struct RawScreen {
 
 /// Process-wide capture state. The pre-created overlay windows stay alive for
 /// the whole app lifetime; only the frames are swapped per session.
-#[derive(Default)]
 pub struct CaptureState {
     pub screens: Mutex<Vec<RawScreen>>,
     pub active: Mutex<bool>,
     /// Monotonic session id; incremented on every start so a stale watchdog can
     /// tell a finished/replaced session apart from the one it is guarding.
     pub generation: Mutex<u64>,
+    /// Instant of the most recent user interaction. The watchdog only dismisses
+    /// once the session has been idle (no interaction) for the idle timeout, so
+    /// typing or annotating never gets cut off mid-action.
+    pub last_activity: Mutex<Instant>,
+}
+
+impl Default for CaptureState {
+    fn default() -> Self {
+        Self {
+            screens: Mutex::new(Vec::new()),
+            active: Mutex::new(false),
+            generation: Mutex::new(0),
+            last_activity: Mutex::new(Instant::now()),
+        }
+    }
 }
 
 /// Custom scheme used to stream raw frames to the webview without JSON.

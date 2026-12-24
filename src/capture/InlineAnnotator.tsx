@@ -10,6 +10,7 @@ import {
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
+import { markActivity } from "./activity";
 import {
   BLUR_RADII,
   COLORS,
@@ -451,6 +452,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   };
 
   const handlePointerDown = (event: ReactPointerEvent) => {
+    markActivity();
     if (event.button !== 0 || !baseRef.current) return;
     const point = toCanvasPoint(event);
 
@@ -531,6 +533,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   };
 
   const handlePointerMove = (event: ReactPointerEvent) => {
+    markActivity();
     const point = toCanvasPoint(event);
     moveEraserCursor(event.clientX, event.clientY);
 
@@ -793,6 +796,7 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   redoFnRef.current = redo;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      markActivity();
       // E toggles rectangle/ellipse for the combined shape tool (Snipaste).
       if (
         event.key.toLowerCase() === "e" &&

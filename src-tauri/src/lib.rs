@@ -2695,6 +2695,7 @@ pub fn run() {
             list_provider_models,
             update_shortcut,
             cancel_capture,
+            mark_capture_activity,
             toggle_shelf,
             shelf_open,
             shelf_close,
@@ -3287,6 +3288,17 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
+/// Record a user interaction during a capture session so the idle watchdog
+/// keeps the overlays open while the user is typing or annotating. The
+/// frontend throttles these calls, so this is cheap even on pointer moves.
+#[tauri::command]
+fn mark_capture_activity(app: AppHandle) {
+    let state = app.state::<capture::CaptureState>();
+    if let Ok(mut last) = state.last_activity.lock() {
+        *last = std::time::Instant::now();
+    }
+}
+
 /// Hide every overlay window and release the current frames.
 pub(crate) fn dismiss_capture(app: &AppHandle) {
     #[cfg(target_os = "macos")]
@@ -3336,11 +3348,17 @@ pub(crate) fn dismiss_capture(app: &AppHandle) {
 /// Background safety net. Two guards:
 /// 1. If frames never arrive within 10s (grab hung or failed silently), force
 ///    the overlays down and bring the settings window back.
-/// 2. If a session is somehow still active after 120s, dismiss it so overlays
-///    can never trap the user indefinitely.
+/// 2. Once frames are up, dismiss only when the session has been idle (no user
+///    interaction) for the idle timeout. Active typing or annotating keeps
+///    refreshing the activity timestamp, so work in progress is never cut off.
 ///
 /// Every check is generation-scoped: once the guarded session has been
 /// dismissed or replaced, the watchdog exits without touching the new session.
+/// A session is dismissed only after this long with no reported interaction.
+const WATCHDOG_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How often the watchdog wakes to compare the idle timer.
+const WATCHDOG_POLL_INTERVAL: Duration = Duration::from_secs(2);
+
 fn spawn_watchdog(app: AppHandle, generation: u64) {
     let is_current = move |app: &AppHandle| -> (bool, bool) {
         let state = app.state::<capture::CaptureState>();
@@ -3370,11 +3388,25 @@ fn spawn_watchdog(app: AppHandle, generation: u64) {
             return;
         }
 
-        std::thread::sleep(Duration::from_secs(120));
-        let (still_current, _) = is_current(&app);
-        if still_current {
-            eprintln!("[transnap] watchdog: session timed out, dismissing");
-            dismiss_capture(&app);
+        // Poll the activity timestamp; only an uninterrupted idle stretch of
+        // the full timeout triggers a dismiss.
+        loop {
+            std::thread::sleep(WATCHDOG_POLL_INTERVAL);
+            let (still_current, _) = is_current(&app);
+            if !still_current {
+                return;
+            }
+            let idle_for = app
+                .state::<capture::CaptureState>()
+                .last_activity
+                .lock()
+                .map(|last| last.elapsed())
+                .unwrap_or_else(|_| Duration::from_secs(0));
+            if idle_for >= WATCHDOG_IDLE_TIMEOUT {
+                eprintln!("[transnap] watchdog: idle timeout, dismissing");
+                dismiss_capture(&app);
+                return;
+            }
         }
     });
 }
@@ -3440,6 +3472,11 @@ pub(crate) fn start_capture(app: &AppHandle) {
     }
     if let Ok(mut active) = state.active.lock() {
         *active = true;
+    }
+    // Reset the idle timer so the watchdog measures inactivity from this
+    // session's start, not from a previous session.
+    if let Ok(mut last) = state.last_activity.lock() {
+        *last = std::time::Instant::now();
     }
 
     let generation = state

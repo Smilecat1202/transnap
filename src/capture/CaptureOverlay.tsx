@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { markActivity } from "./activity";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -786,6 +787,7 @@ export default function CaptureOverlay() {
   );
 
   const handlePointerDown = (event: ReactPointerEvent) => {
+    markActivity();
     if (event.button !== 0 || !meta) return;
     // The inline annotator owns every pointer event while it is open; letting
     // these bubble through would tear the annotator down and reset the selection.
@@ -882,6 +884,7 @@ export default function CaptureOverlay() {
   };
 
   const handlePointerMove = (event: ReactPointerEvent) => {
+    markActivity();
     if (!meta) return;
     if (phase === "annotate") return;
     // Modal panels own pointer movement; never run selection/drag logic.
@@ -1703,6 +1706,7 @@ export default function CaptureOverlay() {
     };
 
     const onDomKey = (event: KeyboardEvent) => {
+      markActivity();
       // WKWebView plays the system alert through doCommandBySelector for any
       // key the page does not claim. Swallow every key outside a text field so
       // intermediate steps never beep; editable targets keep normal entry.
