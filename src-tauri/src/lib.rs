@@ -21,7 +21,7 @@ mod tray;
 
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// Set only by the tray "退出" item. While false, a Cmd+Q / Dock quit is
@@ -814,7 +814,13 @@ fn update_pin_through_ignoring(app: &AppHandle) {
 
         if hover_state.get(&label) != Some(&toolbar_visible) {
             hover_state.insert(label.clone(), toolbar_visible);
-            let _ = window.emit("pin-toolbar-visible", toolbar_visible);
+            // Target this window only: WebviewWindow::emit is actually broadcast
+            // to every webview, which would make all pin toolbars share one value.
+            let _ = window.emit_to(
+                EventTarget::webview_window(label.clone()),
+                "pin-toolbar-visible",
+                toolbar_visible,
+            );
         }
     }
 
@@ -881,10 +887,18 @@ pub(crate) fn release_all_pin_through(app: &AppHandle) {
         }
         let _ = window.set_ignore_cursor_events(false);
         hover_state.insert(label.clone(), true);
-        let _ = window.emit("pin-toolbar-visible", true);
+        let _ = window.emit_to(
+            EventTarget::webview_window(label.clone()),
+            "pin-toolbar-visible",
+            true,
+        );
         // Tell the frontend to clear its click-through toggle so the toolbar
         // button no longer shows as active after the mode has been cancelled.
-        let _ = window.emit("pin-click-through", false);
+        let _ = window.emit_to(
+            EventTarget::webview_window(label.clone()),
+            "pin-click-through",
+            false,
+        );
     }
 }
 

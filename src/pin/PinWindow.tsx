@@ -204,15 +204,28 @@ export default function PinWindow() {
   // while this window ignores cursor events (click-through), when the page gets
   // no mouse events of its own.
   useEffect(() => {
-    const unlistenToolbar = listen<boolean>("pin-toolbar-visible", (event) => {
-      setToolbarVisible(event.payload);
-    });
+    // Scope both listeners to this exact window. A default listener registers
+    // with target `Any`, which the backend always delivers to regardless of any
+    // emit filter, so every pin would receive every pin's events. Targeting this
+    // WebviewWindow makes the backend's emit_to delivery actually selective.
+    const selfTarget = { kind: "WebviewWindow" as const, label: id.current };
+    const unlistenToolbar = listen<boolean>(
+      "pin-toolbar-visible",
+      (event) => {
+        setToolbarVisible(event.payload);
+      },
+      { target: selfTarget },
+    );
     // The tray "release all" command cancels click-through outside this window,
     // so sync both the ref and the toggle's highlighted state when it arrives.
-    const unlistenThrough = listen<boolean>("pin-click-through", (event) => {
-      clickThroughRef.current = event.payload;
-      setClickThrough(event.payload);
-    });
+    const unlistenThrough = listen<boolean>(
+      "pin-click-through",
+      (event) => {
+        clickThroughRef.current = event.payload;
+        setClickThrough(event.payload);
+      },
+      { target: selfTarget },
+    );
     return () => {
       unlistenToolbar.then((stop) => stop());
       unlistenThrough.then((stop) => stop());
