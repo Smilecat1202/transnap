@@ -238,11 +238,17 @@ export default function CaptureOverlay() {
   const annotateFlushedRef = useRef(false);
   // Guards the terminal finish actions (copy / save / pin). On macOS one
   // physical Enter can reach the handler twice (native focus monitor and the
-  // DOM keydown, and a focused button also fires click); without this the
-  // action ran twice and the shutter sound played twice. Once an action
-  // succeeds it stays locked (the window closes); it is reset only on a
-  // precondition miss or failure so the user can retry.
-  const finishActionInFlightRef = useRef(false);
+  // DOM keydown, and a focused button also fires click); the duplicate lands
+  // within a few milliseconds. Throttle by timestamp so only a repeat inside
+  // the window is ignored, while later genuine actions always pass. Unlike a
+  // boolean lock this can never get stuck if an async step throws.
+  const lastFinishActionAtRef = useRef(-1000);
+  const guardFinishAction = useCallback((): boolean => {
+    const now = Date.now();
+    if (now - lastFinishActionAtRef.current < 400) return false;
+    lastFinishActionAtRef.current = now;
+    return true;
+  }, []);
   const [toolbarWidth, setToolbarWidth] = useState(TOOLBAR_WIDTH);
   // Bumped on every new drag so a stale async encode from a previous selection
   // can never overwrite the current one.
@@ -1367,14 +1373,10 @@ export default function CaptureOverlay() {
   }, [mergePngIntoFrame]);
 
   const handleCopy = useCallback(async () => {
-    if (finishActionInFlightRef.current) return;
-    finishActionInFlightRef.current = true;
+    if (!guardFinishAction()) return;
     await commitAnnotations();
     const region = rectRef.current;
-    if (!region || !meta) {
-      finishActionInFlightRef.current = false;
-      return;
-    }
+    if (!region || !meta) return;
     try {
       // Raw RGBA travels as the octet-stream body with dimensions in headers;
       // the backend writes the clipboard with no PNG decode and closes at once.
@@ -1389,10 +1391,16 @@ export default function CaptureOverlay() {
       finish();
     } catch (error) {
       // Keep the overlay open and surface the failure so the user can retry.
-      finishActionInFlightRef.current = false;
       toast.error(`复制失败：${String(error)}`);
     }
-  }, [commitAnnotations, extractRegionRGBA, finish, playShutter, meta]);
+  }, [
+    commitAnnotations,
+    extractRegionRGBA,
+    finish,
+    playShutter,
+    meta,
+    guardFinishAction,
+  ]);
 
   // Copy the recognized OCR text. Declared before the keyboard effect so Enter
   // in the OCR result can call it.
@@ -1420,13 +1428,9 @@ export default function CaptureOverlay() {
   // Pin the current selection to the screen as an always-on-top window.
   // Declared before the keyboard effect so the P shortcut can call it.
   const handlePin = useCallback(async () => {
-    if (finishActionInFlightRef.current) return;
-    finishActionInFlightRef.current = true;
+    if (!guardFinishAction()) return;
     await commitAnnotations();
-    if (!rect || !pngBytes.current || !meta) {
-      finishActionInFlightRef.current = false;
-      return;
-    }
+    if (!rect || !pngBytes.current || !meta) return;
     try {
       await invoke("pin_capture", {
         png: Array.from(pngBytes.current),
@@ -1439,10 +1443,9 @@ export default function CaptureOverlay() {
       finish();
     } catch (error) {
       // Keep the overlay open and report why pinning failed.
-      finishActionInFlightRef.current = false;
       toast.error(`贴图失败：${String(error)}`);
     }
-  }, [commitAnnotations, rect, meta, finish, playShutter]);
+  }, [commitAnnotations, rect, meta, finish, playShutter, guardFinishAction]);
 
   // Pin the picked colour as a swatch card (block + hex) instead of only
   // copying the hex string. The card is offset from the hotspot so it does not
@@ -1787,13 +1790,9 @@ export default function CaptureOverlay() {
   }, []);
 
   const handleSave = useCallback(async () => {
-    if (finishActionInFlightRef.current) return;
-    finishActionInFlightRef.current = true;
+    if (!guardFinishAction()) return;
     await commitAnnotations();
-    if (!pngBytes.current) {
-      finishActionInFlightRef.current = false;
-      return;
-    }
+    if (!pngBytes.current) return;
     const png = Array.from(pngBytes.current);
     try {
       const stamp = new Date()
@@ -1811,10 +1810,9 @@ export default function CaptureOverlay() {
       playShutter();
     } catch (error) {
       // The backend keeps the overlay open on a write failure.
-      finishActionInFlightRef.current = false;
       toast.error(`保存失败：${String(error)}`);
     }
-  }, [commitAnnotations, playShutter]);
+  }, [commitAnnotations, playShutter, guardFinishAction]);
 
   // Run the configured default action once a fresh region's PNG is ready.
   // The autoActionRef gate means this never fires when returning from OCR,
