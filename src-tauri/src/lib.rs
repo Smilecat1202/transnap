@@ -1653,17 +1653,24 @@ fn shelf_poll_step(app: &AppHandle) {
         if inside {
             // Emit viewport-relative cursor Y so the webview expands the card
             // under the pointer without relying on its own (unreliable) events.
-            // window_frame is in physical pixels on Windows, while the webview
-            // hit-tests CSS logical pixels; convert by the monitor scale or the
-            // cursor lands on the wrong (lower) card on HiDPI displays.
-            let scale = panel
-                .as_ref()
-                .and_then(|window| window.scale_factor().ok())
-                .unwrap_or(1.0)
-                .max(1.0);
+            // cursor_position and window_frame already use logical points on
+            // macOS, so the offset is ready as-is. On Windows they use physical
+            // pixels while the webview hit-tests CSS logical pixels; divide by
+            // the monitor scale there, otherwise the cursor lands on the wrong
+            // card on HiDPI displays.
             if let Some((_, fy, _, _)) = panel_frame {
+                let relative_y = my - fy;
+                #[cfg(target_os = "windows")]
+                let relative_y = {
+                    let scale = panel
+                        .as_ref()
+                        .and_then(|window| window.scale_factor().ok())
+                        .unwrap_or(1.0)
+                        .max(1.0);
+                    relative_y / scale
+                };
                 let _ = app
-                    .emit_to("shelf", "shelf://pointer", Some((my - fy) / scale));
+                    .emit_to("shelf", "shelf://pointer", Some(relative_y));
             }
         } else {
             // Reset the hover focus. A hover-opened panel closes immediately on
