@@ -394,6 +394,17 @@ mod tests {
     }
 
     #[test]
+    fn blank_provider_roundtrip_remains_unconfigured() {
+        // A reset writes the default (blank) provider to settings.json; reading
+        // it back must still be recognized as "not configured" so the first-run
+        // routing fires.
+        let json = serde_json::to_string(&ProviderConfig::default()).unwrap();
+        let mut parsed: ProviderConfig = serde_json::from_str(&json).unwrap();
+        parsed.normalize();
+        assert!(parsed.is_unconfigured());
+    }
+
+    #[test]
     fn unknown_provider_url_migrates_to_custom() {
         let legacy = r#"{"provider":{"baseUrl":"http://localhost:11434/v1","model":"qwen"}}"#;
         let mut settings: AppSettings = serde_json::from_str(legacy).expect("旧配置应能解析");
