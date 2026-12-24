@@ -29,6 +29,13 @@ import { IconRect, IconEllipse, IconUndo, IconRedo } from "./icons";
 import Tooltip from "../components/Tooltip";
 import "./annotation.css";
 
+// The two webview engines anchor editable text differently. On Windows
+// (Chromium) the intrinsic input height is taller than the font and centers the
+// glyphs, so the box must be pinned to the font size; on macOS (WebKit) the
+// default line-height already aligns with the canvas and forcing a height adds
+// a half-pixel offset.
+const IS_WINDOWS = navigator.userAgent.includes("Windows");
+
 interface InlineAnnotatorProps {
   imageUrl: string;
   logicalWidth: number;
@@ -931,6 +938,15 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
               left: textDraft.x / scaleRef.current,
               top: textDraft.y / scaleRef.current,
               width: inputWidth,
+              // On Windows, pin the box to the font size so the intrinsic
+              // input height cannot drop the centered glyphs below the canvas
+              // label's top anchor. On macOS the default line-height is used.
+              ...(IS_WINDOWS
+                ? {
+                    height: TEXT_SIZES[textSize],
+                    lineHeight: TEXT_SIZES[textSize],
+                  }
+                : {}),
               color,
               fontSize: TEXT_SIZES[textSize],
               fontWeight: bold ? 700 : 400,

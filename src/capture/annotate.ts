@@ -333,7 +333,7 @@ function highlightShapeOutline(
       break;
     case "text":
       // A label has no stroke path; tint the glyphs themselves with the glow.
-      ctx.font = `${shape.italic ? "italic " : ""}${shape.bold ? "700 " : "400 "}${shape.fontSize}px -apple-system, sans-serif`;
+      ctx.font = `${shape.italic ? "italic " : ""}${shape.bold ? "700 " : "400 "}${shape.fontSize}px -apple-system, "Segoe UI", sans-serif`;
       ctx.textBaseline = "top";
       ctx.fillText(shape.text, shape.x, shape.y);
       break;
@@ -606,7 +606,7 @@ export function renderShapes(
         break;
       case "text":
         ctx.fillStyle = shape.color;
-        ctx.font = `${shape.italic ? "italic " : ""}${shape.bold ? "700 " : "400 "}${shape.fontSize}px -apple-system, sans-serif`;
+        ctx.font = `${shape.italic ? "italic " : ""}${shape.bold ? "700 " : "400 "}${shape.fontSize}px -apple-system, "Segoe UI", sans-serif`;
         ctx.textBaseline = "top";
         ctx.fillText(shape.text, shape.x, shape.y);
         break;
