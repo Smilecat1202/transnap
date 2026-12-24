@@ -1441,10 +1441,21 @@ fn remove_shelf_esc_monitor(app: &AppHandle) {
 fn open_shelf_internal(app: &AppHandle, explicit: bool) {
     if let Some(panel) = app.get_webview_window("shelf") {
         let _ = panel.set_ignore_cursor_events(false);
-        // An explicitly opened panel takes focus so it is the active target for
-        // the native Esc monitor. Edge-triggered panels close on mouse leave.
-        if explicit {
-            let _ = panel.set_focus();
+        #[cfg(target_os = "macos")]
+        {
+            // Configure the non-activating panel, then make it key without
+            // activating the app, so the first click lands on a card instead of
+            // being swallowed by window activation.
+            configure_shelf_non_activating(&panel);
+            if let Ok(raw) = panel.ns_window() {
+                let ns_window = raw as *mut objc2::runtime::AnyObject;
+                let _: () = unsafe {
+                    objc2::msg_send![
+                        ns_window,
+                        makeKeyAndOrderFront: std::ptr::null_mut::<objc2::runtime::AnyObject>()
+                    ]
+                };
+            }
         }
         // The opaque Windows shelf starts hidden; reveal it before the panel
         // slides in.
@@ -1964,6 +1975,56 @@ fn create_shelf_window(app: &AppHandle) {
         }
         Err(error) => eprintln!("[transnap] failed to open shelf window: {error}"),
     }
+}
+
+/// Turn the shelf into a non-activating panel (Spotlight/Alfred style): it can
+/// take the first mouse click and become key without activating the app or
+/// stealing focus from the app the user was working in.
+///
+/// Two pieces are required on modern macOS. A `_isNonactivatingPanel` override
+/// on the window's real class handles the AppKit routing, while the private
+/// `_setPreventsActivation:` SPI writes the WindowServer tag. The isa is never
+/// swapped, so the ScreenTime KVO path stays intact. Idempotent across opens.
+#[cfg(target_os = "macos")]
+fn configure_shelf_non_activating(window: &tauri::WebviewWindow) {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+
+    let Ok(raw) = window.ns_window() else {
+        return;
+    };
+    let ns_window = raw as *mut AnyObject;
+
+    // Resolve the window's real class (TaoWindow); adding a method never
+    // touches the abstract NSWindow class and is a harmless no-op if present.
+    let cls_ptr = unsafe { objc2::ffi::object_getClass(ns_window.cast()) };
+    let Some(cls) = (unsafe { cls_ptr.as_ref() }) else {
+        return;
+    };
+
+    extern "C-unwind" fn is_nonactivating(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+    ) -> Bool {
+        Bool::YES
+    }
+
+    let selector = Sel::register(c"_isNonactivatingPanel");
+    let types = c"c@:";
+    let fn_ptr: extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool = is_nonactivating;
+    let imp: Imp = unsafe { std::mem::transmute(fn_ptr) };
+    let _ = unsafe {
+        objc2::ffi::class_addMethod(
+            cls as *const AnyClass as *mut AnyClass,
+            selector,
+            imp,
+            types.as_ptr(),
+        )
+    };
+
+    // Write the WindowServer tag so the non-activating routing actually holds.
+    let _: () = unsafe {
+        objc2::msg_send![ns_window, _setPreventsActivation: Bool::YES]
+    };
 }
 
 /// Read the persisted application settings.
