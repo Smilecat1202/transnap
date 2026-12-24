@@ -40,14 +40,28 @@ interface FlyClone {
   armed: boolean;
 }
 
-// A standalone hex color value gets a real color swatch instead of plain text.
+// A standalone hex color value or an "r, g, b" triple gets a real color
+// swatch instead of plain text.
 const HEX_COLOR =
   /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const RGB_TRIPLE = /^\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*$/;
 
+// Return a CSS-ready color for a standalone color string, or null when the
+// text is not a single color value. Hex strings pass through; an "r, g, b"
+// triple (the picker's Snipaste-style output) is converted to rgb().
 function colorValueOf(text: string | null): string | null {
   if (!text) return null;
   const value = text.trim();
-  return HEX_COLOR.test(value) ? value : null;
+  if (HEX_COLOR.test(value)) return value;
+  const match = RGB_TRIPLE.exec(value);
+  if (match) {
+    const channels = match.slice(1, 4).map(Number);
+    if (channels.every((channel) => channel <= 255)) {
+      const [r, g, b] = channels;
+      return `rgb(${r}, ${g}, ${b})`;
+    }
+  }
+  return null;
 }
 
 function relativeTime(timestamp: number): string {
@@ -97,7 +111,7 @@ function centerPosition(width: number, height: number): { x: number; y: number }
 // ("豆包文本" / "豆包截图"). The CSS single-line ellipsis handles truncation.
 function deriveTitle(item: HistoryItem): string {
   const color = colorValueOf(item.text);
-  if (color) return color;
+  if (color) return item.text?.trim() ?? color;
 
   const app = item.sourceApp?.trim();
   if (item.kind === "image") {
