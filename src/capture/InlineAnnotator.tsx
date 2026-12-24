@@ -1044,14 +1044,12 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
                   COLORS.includes(color) ? "" : "active"
                 }`}
               >
+                <span className="custom-color-wheel" aria-hidden="true" />
                 <span
-                  className="custom-color-swatch"
+                  className="custom-color-current"
                   style={{ background: color }}
                   aria-hidden="true"
                 />
-                <span className="custom-color-plus" aria-hidden="true">
-                  +
-                </span>
                 <input
                   type="color"
                   value={/^#[0-9a-f]{6}$/i.test(color) ? color : "#3b82f6"}
