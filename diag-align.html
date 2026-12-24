@@ -1,0 +1,96 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  body { margin: 0; background: #fafafa; font-family: -apple-system, "Segoe UI", sans-serif; }
+  .row { position: relative; height: 90px; border-bottom: 1px solid #eee; }
+  canvas.cv { position: absolute; left: 0; top: 0; }
+  input.cmp {
+    position: absolute; padding: 0; margin: 0; border: 1px dashed #ccc;
+    background: rgba(0,200,0,0.06); outline: none; width: 700px;
+    font-family: -apple-system, "Segoe UI", sans-serif;
+  }
+  .meta { position: absolute; right: 8px; top: 6px; font-size: 12px; color: #444; white-space: pre; text-align: right; }
+  h2 { font-size: 14px; margin: 12px 8px 4px; }
+</style>
+</head>
+<body>
+<h2 id="env"></h2>
+<div id="rows"></div>
+<script>
+const FS = 24, x = 60, y = 40, TEXT = "Ag测试Hg 123";
+document.getElementById("env").textContent =
+  "UA=" + navigator.userAgent + "  DPR=" + window.devicePixelRatio;
+
+// Probe metrics once at the target font/size.
+const probe = document.createElement("canvas").getContext("2d");
+probe.font = `400 ${FS}px -apple-system, "Segoe UI", sans-serif`;
+const M = probe.measureText(TEXT);
+const metrics = {
+  width: Math.round(M.width * 100) / 100,
+  actualTop: Math.round(M.actualBoundingBoxTop * 100) / 100,
+  actualBottom: Math.round(M.actualBoundingBoxBottom * 100) / 100,
+  actualLeft: Math.round(M.actualBoundingBoxLeft * 100) / 100,
+  actualRight: Math.round(M.actualBoundingBoxRight * 100) / 100,
+  fontAscent: Math.round(M.fontBoundingBoxAscent * 100) / 100,
+  fontDescent: Math.round(M.fontBoundingBoxDescent * 100) / 100,
+};
+
+// Each candidate returns extra inline style for the input.
+const plans = [
+  ["A: no height, line-height 1", {}],
+  ["B: height=FS lineHeight=FS", { height: FS + "px", lineHeight: FS + "px" }],
+  ["C: height=FS lineHeight=1", { height: FS + "px", lineHeight: "1" }],
+  ["D: lineHeight=1 only (no height)", { lineHeight: "1" }],
+  ["E: height=FS lineHeight=1 display block", { height: FS + "px", lineHeight: "1", display: "block" }],
+];
+
+const container = document.getElementById("rows");
+const rows = [];
+plans.forEach(([name, extra], i) => {
+  const row = document.createElement("div");
+  row.className = "row";
+  const cv = document.createElement("canvas");
+  cv.className = "cv"; cv.width = 1100; cv.height = 90;
+  const ctx = cv.getContext("2d");
+  ctx.font = `400 ${FS}px -apple-system, "Segoe UI", sans-serif`;
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "rgba(255,0,0,0.6)";
+  ctx.fillText(TEXT, x, y);
+  // reference line at nominal top
+  ctx.strokeStyle = "lime";
+  ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(1100, y + 0.5); ctx.stroke();
+
+  const inp = document.createElement("input");
+  inp.className = "cmp";
+  inp.style.left = x + "px";
+  inp.style.top = y + "px";
+  inp.style.fontSize = FS + "px";
+  inp.style.color = "rgba(0,0,255,0.6)";
+  inp.value = TEXT;
+  Object.assign(inp.style, extra);
+
+  const meta = document.createElement("span");
+  meta.className = "meta";
+  meta.textContent = name + (i === 0 ? "\nmetrics=" + JSON.stringify(metrics) : "");
+
+  row.appendChild(cv); row.appendChild(inp); row.appendChild(meta);
+  container.appendChild(row);
+  rows.push({ meta, inp, name, i });
+});
+
+// Read geometry only after the inputs are laid out, then annotate each row.
+requestAnimationFrame(() => {
+  rows.forEach(({ meta, inp, name, i }) => {
+    const r = inp.getBoundingClientRect();
+    const cs = getComputedStyle(inp);
+    meta.textContent = name +
+      "\ninputH=" + Math.round(r.height * 100) / 100 +
+      " lineH=" + cs.lineHeight +
+      (i === 0 ? "\nmetrics=" + JSON.stringify(metrics) : "");
+  });
+});
+</script>
+</body>
+</html>
