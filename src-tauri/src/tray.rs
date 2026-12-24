@@ -10,9 +10,9 @@ const MAIN_WINDOW: &str = "main";
 
 /// Show the settings window, recreating it if it was previously removed.
 pub(crate) fn open_settings_window(app: &AppHandle) {
-    // Returning from the menu-bar-only state: restore the Dock icon and focus.
+    // Bring the permanent accessory app to the front so the window can focus.
     #[cfg(target_os = "macos")]
-    crate::set_activation_policy_any_thread(app, true);
+    crate::activate_app_any_thread(app);
 
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.show();
@@ -52,13 +52,8 @@ pub(crate) fn open_settings_window(app: &AppHandle) {
 
     let result = builder.build();
 
-    #[allow(unused_variables)]
-    match result {
-        Ok(window) => {
-            #[cfg(target_os = "windows")]
-            crate::log_window(MAIN_WINDOW, &window);
-        }
-        Err(error) => eprintln!("[transnap] failed to recreate settings window: {error}"),
+    if let Err(error) = result {
+        eprintln!("[transnap] failed to recreate settings window: {error}");
     }
 }
 

@@ -1,5 +1,5 @@
 use windows::{
-    Graphics::Imaging::{BitmapDecoder, BitmapPixelFormat},
+    Graphics::Imaging::BitmapDecoder,
     Media::Ocr::OcrEngine,
     Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
 };
@@ -69,11 +69,6 @@ pub fn recognize_text_png(png: &[u8]) -> Result<Vec<OcrBlock>, String> {
             });
         }
     }
-
-    // The OCR engine requires Bgra8 or Gray8; the bitmap decoder output is
-    // compatible in practice, but keep the format referenced so a future
-    // conversion path is explicit.
-    let _ = BitmapPixelFormat::Bgra8;
 
     Ok(blocks)
 }

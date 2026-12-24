@@ -227,13 +227,8 @@ pub fn pin_capture(
     .shadow(false)
     .build();
 
-    #[allow(unused_variables)]
-    match pin_build {
-        Ok(window) => {
-            #[cfg(target_os = "windows")]
-            crate::log_window(&id, &window);
-        }
-        Err(error) => return Err(error.to_string()),
+    if let Err(error) = pin_build {
+        return Err(error.to_string());
     }
 
     // Persist the PNG and its initial geometry so the pin survives restarts.
@@ -410,8 +405,6 @@ pub fn restore_pins(app: &AppHandle) {
                 if record.click_through {
                     let _ = window.set_ignore_cursor_events(true);
                 }
-                #[cfg(target_os = "windows")]
-                crate::log_window(&record.id, &window);
                 // The frontend applies zoom/rotation/opacity on mount and resizes
                 // the window accordingly.
             }

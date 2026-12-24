@@ -1,24 +1,3 @@
-/// TEMP DIAG: behaves like `println!`, but also appends the formatted line to
-/// `transnap-timing.log` in the system temp directory. Release builds on
-/// Windows run as the window subsystem with no attached console, so their
-/// `println!` output is lost; the file lets us measure real release timing.
-#[macro_export]
-macro_rules! diag {
-    ($($arg:tt)*) => {{
-        let line = format!($($arg)*);
-        println!("{line}");
-        let path = std::env::temp_dir().join("transnap-timing.log");
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            use std::io::Write;
-            let _ = writeln!(file, "{line}");
-        }
-    }};
-}
-
 mod batch;
 mod boyenote;
 mod capture;
@@ -69,47 +48,23 @@ fn activate_app() {
     #[cfg(target_os = "macos")]
     {
         use objc2::MainThreadMarker;
-        use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+        use objc2_app_kit::NSApplication;
         let mtm = MainThreadMarker::new().expect("activate on main thread");
         let app = NSApplication::sharedApplication(mtm);
-        // A background daemon may still be an accessory app; make it regular.
-        let _ = app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
-        // On macOS 27 the modern `-activate` no longer brings a background/menu-bar
-        // app to the front: isActive stays false and its windows never render. The
-        // cooperative flag is the only reliable activation path there.
+        // Transnap is a permanent accessory (LSUIElement) app: never change the
+        // activation policy here, just bring it to the front so the borderless
+        // overlay can become key and receive keyboard/mouse events.
         #[allow(deprecated)]
         app.activateIgnoringOtherApps(true);
     }
 }
 
-/// Set the macOS activation policy. `Regular` shows the Dock icon and lets
-/// ordinary windows take keyboard focus; `Accessory` hides the Dock icon and
-/// keeps the app running as a menu-bar-only item. Must run on the main thread.
+/// Bring the app to the front on the main thread, safe to call from any menu
+/// or event handler. Transnap is a permanent accessory, so this only activates
+/// the app (letting its window become key) and never changes the policy.
 #[cfg(target_os = "macos")]
-fn set_activation_policy(regular: bool) {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    let ns_app = NSApplication::sharedApplication(mtm);
-    let policy = if regular {
-        NSApplicationActivationPolicy::Regular
-    } else {
-        NSApplicationActivationPolicy::Accessory
-    };
-    let _ = ns_app.setActivationPolicy(policy);
-    if regular {
-        #[allow(deprecated)]
-        ns_app.activateIgnoringOtherApps(true);
-    }
-}
-
-/// Thread-safe wrapper that guarantees the policy change lands on the main
-/// thread, so it is safe to call from any menu/event handler.
-#[cfg(target_os = "macos")]
-fn set_activation_policy_any_thread(app: &AppHandle, regular: bool) {
-    let _ = app.run_on_main_thread(move || set_activation_policy(regular));
+fn activate_app_any_thread(app: &AppHandle) {
+    let _ = app.run_on_main_thread(move || activate_app());
 }
 
 /// `applicationShouldTerminate:` callback. The tray "退出" item sets the
@@ -127,14 +82,14 @@ unsafe extern "C-unwind" fn app_should_terminate(
     if REAL_EXIT.load(Ordering::Relaxed) {
         return 1;
     }
-    // NSTerminateCancel: hide the window and switch to accessory.
+    // NSTerminateCancel: hide the window. The app is already a permanent
+    // accessory, so no policy change is needed; it stays resident in the menu bar.
     if let Some(app) = APP_HANDLE.get() {
         if let Some(main) = app.get_webview_window("main")
             && let Err(error) = main.hide()
         {
             eprintln!("[transnap] failed to hide main window: {error}");
         }
-        set_activation_policy(false);
     }
     0
 }
@@ -190,14 +145,12 @@ fn install_terminate_handler() {
 /// Force the crosshair cursor as soon as the overlays appear. The page also
 /// sets `cursor: crosshair`, but WKWebView does not always push a fresh
 /// NSCursor when its window is ordered in programmatically.
-fn set_crosshair_cursor(_app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = _app.run_on_main_thread(|| {
-            use objc2_app_kit::NSCursor;
-            NSCursor::crosshairCursor().set();
-        });
-    }
+#[cfg(target_os = "macos")]
+fn set_crosshair_cursor(app: &AppHandle) {
+    let _ = app.run_on_main_thread(|| {
+        use objc2_app_kit::NSCursor;
+        NSCursor::crosshairCursor().set();
+    });
 }
 
 /// Restore the normal arrow cursor when the overlays go away.
@@ -237,26 +190,6 @@ fn disable_window_transitions(window: &tauri::WebviewWindow) {
     if let Err(error) = result {
         eprintln!("[transnap] failed to disable window transitions: {error}");
     }
-}
-
-/// Temporary diagnostic: record a freshly built window's label, HWND and
-/// physical geometry so the Win32 enumeration can be mapped back to a label.
-#[cfg(target_os = "windows")]
-fn log_window(label: &str, window: &tauri::WebviewWindow) {
-    let hwnd = window
-        .hwnd()
-        .map(|h| format!("0x{:X}", h.0 as usize))
-        .unwrap_or_else(|_| "unknown".to_string());
-    let pos = window
-        .outer_position()
-        .map(|p| format!("({},{})", p.x, p.y))
-        .unwrap_or_else(|_| "unknown".to_string());
-    let size = window
-        .outer_size()
-        .map(|s| format!("{}x{}", s.width, s.height))
-        .unwrap_or_else(|_| "unknown".to_string());
-    let visible = window.is_visible().unwrap_or(false);
-    println!("[winlog] label={label} hwnd={hwnd} visible={visible} pos={pos} size={size}");
 }
 
 /// Raw pointer to the active local NSEvent monitor. Only the main thread ever
@@ -1825,15 +1758,6 @@ fn create_edge_window(app: &AppHandle) {
                     (edge_width * scale).round() as u32,
                     (edge_height * scale).round() as u32,
                 ));
-                log_window("edge", &window);
-                use windows::Win32::UI::WindowsAndMessaging::{
-                    GetSystemMetrics, SM_CXMINTRACK, SM_CYMINTRACK,
-                };
-                let min_track_x = unsafe { GetSystemMetrics(SM_CXMINTRACK) };
-                let min_track_y = unsafe { GetSystemMetrics(SM_CYMINTRACK) };
-                println!(
-                    "[diag] edge scale={scale} SM_CXMINTRACK={min_track_x} SM_CYMINTRACK={min_track_y} requested_logical=({edge_width},{edge_height})"
-                );
             }
             #[cfg(target_os = "macos")]
             disable_webview_background(&window);
@@ -1980,8 +1904,6 @@ fn create_shelf_window(app: &AppHandle) {
     match result {
         Ok(window) => {
             let _ = window.set_ignore_cursor_events(true);
-            #[cfg(target_os = "windows")]
-            log_window("shelf", &window);
             #[cfg(target_os = "macos")]
             disable_webview_background(&window);
         }
@@ -2626,6 +2548,19 @@ pub fn run() {
         .manage(ShelfState::new())
         .manage(SelectionResultState::default())
         .setup(move |app| {
+            // A bundled build gets LSUIElement=1 from Info.plist. The bare dev
+            // binary has no Info.plist, so force the accessory policy here too,
+            // ensuring capture overlays can join full-screen Spaces in dev.
+            #[cfg(target_os = "macos")]
+            {
+                use objc2::MainThreadMarker;
+                use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+                if let Some(mtm) = MainThreadMarker::new() {
+                    let ns_app = NSApplication::sharedApplication(mtm);
+                    let _ =
+                        ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+                }
+            }
             let settings = config::load(app.handle());
             // Move a pre-multi-key bare envelope into the provider map once.
             if let Err(error) =
@@ -2644,8 +2579,6 @@ pub fn run() {
             register_accelerator(app.handle(), &settings.selection_shortcut);
             // Fixed shortcut for hiding and showing all pin windows.
             register_accelerator(app.handle(), TOGGLE_PINS_ACCELERATOR);
-            // TEMP: bare F9 triggers capture for remote verification.
-            register_accelerator(app.handle(), "F9");
 
             // Restore clipboard monitoring when it was enabled before quit.
             if settings.clipboard_watch_enabled {
@@ -2681,8 +2614,19 @@ pub fn run() {
 
             // A login launch starts hidden: only the tray icon is present, the
             // user brings the window up from the tray or a hotkey.
-            if launch_silent && let Some(main) = app.get_webview_window("main") {
-                let _ = main.hide();
+            if launch_silent {
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.hide();
+                }
+            } else {
+                // A manual launch, including the very first run, brings the main
+                // window to the front so the user immediately sees the app rather
+                // than an apparently dead menu-bar process.
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.show();
+                    let _ = main.set_focus();
+                }
+                activate_app();
             }
 
             ensure_window_on_primary(app.handle());
@@ -2806,9 +2750,7 @@ pub fn run() {
             update_shelf_edge,
             set_eraser_cursor,
             set_panel_cursor,
-            reveal_capture,
-            log_timing,
-            trigger_capture
+            reveal_capture
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -2817,14 +2759,13 @@ pub fn run() {
             let _ = (app, event);
             #[cfg(target_os = "macos")]
             match event {
-                // Clicking the Dock icon when no window is visible fires Reopen.
-                // Return from the menu-bar-only state: restore the Dock icon and
-                // bring the settings window back.
+                // Clicking the Dock/app icon when no window is visible fires
+                // Reopen. Bring the settings window back; the app stays a
+                // permanent accessory, so open_settings_window handles focus.
                 tauri::RunEvent::Reopen {
                     has_visible_windows: false,
                     ..
                 } => {
-                    set_activation_policy(true);
                     tray::open_settings_window(app);
                 }
                 // app.exit() from the tray "退出" item has the real-exit flag and
@@ -2837,7 +2778,6 @@ pub fn run() {
                         if let Some(main) = app.get_webview_window("main") {
                             let _ = main.hide();
                         }
-                        set_activation_policy(false);
                     }
                 }
                 _ => {}
@@ -3060,6 +3000,8 @@ pub(crate) fn apply_window_material(window: &tauri::WebviewWindow) {
     // Windows and other platforms use an opaque window with a CSS solid
     // background; no native blur material is applied (acrylic washed out the
     // text and fell back to white whenever the window lost focus).
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
 }
 
 /// Set the native window appearance so the system material matches the in-page
@@ -3090,7 +3032,7 @@ struct SelectionResultState(std::sync::Mutex<Option<SelectionResult>>);
 /// would overflow the screen edge.
 fn open_selection_window(app: &AppHandle, result: SelectionResult) {
     #[cfg(target_os = "macos")]
-    set_activation_policy_any_thread(app, true);
+    activate_app_any_thread(app);
 
     let store = app.state::<SelectionResultState>();
     *store
@@ -3217,7 +3159,7 @@ pub(crate) fn open_tools_window(app: &AppHandle, tool: &str) {
     }
 
     #[cfg(target_os = "macos")]
-    set_activation_policy_any_thread(app, true);
+    activate_app_any_thread(app);
 
     let label = format!("tool-{tool}");
     let route = format!("#/tool/{tool}");
@@ -3302,7 +3244,7 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
 
         #[cfg(target_os = "macos")]
         window.with_webview(|webview| {
-            use objc2_app_kit::{NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior};
+            use objc2_app_kit::{NSPopUpMenuWindowLevel, NSWindow, NSWindowCollectionBehavior};
             unsafe {
                 let ns_window_ptr = webview.ns_window() as *mut NSWindow;
                 // Allow this borderless overlay to become key so the WebView gets
@@ -3311,16 +3253,21 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
                 // Install the opaque native still-frame layer beneath the webview.
                 install_native_frame_layer(ns_window_ptr);
                 let ns_window = &*ns_window_ptr;
-                // The still frame already paints the menu bar and status bar, so the
-                // real ones (main menu level 24, status level 25) must be hidden
-                // behind this window; otherwise they show through and double up on
-                // the painted menu bar. One point above the status bar covers both
-                // while staying far below the screen-saver level.
-                ns_window.setLevel(NSStatusWindowLevel + 1);
+                // Match the proven menu-bar-tool level (popup menu 101 + 1 = 102):
+                // high enough to cover the real menu bar (24), status bar (25) and
+                // any full-screen app's own window (0), while staying far below
+                // the screen-saver level (1000).
+                ns_window.setLevel(NSPopUpMenuWindowLevel + 1);
+                // macOS 13+ recommends `canJoinAllApplications` for floating
+                // windows and system overlays so they join another app's full
+                // screen Space. It is mutually exclusive with the legacy
+                // primary/auxiliary full-screen options, so FullScreenAuxiliary
+                // is dropped; CanJoinAllSpaces + Stationary keep the overlay on
+                // every ordinary Space without being moved by the system.
                 ns_window.setCollectionBehavior(
                     NSWindowCollectionBehavior::CanJoinAllSpaces
                         | NSWindowCollectionBehavior::Stationary
-                        | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                        | NSWindowCollectionBehavior::CanJoinAllApplications,
                 );
             }
         })?;
@@ -3330,10 +3277,7 @@ fn precreate_capture_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
             let overlay = window_builder.build()?;
             // Suppress the DWM scale-up/fade so the overlay appears instantly.
             #[cfg(target_os = "windows")]
-            {
-                disable_window_transitions(&overlay);
-                log_window(&label, &overlay);
-            }
+            disable_window_transitions(&overlay);
         }
     }
     println!(
@@ -3483,13 +3427,6 @@ fn preserved_window_ids(app: &AppHandle) -> Vec<u32> {
     ids
 }
 
-/// Frontend entry point for starting a capture (used by the settings window's
-/// capture button, and useful when the global shortcut is unavailable).
-#[tauri::command]
-fn trigger_capture(app: AppHandle) {
-    start_capture(&app);
-}
-
 pub(crate) fn start_capture(app: &AppHandle) {
     println!("[transnap] start_capture requested");
     if is_tool_disabled(app, "capture") {
@@ -3514,11 +3451,6 @@ pub(crate) fn start_capture(app: &AppHandle) {
         })
         .unwrap_or(0);
 
-    // TEMP DIAG: shared baseline for the whole hotkey -> reveal latency.
-    if let Ok(mut start) = state.session_start.lock() {
-        *start = Some(std::time::Instant::now());
-    }
-
     // Safety net: never leave the full-screen overlays (and input lock) stuck.
     spawn_watchdog(app.clone(), generation);
 
@@ -3532,19 +3464,6 @@ pub(crate) fn start_capture(app: &AppHandle) {
     // already carrying its frame — with no entrance animation or black flash.
     let handle = app.clone();
     std::thread::spawn(move || {
-        let t0 = std::time::Instant::now();
-        // TEMP DIAG: elapsed since the hotkey callback (includes thread spawn).
-        let base = handle
-            .state::<capture::CaptureState>()
-            .session_start
-            .lock()
-            .ok()
-            .and_then(|start| *start)
-            .unwrap_or(t0);
-        diag!(
-            "[timing] grab thread spawned at +{}ms",
-            base.elapsed().as_secs_f64() * 1000.0
-        );
         let grab_result = {
             #[cfg(target_os = "macos")]
             {
@@ -3565,10 +3484,6 @@ pub(crate) fn start_capture(app: &AppHandle) {
                 capture::capture_with_xcap()
             }
         };
-        diag!(
-            "[timing] grab finished in {:.0}ms",
-            t0.elapsed().as_secs_f64() * 1000.0
-        );
 
         match grab_result {
             Ok(screens) => {
@@ -3580,7 +3495,6 @@ pub(crate) fn start_capture(app: &AppHandle) {
                 // Main thread: present the overlays. On macOS the native frames
                 // are loaded into the still-hidden windows first, then they are
                 // ordered in without animation so they appear complete.
-                let present_start = std::time::Instant::now();
                 #[cfg(target_os = "macos")]
                 {
                     // Gather the native still frames (cheap retain) before moving
@@ -3617,24 +3531,9 @@ pub(crate) fn start_capture(app: &AppHandle) {
                     // windows in already carrying their content. Showing only
                     // after the frame is painted prevents the opaque backing from
                     // flashing black before the content is ready.
-                    let prep_t0 = std::time::Instant::now();
                     prepare_capture_overlays(&handle);
-                    diag!(
-                        "[timing] prepare_capture_overlays {}ms (at +{}ms)",
-                        prep_t0.elapsed().as_secs_f64() * 1000.0,
-                        base.elapsed().as_secs_f64() * 1000.0
-                    );
                     let _ = handle.emit("capture-ready", ());
-                    diag!(
-                        "[timing] emitted capture-ready at +{}ms",
-                        base.elapsed().as_secs_f64() * 1000.0
-                    );
                 }
-                diag!(
-                    "[timing] present finished in {:.0}ms (total {:.0}ms)",
-                    present_start.elapsed().as_secs_f64() * 1000.0,
-                    t0.elapsed().as_secs_f64() * 1000.0
-                );
 
                 // Windows already emitted above (before the reveal); macOS emits
                 // here after the native frames are ordered in.
@@ -3679,6 +3578,9 @@ fn present_capture_overlays(
             return;
         }
 
+        // The app is a permanent accessory (LSUIElement), so its overlays can
+        // already join another app's full-screen Space; no policy switch is
+        // needed before ordering them in.
         let windows = handle.webview_windows();
 
         // 1) Load each frame into its hidden window's native frame view.
@@ -3719,8 +3621,14 @@ fn present_capture_overlays(
                 let ns_window_ptr = webview.ns_window() as *mut NSWindow;
                 if let Some(ns_window) = unsafe { ns_window_ptr.as_ref() } {
                     ns_window.setAnimationBehavior(NSWindowAnimationBehavior::None);
+                    // Activate the permanent accessory app (no policy change) so
+                    // the overlay can become key while in the full-screen Space.
                     activate_app();
-                    ns_window.makeKeyAndOrderFront(None);
+                    // orderFrontRegardless enters the full-screen Space without
+                    // forcing the system back to the desktop; makeKeyWindow then
+                    // grants keyboard focus without re-ordering the window.
+                    ns_window.orderFrontRegardless();
+                    ns_window.makeKeyWindow();
                 }
             });
         }
@@ -3755,42 +3663,17 @@ fn prepare_capture_overlays(app: &AppHandle) {
 /// revealed into an orphaned full-screen window.
 #[cfg(not(target_os = "macos"))]
 fn reveal_capture_overlays(app: &AppHandle) {
-    let monitors = xcap::Monitor::all().unwrap_or_default();
-    let capture_labels: Vec<String> = app
-        .webview_windows()
-        .keys()
-        .filter(|label| label.starts_with("capture-"))
-        .cloned()
-        .collect();
-    println!(
-        "[transnap] revealing capture overlays: {} window(s), {} monitor(s)",
-        capture_labels.len(),
-        monitors.len()
-    );
     for (label, window) in app.webview_windows() {
         if !label.starts_with("capture-") {
             continue;
         }
-        // Idempotent: the early reveal already showed the window before the frame
-        // was loaded, so skip windows that are visible. The frontend re-invokes
-        // reveal_capture after putImageData as a safety net.
+        // Idempotent: skip windows that are already visible. The frontend
+        // re-invokes reveal_capture after putImageData as a safety net.
         if window.is_visible().unwrap_or(false) {
             continue;
         }
-        let show_result = window.show();
-        let focus_result = window.set_focus();
-        let visible = window.is_visible().unwrap_or(false);
-        let geometry = window
-            .outer_position()
-            .and_then(|p| {
-                window
-                    .outer_size()
-                    .map(|s| format!("pos=({},{}) size={}x{}", p.x, p.y, s.width, s.height))
-            })
-            .unwrap_or_else(|_| "geometry=unknown".to_string());
-        println!(
-            "[diag] {label} show={show_result:?} focus={focus_result:?} visible={visible} {geometry}"
-        );
+        let _ = window.show();
+        let _ = window.set_focus();
     }
 }
 
@@ -3801,24 +3684,10 @@ fn reveal_capture_overlays(app: &AppHandle) {
 fn reveal_capture(app: AppHandle) {
     let state = app.state::<capture::CaptureState>();
     let active = state.active.lock().map(|active| *active).unwrap_or(false);
-    // TEMP DIAG: latency from hotkey to the webview asking for the reveal.
-    if let Some(start) = state.session_start.lock().ok().and_then(|s| *s) {
-        diag!(
-            "[timing] reveal_capture invoked at +{}ms (active={active})",
-            start.elapsed().as_secs_f64() * 1000.0
-        );
-    }
     if !active {
         return;
     }
     reveal_capture_overlays(&app);
-}
-
-/// TEMP DIAG: relay frontend performance timing into the dev terminal so the
-/// whole hotkey -> painted-frame chain is visible in one place.
-#[tauri::command]
-fn log_timing(line: String) {
-    diag!("[timing] {line}");
 }
 
 /// macOS reveals the overlays from the native frame path itself, so the webview

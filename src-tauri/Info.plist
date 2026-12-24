@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Transnap runs as a permanent menu-bar (accessory) app. This is required
+       for its capture overlays to join another app's native full-screen Space;
+       a regular app that only flips to accessory at capture time is locked out.
+       LSUIElement is macOS-only and has no effect on the Windows build. -->
+  <key>LSUIElement</key>
+  <true/>
+</dict>
+</plist>

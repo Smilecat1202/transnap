@@ -122,9 +122,6 @@ pub struct CaptureState {
     /// Monotonic session id; incremented on every start so a stale watchdog can
     /// tell a finished/replaced session apart from the one it is guarding.
     pub generation: Mutex<u64>,
-    /// TEMP DIAG: instant the hotkey fired, so every stage can report the
-    /// elapsed latency against one shared baseline.
-    pub session_start: Mutex<Option<std::time::Instant>>,
 }
 
 /// Custom scheme used to stream raw frames to the webview without JSON.
@@ -213,13 +210,7 @@ pub fn capture_with_xcap() -> Result<Vec<RawScreen>, String> {
 }
 
 fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
-    let diag_t0 = std::time::Instant::now();
     let monitors = Monitor::all().map_err(|e| e.to_string())?;
-    crate::diag!(
-        "[timing] xcap Monitor::all {}ms ({} monitor(s))",
-        diag_t0.elapsed().as_secs_f64() * 1000.0,
-        monitors.len()
-    );
     let mut screens = Vec::with_capacity(monitors.len());
 
     for (index, monitor) in monitors.iter().enumerate() {
@@ -234,7 +225,6 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
             meta.scale_factor
         );
 
-        let cap_t0 = std::time::Instant::now();
         #[cfg(windows)]
         let rgba = {
             // xcap reports physical pixel geometry on Windows.
@@ -259,10 +249,6 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
             meta.logical_height = (meta.physical_height as f64 / meta.scale_factor).round() as u32;
             image.into_raw()
         };
-        crate::diag!(
-            "[timing] screen {index} frame grab {}ms",
-            cap_t0.elapsed().as_secs_f64() * 1000.0
-        );
         screens.push(RawScreen {
             meta,
             rgba,
@@ -271,10 +257,6 @@ fn capture_with_xcap_impl() -> Result<Vec<RawScreen>, String> {
         });
     }
 
-    crate::diag!(
-        "[timing] xcap capture_with_xcap total {}ms",
-        diag_t0.elapsed().as_secs_f64() * 1000.0
-    );
     Ok(screens)
 }
 
@@ -315,7 +297,6 @@ fn capture_monitor_direct(
 
         SelectObject(mem_dc, HGDIOBJ(bitmap.0));
 
-        let blit_t0 = std::time::Instant::now();
         BitBlt(
             mem_dc,
             0,
@@ -328,10 +309,6 @@ fn capture_monitor_direct(
             SRCCOPY,
         )
         .map_err(|e| format!("BitBlt failed: {e}"))?;
-        crate::diag!(
-            "[timing] direct BitBlt {}ms",
-            blit_t0.elapsed().as_secs_f64() * 1000.0
-        );
 
         let mut info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -349,7 +326,6 @@ fn capture_monitor_direct(
         };
 
         let mut buffer = vec![0u8; (width as usize) * (height as usize) * 4];
-        let dib_t0 = std::time::Instant::now();
         let scanned = GetDIBits(
             mem_dc,
             bitmap,
@@ -358,10 +334,6 @@ fn capture_monitor_direct(
             Some(buffer.as_mut_ptr() as *mut core::ffi::c_void),
             &mut info,
             DIB_RGB_COLORS,
-        );
-        crate::diag!(
-            "[timing] direct GetDIBits(BGRA) {}ms",
-            dib_t0.elapsed().as_secs_f64() * 1000.0
         );
 
         let _ = DeleteObject(HGDIOBJ(bitmap.0));
@@ -376,7 +348,6 @@ fn capture_monitor_direct(
         // pixel in place to produce the R,G,B,A order ImageData expects. A raw
         // pointer loop avoids the iterator/swap abstraction that makes the safe
         // version slow in debug builds; release builds auto-vectorize it anyway.
-        let swap_t0 = std::time::Instant::now();
         let total_bytes = buffer.len();
         let raw = buffer.as_mut_ptr();
         let mut offset = 0usize;
@@ -387,10 +358,6 @@ fn capture_monitor_direct(
             *raw.add(offset + 2) = blue;
             offset += 4;
         }
-        crate::diag!(
-            "[timing] BGRA->RGBA swap {}ms",
-            swap_t0.elapsed().as_secs_f64() * 1000.0
-        );
 
         Ok(buffer)
     }
