@@ -259,6 +259,8 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
   // True while the pointer hovers a committed label, so the cursor can switch
   // from the caret to the move (grab) cursor.
   const [hoverText, setHoverText] = useState(false);
+  // TEMP diagnostic: capture real geometry on the Windows machine.
+  const [diag, setDiag] = useState("");
   // Index of the shape the eraser would delete, or -1 when nothing is targeted.
   const eraserHoverRef = useRef(-1);
   // Offscreen context used only for measureText; created lazily.
@@ -552,6 +554,29 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
     markActivity();
     const point = toCanvasPoint(event);
     moveEraserCursor(event.clientX, event.clientY);
+
+    // TEMP: collect geometry so the Windows offset can be diagnosed.
+    {
+      const canvas = canvasRef.current!;
+      const box = canvas.getBoundingClientRect();
+      const robust = {
+        x: ((event.clientX - box.left) / box.width) * canvas.width,
+        y: ((event.clientY - box.top) / box.height) * canvas.height,
+      };
+      setDiag(
+        [
+          `DPR=${window.devicePixelRatio}`,
+          `canvas=${canvas.width}x${canvas.height}`,
+          `box=${box.width.toFixed(2)}x${box.height.toFixed(2)}`,
+          `scaleRef=${scaleRef.current.toFixed(4)}`,
+          `logical=${logicalWidth}x${logicalHeight}`,
+          `client=${event.clientX.toFixed(1)},${event.clientY.toFixed(1)}`,
+          `pt=${point.x.toFixed(1)},${point.y.toFixed(1)}`,
+          `robust=${robust.x.toFixed(1)},${robust.y.toFixed(1)}`,
+          `hover=${eraserHoverRef.current}`,
+        ].join("\n"),
+      );
+    }
 
     // Eraser: highlight the topmost shape under the cursor so the user knows
     // exactly which annotation a press will delete.
@@ -895,6 +920,26 @@ const InlineAnnotator = forwardRef<InlineAnnotatorHandle, InlineAnnotatorProps>(
 
   return (
     <div className="inline-annotator">
+      {diag && (
+        <pre
+          style={{
+            position: "fixed",
+            right: 8,
+            top: 60,
+            zIndex: 9999,
+            margin: 0,
+            padding: 8,
+            background: "rgba(0,0,0,0.85)",
+            color: "#34d399",
+            font: "11px/1.5 monospace",
+            whiteSpace: "pre",
+            pointerEvents: "none",
+            borderRadius: 6,
+          }}
+        >
+          {diag}
+        </pre>
+      )}
       <div
         className="inline-stage"
         style={{ width: logicalWidth, height: logicalHeight }}
