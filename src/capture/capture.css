@@ -838,3 +838,12 @@ html.os-windows .capture-root {
   background: #0f172a;
 }
 
+/* Pin overlays must stay transparent to show the desktop through them;
+   the opaque slate backing above is capture-surface only. */
+html.os-windows.pin-window,
+html.os-windows.pin-window body,
+html.os-windows.pin-window #root,
+html.os-windows.pin-window .pin-root {
+  background: transparent;
+}
+
