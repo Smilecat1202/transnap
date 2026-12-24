@@ -233,6 +233,9 @@ export default function SettingsPage() {
   const [presets, setPresets] = useState<AiPreset[]>([]);
   const [modelOptions, setModelOptions] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
+  // Two-step clear: the first click arms "confirm", a second click within the
+  // window really clears; it auto-cancels so a stray click can't wipe history.
+  const [confirmClear, setConfirmClear] = useState(false);
   // Persistent inline error for the connection test (toasts alone disappear).
   const [connectionError, setConnectionError] = useState("");
   const [editing, setEditing] = useState(false);
@@ -241,6 +244,8 @@ export default function SettingsPage() {
     settings: AppSettings;
     apiKey: string;
   } | null>(null);
+  // Auto-cancels an armed clear confirmation after a short window.
+  const clearTimerRef = useRef(0);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [customModel, setCustomModel] = useState("");
   // Keyboard highlight inside the model listbox (-1 = nothing highlighted).
@@ -745,7 +750,31 @@ export default function SettingsPage() {
       .catch((error) => toast.error(`移除失败：${String(error)}`));
   };
 
+  // Disarm the confirmation and drop its auto-cancel timer.
+  const cancelClearConfirm = useCallback(() => {
+    if (clearTimerRef.current) {
+      window.clearTimeout(clearTimerRef.current);
+      clearTimerRef.current = 0;
+    }
+    setConfirmClear(false);
+  }, []);
+
+  // First click arms; the second click within the window really clears. A stray
+  // click harmlessly times out instead of wiping history.
+  const handleClearClick = () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      clearTimerRef.current = window.setTimeout(() => {
+        setConfirmClear(false);
+        clearTimerRef.current = 0;
+      }, 3000);
+      return;
+    }
+    clearHistory();
+  };
+
   const clearHistory = () => {
+    cancelClearConfirm();
     invoke<number>("clear_unpinned")
       .then((count) => {
         toast.success(`已清空 ${count} 条，收藏已保留`);
@@ -753,6 +782,13 @@ export default function SettingsPage() {
       })
       .catch((error) => toast.error(`清空失败：${String(error)}`));
   };
+
+  // Leaving the shelf tab disarms any pending clear confirmation.
+  useEffect(() => {
+    if (tab !== "clipboard") {
+      cancelClearConfirm();
+    }
+  }, [tab, cancelClearConfirm]);
 
   // One entry point for all three edge sliders. Each slider sends the full
   // triple (merging its new value with the current settings), so the native
@@ -1307,10 +1343,10 @@ export default function SettingsPage() {
                   </p>
                   <button
                     type="button"
-                    className="danger-btn"
-                    onClick={clearHistory}
+                    className={`danger-btn ${confirmClear ? "is-armed" : ""}`}
+                    onClick={handleClearClick}
                   >
-                    清空未收藏内容
+                    {confirmClear ? "再次点击确认清空" : "清空未收藏内容"}
                   </button>
                 </section>
               </div>

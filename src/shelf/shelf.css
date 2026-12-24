@@ -96,6 +96,15 @@
   color: #dc2626;
 }
 
+/* Armed confirmation: a persistent red treatment makes the destructive second
+   click obvious instead of looking like the same neutral button. */
+.shelf-clear.is-armed,
+.shelf-clear.is-armed:hover {
+  background: rgba(220, 38, 38, 0.16);
+  border-color: #dc2626;
+  color: #dc2626;
+}
+
 /* Search entry: sits beside the recent/favorite segmented control and shares
    its height and surface treatment. */
 /* Right-side slot holding either the search button or the expanding input

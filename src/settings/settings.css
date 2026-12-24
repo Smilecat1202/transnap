@@ -762,6 +762,14 @@ textarea:focus-visible,
   background: color-mix(in srgb, var(--tn-danger) 20%, transparent);
 }
 
+/* Armed confirmation: solid red makes the destructive second click obvious. */
+.danger-btn.is-armed,
+.danger-btn.is-armed:hover {
+  background: var(--tn-danger);
+  border-color: var(--tn-danger);
+  color: #fff;
+}
+
 /* AI provider form */
 
 .provider-grid {

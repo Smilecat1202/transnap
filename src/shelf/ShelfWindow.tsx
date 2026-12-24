@@ -244,6 +244,9 @@ export default function ShelfWindow() {
   const [searchResults, setSearchResults] = useState<HistoryItem[]>([]);
   // How many cards are currently mounted; grows as the user scrolls.
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  // Two-step clear: the first click arms "confirm", a second click within the
+  // window really clears; it auto-cancels so a stray click can't wipe the shelf.
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -257,6 +260,8 @@ export default function ShelfWindow() {
   // Mirror of focusId readable inside the polling closure without re-running
   // the effect; used to keep the active card "sticky" across pointer jitter.
   const focusIdRef = useRef<string | null>(null);
+  // Auto-cancels an armed clear confirmation after a short window.
+  const clearTimerRef = useRef(0);
 
   useEffect(() => {
     focusIdRef.current = focusId;
@@ -567,8 +572,32 @@ export default function ShelfWindow() {
     }
   };
 
+  // Disarm the confirmation and drop its auto-cancel timer.
+  const cancelClearConfirm = useCallback(() => {
+    if (clearTimerRef.current) {
+      window.clearTimeout(clearTimerRef.current);
+      clearTimerRef.current = 0;
+    }
+    setConfirmClear(false);
+  }, []);
+
+  // First click arms the confirmation; the second click within the window
+  // really clears. A stray click harmlessly times out instead of wiping data.
+  const handleClearClick = () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      clearTimerRef.current = window.setTimeout(() => {
+        setConfirmClear(false);
+        clearTimerRef.current = 0;
+      }, 3000);
+      return;
+    }
+    void clearShelf();
+  };
+
   // Clear every non-pinned item in place; favorites are kept by the backend.
   const clearShelf = async () => {
+    cancelClearConfirm();
     try {
       const count = await invoke<number>("clear_unpinned");
       toast.success(`已清空 ${count} 条，收藏已保留`);
@@ -577,6 +606,14 @@ export default function ShelfWindow() {
       toast.error(`清空失败：${String(error)}`);
     }
   };
+
+  // Any navigation that hides the button (panel close, tab switch, search)
+  // also disarms the confirmation so a later click can't fire a stale arm.
+  useEffect(() => {
+    if (!open || filter !== "recent" || searching) {
+      cancelClearConfirm();
+    }
+  }, [open, filter, searching, cancelClearConfirm]);
 
   const togglePin = async (
     event: React.MouseEvent,
@@ -659,11 +696,11 @@ export default function ShelfWindow() {
             items.some((it) => !it.pinned) && (
               <button
                 type="button"
-                className="shelf-clear"
-                onClick={clearShelf}
-                title="清空（保留收藏）"
+                className={`shelf-clear ${confirmClear ? "is-armed" : ""}`}
+                onClick={handleClearClick}
+                title={confirmClear ? "再次点击确认清空（收藏保留）" : "清空（保留收藏）"}
               >
-                清空
+                {confirmClear ? "确认清空" : "清空"}
               </button>
             )}
           <div className={`shelf-search-slot ${searching ? "is-searching" : ""}`}>
