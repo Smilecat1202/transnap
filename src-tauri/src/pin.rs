@@ -221,7 +221,7 @@ pub async fn pin_capture(
     // The window reserves a TOOLBAR_H strip above the image, so its top is
     // shifted up by that height; the image area then covers the exact selection.
     let win_y = y - crate::PIN_TOOLBAR_H;
-    let pin_build = WebviewWindowBuilder::new(
+    let builder = WebviewWindowBuilder::new(
         &app,
         id.as_str(),
         WebviewUrl::App(format!("index.html#/pin?id={id}").into()),
@@ -233,8 +233,15 @@ pub async fn pin_capture(
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(true)
-    .shadow(false)
-    .build();
+    .shadow(false);
+
+    // The default DWM blur-behind transparency does not composite WebView2
+    // reliably here (the window renders opaque black). WS_EX_NOREDIRECTIONBITMAP
+    // drives DirectComposition, the supported path for a transparent WebView2.
+    #[cfg(target_os = "windows")]
+    let builder = builder.no_redirection_bitmap(true);
+
+    let pin_build = builder.build();
 
     if let Err(error) = pin_build {
         return Err(error.to_string());
@@ -397,7 +404,7 @@ pub fn restore_pins(app: &AppHandle) {
         };
         store.insert(&record.id, png);
 
-        let built = WebviewWindowBuilder::new(
+        let restore_builder = WebviewWindowBuilder::new(
             app,
             record.id.as_str(),
             WebviewUrl::App(format!("index.html#/pin?id={}", record.id).into()),
@@ -409,8 +416,12 @@ pub fn restore_pins(app: &AppHandle) {
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(true)
-        .shadow(false)
-        .build();
+        .shadow(false);
+
+        #[cfg(target_os = "windows")]
+        let restore_builder = restore_builder.no_redirection_bitmap(true);
+
+        let built = restore_builder.build();
 
         match built {
             Ok(window) => {
