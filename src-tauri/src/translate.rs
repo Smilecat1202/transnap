@@ -1,7 +1,17 @@
+use std::time::Duration;
+
 use serde_json::Value;
 
 use crate::config::AppSettings;
 use crate::ocr::OcrBlock;
+
+/// Total attempts (initial + retries) when the model returns malformed JSON.
+const MAX_PARSE_ATTEMPTS: u32 = 3;
+/// Generous output ceiling so the translated JSON array is not silently cut off
+/// by the provider's default limit, which would leave an unparseable array.
+const MAX_OUTPUT_TOKENS: u32 = 4096;
+/// Backoff before each application-layer parse retry, in milliseconds.
+const PARSE_RETRY_BASE_MS: u64 = 400;
 
 /// Translate every OCR text block through an OpenAI-compatible chat
 /// completions endpoint. The returned vector always matches the input block
@@ -48,39 +58,50 @@ pub async fn translate_blocks(
         .map(|(id, block)| serde_json::json!({ "id": id, "text": block.text }))
         .collect();
 
-    let body = serde_json::json!({
-        "model": settings.provider.model,
-        "temperature": settings.translation_temperature,
-        "messages": [
-            { "role": "system", "content": system_prompt },
-            { "role": "user", "content": Value::Array(payload_items).to_string() },
-        ],
-    });
-
     let url = crate::http_util::join_endpoint(&settings.provider.base_url, "chat/completions")?;
     let api_key = settings.provider.api_key.clone();
+    let user_content = Value::Array(payload_items).to_string();
 
-    // Retry transient gateway/network failures and normalize the final error.
-    let response = crate::http_util::send_with_retry(|| {
-        let mut request = client.post(url.clone());
-        if !api_key.is_empty() {
-            request = request.bearer_auth(&api_key);
+    // Application-layer retry: network/gateway failures are already retried
+    // inside send_with_retry, but a 200 response can still carry malformed
+    // JSON (truncated output or stray prose). Re-issue with a stricter
+    // "JSON only" instruction instead of turning that into a hard failure.
+    let mut parsed_items: Option<Vec<Value>> = None;
+    let mut last_error = String::new();
+    for attempt in 0..MAX_PARSE_ATTEMPTS {
+        let strict_note = if attempt == 0 {
+            String::new()
+        } else {
+            " Your previous reply was not valid JSON. Return only one compact, complete JSON array; no prose, no markdown fence, no trailing comments.".to_string()
+        };
+        let body = serde_json::json!({
+            "model": settings.provider.model,
+            "temperature": settings.translation_temperature,
+            "max_tokens": MAX_OUTPUT_TOKENS,
+            "messages": [
+                { "role": "system", "content": format!("{system_prompt}{strict_note}") },
+                { "role": "user", "content": user_content },
+            ],
+        });
+
+        match request_translation_array(client, &url, &api_key, &body).await {
+            Ok(items) => {
+                parsed_items = Some(items);
+                break;
+            }
+            Err(error) => {
+                last_error = error;
+                if attempt + 1 < MAX_PARSE_ATTEMPTS {
+                    tokio::time::sleep(Duration::from_millis(
+                        PARSE_RETRY_BASE_MS * (attempt as u64 + 1),
+                    ))
+                    .await;
+                }
+            }
         }
-        request.json(&body)
-    })
-    .await?;
+    }
 
-    let parsed: Value = response
-        .json()
-        .await
-        .map_err(|error| format!("invalid response JSON: {error}"))?;
-
-    let content = parsed
-        .pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .ok_or("response missing choices[0].message.content")?;
-
-    let translations = parse_translation_array(content)?;
+    let translations = parsed_items.ok_or(last_error)?;
 
     // Map results back by id, defaulting to source text when an id is absent.
     let mut result: Vec<String> = blocks.iter().map(|block| block.text.clone()).collect();
@@ -97,6 +118,37 @@ pub async fn translate_blocks(
     }
 
     Ok(result)
+}
+
+/// One send-and-parse attempt for the block translation path. Network retries
+/// happen inside send_with_retry; this returns the parsed id-keyed items or an
+/// error when the response body or its embedded JSON array cannot be parsed.
+async fn request_translation_array(
+    client: &reqwest::Client,
+    url: &reqwest::Url,
+    api_key: &str,
+    body: &Value,
+) -> Result<Vec<Value>, String> {
+    let response = crate::http_util::send_with_retry(|| {
+        let mut request = client.post(url.clone());
+        if !api_key.is_empty() {
+            request = request.bearer_auth(api_key);
+        }
+        request.json(body)
+    })
+    .await?;
+
+    let parsed: Value = response
+        .json()
+        .await
+        .map_err(|error| format!("invalid response JSON: {error}"))?;
+
+    let content = parsed
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+        .ok_or("response missing choices[0].message.content")?;
+
+    parse_translation_array(content)
 }
 
 /// Translate a single plain-text segment, used by hotkey selection and the
@@ -187,12 +239,72 @@ fn parse_translation_array(content: &str) -> Result<Vec<Value>, String> {
         }
     }
 
-    // Last resort: locate the outermost [...] span and parse it.
+    // Last resort: locate the outermost [...] span and parse it. A closing
+    // bracket may be missing entirely when output was truncated.
     let start = trimmed.find('[').ok_or("no JSON array in response")?;
-    let end = trimmed.rfind(']').ok_or("unterminated JSON array")?;
-    match serde_json::from_str::<Value>(&trimmed[start..=end]) {
-        Ok(Value::Array(items)) => Ok(items),
-        _ => Err("could not parse translated JSON array".to_string()),
+    let span = match trimmed.rfind(']') {
+        Some(end) => &trimmed[start..=end],
+        None => &trimmed[start..],
+    };
+    if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(span) {
+        return Ok(items);
+    }
+    // Salvage every complete object and drop a partial trailing object; the
+    // ids it never reached keep their source text via the fallback mapping.
+    repair_truncated_array(span)
+        .ok_or_else(|| "could not parse translated JSON array".to_string())
+}
+
+/// Recover complete objects from a possibly truncated array. A length-cut
+/// response often ends mid-object; a quote-aware scan keeps only well-formed
+/// top-level objects so string contents can never confuse the brace depth.
+fn repair_truncated_array(span: &str) -> Option<Vec<Value>> {
+    let bytes = span.as_bytes();
+    let mut objects: Vec<&str> = Vec::new();
+    let mut depth: i32 = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut obj_start: Option<usize> = None;
+
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' => {
+                if depth == 0 {
+                    obj_start = Some(idx);
+                }
+                depth += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(start) = obj_start {
+                        objects.push(&span[start..=idx]);
+                    }
+                    obj_start = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if objects.is_empty() {
+        return None;
+    }
+    let joined = format!("[{}]", objects.join(","));
+    match serde_json::from_str::<Value>(&joined) {
+        Ok(Value::Array(items)) => Some(items),
+        _ => None,
     }
 }
 
@@ -286,6 +398,25 @@ mod tests {
     #[test]
     fn errors_without_array() {
         assert!(parse_translation_array("no json here").is_err());
+    }
+
+    #[test]
+    fn salvages_complete_objects_from_truncated_array() {
+        // Output cut mid-object: the first object is complete, the second is a
+        // partial fragment with no closing bracket or object brace.
+        let content = "[{\"id\":0,\"text\":\"first\"},{\"id\":1,\"text\":\"seco";
+        let items = parse_translation_array(content).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], 0);
+        assert_eq!(items[0]["text"], "first");
+    }
+
+    #[test]
+    fn repair_ignores_braces_inside_strings() {
+        let content = "[{\"id\":0,\"text\":\"a } b { c\"},{\"id\":1,\"text\":\"x\"}]";
+        let items = parse_translation_array(content).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["text"], "a } b { c");
     }
 
     #[test]
