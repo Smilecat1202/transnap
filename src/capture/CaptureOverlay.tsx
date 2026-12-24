@@ -1159,19 +1159,32 @@ export default function CaptureOverlay() {
         );
       });
       setPngReady(true);
-      try {
-        const fullPng = await composeFullFrame(png);
-        if (fullPng) {
-          await invoke("update_native_frame", {
-            label: getCurrentWebviewWindow().label,
-            png: fullPng,
-          });
+      // The native frame view (macOS) is updated through a dedicated command.
+      // The web-canvas path (Windows) blits the merged pixel buffer straight
+      // into the on-screen canvas so annotations stay visible after the
+      // annotator unmounts, and no macOS-only command is invoked.
+      if (meta?.nativeFrame) {
+        try {
+          const fullPng = await composeFullFrame(png);
+          if (fullPng) {
+            await invoke("update_native_frame", {
+              label: getCurrentWebviewWindow().label,
+              png: fullPng,
+            });
+          }
+        } catch (error) {
+          toast.error(`更新画面失败：${String(error)}`);
         }
-      } catch (error) {
-        toast.error(`更新画面失败：${String(error)}`);
+      } else {
+        const canvas = bgCanvasRef.current;
+        const context = canvas?.getContext("2d");
+        if (canvas && context && frameData.current) {
+          context.clearRect(0, 0, canvas.width, canvas.height);
+          context.putImageData(frameData.current, 0, 0);
+        }
       }
     },
-    [composeFullFrame, mergePngIntoFrame],
+    [composeFullFrame, mergePngIntoFrame, meta],
   );
 
   // Leave the annotator for another phase without a visible flicker: the
