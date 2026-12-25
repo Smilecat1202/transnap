@@ -196,6 +196,12 @@ export default function CaptureOverlay() {
   const [translateError, setTranslateError] = useState("");
   const [translateCopied, setTranslateCopied] = useState(false);
   const [translateStage, setTranslateStage] = useState("");
+  // Languages offered in the translate panel's target-language selector.
+  const [targetLanguages, setTargetLanguages] = useState<[string, string][]>(
+    [],
+  );
+  // Current target language; mirrors settingsRef so the selector can render.
+  const [targetLanguage, setTargetLanguage] = useState("");
   // AI explain: each turn pairs the user's question with the streamed answer;
   // the session id lets follow-ups reuse the image and prior conversation.
   const [explainTurns, setExplainTurns] = useState<
@@ -371,9 +377,15 @@ export default function CaptureOverlay() {
       .then((loaded) => {
         if (cancelled) return;
         settingsRef.current = loaded;
+        setTargetLanguage(loaded.targetLanguage);
         if (loaded.rememberAnnotationTool) {
           setAnnotateTool(loaded.lastAnnotationTool as Tool);
         }
+      })
+      .catch(() => undefined);
+    invoke<[string, string][]>("target_languages")
+      .then((languages) => {
+        if (!cancelled) setTargetLanguages(languages);
       })
       .catch(() => undefined);
     return () => {
@@ -1991,6 +2003,22 @@ export default function CaptureOverlay() {
     }
   }, []);
 
+  // Switch the target language from inside the translate panel: persist the
+  // choice so it stays in sync with the settings page, then re-run the whole
+  // OCR + translation pipeline against the same selection.
+  const handleChangeTargetLanguage = useCallback(
+    async (language: string) => {
+      const current = settingsRef.current;
+      if (!current || current.targetLanguage === language) return;
+      const updated = { ...current, targetLanguage: language };
+      settingsRef.current = updated;
+      setTargetLanguage(language);
+      invoke("save_settings", { settings: updated }).catch(() => undefined);
+      await handleTranslate();
+    },
+    [handleTranslate],
+  );
+
   // Send one explain request. The first call (no session yet) carries the PNG
   // so the model sees the screenshot; follow-ups pass only the session id and
   // reuse the image/history stored in the backend.
@@ -2658,6 +2686,22 @@ export default function CaptureOverlay() {
               >
                 <IconClose />
               </button>
+            </div>
+            <div className="translate-lang-row">
+              <label htmlFor="translate-target">目标语言</label>
+              <select
+                id="translate-target"
+                value={targetLanguage}
+                onChange={(event) =>
+                  void handleChangeTargetLanguage(event.target.value)
+                }
+              >
+                {targetLanguages.map(([code, name]) => (
+                  <option key={code} value={code}>
+                    {name}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="translate-list">
               {translatePairs.map((pair, index) => (

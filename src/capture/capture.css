@@ -574,6 +574,37 @@ body {
   width: 460px;
 }
 
+.translate-lang-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.translate-lang-row label {
+  flex: 0 0 auto;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.translate-lang-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 13px;
+  color: #1e293b;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #ffffff;
+  outline: none;
+  cursor: pointer;
+}
+
+.translate-lang-row select:focus {
+  border-color: #3b6cf6;
+  box-shadow: 0 0 0 3px rgba(59, 108, 246, 0.15);
+}
+
 .translate-list {
   max-height: 320px;
   overflow-y: auto;
@@ -886,6 +917,21 @@ body {
 
 :root[data-theme="dark"] .translate-target {
   color: #e8ebf2;
+}
+
+:root[data-theme="dark"] .translate-lang-row label {
+  color: #9aa3b2;
+}
+
+:root[data-theme="dark"] .translate-lang-row select {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #e8ebf2;
+}
+
+:root[data-theme="dark"] .translate-lang-row select:focus {
+  border-color: #6b8dff;
+  box-shadow: 0 0 0 3px rgba(107, 141, 255, 0.18);
 }
 
 :root[data-theme="dark"] .qr-result-item {
