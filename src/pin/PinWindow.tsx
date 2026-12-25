@@ -768,10 +768,19 @@ export default function PinWindow() {
     void persistCurrent();
   }, [persistCurrent, repaintAnnotations]);
 
-  // In-content pan: press and drag the image to move it inside the viewport.
+  // Press and drag on the image. When the whole image fits the viewport there is
+  // nothing to pan, so the drag moves the window itself (classic feel); once the
+  // image is zoomed past the viewport, the same drag pans it inside instead.
   const beginPan = useCallback(
     (event: ReactPointerEvent) => {
       if (event.button !== 0 || annotatingRef.current) return;
+      const visual = getVisualSize();
+      const fitsViewport =
+        visual.w <= stageSize.width && visual.h <= stageSize.height;
+      if (fitsViewport) {
+        void getCurrentWindow().startDragging();
+        return;
+      }
       panGesture.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
@@ -780,7 +789,7 @@ export default function PinWindow() {
       };
       event.currentTarget.setPointerCapture?.(event.pointerId);
     },
-    [],
+    [stageSize],
   );
 
   const onPanMove = useCallback(
