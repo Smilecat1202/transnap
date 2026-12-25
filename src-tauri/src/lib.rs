@@ -1321,8 +1321,15 @@ async fn translate_capture(app: AppHandle, png: Vec<u8>) -> Result<TranslationRe
     };
 
     emit_progress("ocr", 10);
-    let blocks = ocr::recognize_text_png(&png)?;
+    let blocks = match ocr::recognize_text_png(&png) {
+        Ok(blocks) => blocks,
+        Err(error) => {
+            eprintln!("[translate] OCR stage failed: {}", error);
+            return Err(error);
+        }
+    };
     if blocks.is_empty() {
+        eprintln!("[translate] OCR returned no blocks");
         return Err("no text recognized in the selected region".to_string());
     }
 
@@ -1333,7 +1340,13 @@ async fn translate_capture(app: AppHandle, png: Vec<u8>) -> Result<TranslationRe
         .map_err(|error| error.to_string())?;
 
     emit_progress("translating", 45);
-    let translations = translate::translate_blocks(&client, &blocks, &settings).await?;
+    let translations = match translate::translate_blocks(&client, &blocks, &settings).await {
+        Ok(translations) => translations,
+        Err(error) => {
+            eprintln!("[translate] AI stage failed: {}", error);
+            return Err(error);
+        }
+    };
 
     emit_progress("done", 100);
     Ok(TranslationResponse {

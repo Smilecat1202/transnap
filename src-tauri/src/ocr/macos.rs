@@ -39,11 +39,31 @@ pub fn recognize_text_png(png: &[u8]) -> Result<Vec<OcrBlock>, String> {
             // clears without forcing the user to restart the app.
             std::thread::sleep(Duration::from_millis(150 * attempt as u64));
         }
+        eprintln!(
+            "[ocr] attempt {}/{} bytes={}",
+            attempt + 1,
+            MAX_ATTEMPTS,
+            png.len()
+        );
         match autoreleasepool(|_pool| recognize_once(png)) {
-            Ok(blocks) => return Ok(blocks),
-            Err(error) => last_error = error,
+            Ok(blocks) => {
+                eprintln!(
+                    "[ocr] OK on attempt {} blocks={}",
+                    attempt + 1,
+                    blocks.len()
+                );
+                return Ok(blocks);
+            }
+            Err(error) => {
+                eprintln!("[ocr] attempt {} failed: {}", attempt + 1, error);
+                last_error = error;
+            }
         }
     }
+    eprintln!(
+        "[ocr] giving up after {} attempts: {}",
+        MAX_ATTEMPTS, last_error
+    );
     Err(last_error)
 }
 
