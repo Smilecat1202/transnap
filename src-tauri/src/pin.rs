@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const PINS_DIR: &str = "pins";
 const PINS_FILE: &str = "pins.json";
@@ -227,6 +227,9 @@ pub async fn pin_capture(
         WebviewUrl::App(format!("index.html#/pin?id={id}").into()),
     )
     .position(x, win_y)
+    // The image window keeps a free size: it can be stretched or resized like
+    // any window and large images are never clipped. The toolbar lives in a
+    // separate fixed-width window, so it does not constrain this window.
     .inner_size(base_width, base_height)
     .decorations(false)
     .transparent(true)
@@ -244,6 +247,30 @@ pub async fn pin_capture(
     let pin_build = builder.build();
 
     if let Err(error) = pin_build {
+        return Err(error.to_string());
+    }
+
+    // Independent toolbar window: fixed width, non-resizable. It is positioned
+    // and shown/hidden by the poller as the image window moves and pointer hovers.
+    let bar_id = crate::pin_bar_label(&id);
+    let bar_builder = WebviewWindowBuilder::new(
+        &app,
+        bar_id.as_str(),
+        WebviewUrl::App(format!("index.html#/pinbar?id={id}").into()),
+    )
+    .position(x, win_y)
+    .inner_size(crate::PIN_BAR_W, crate::PIN_TOOLBAR_H)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false);
+
+    #[cfg(target_os = "windows")]
+    let bar_builder = bar_builder.no_redirection_bitmap(true);
+
+    if let Err(error) = bar_builder.build() {
         return Err(error.to_string());
     }
 
@@ -270,12 +297,15 @@ pub async fn pin_capture(
         },
     )?;
 
-    // While pins are globally hidden, a freshly created pin must stay hidden too
-    // so the visibility flag stays consistent with the actual windows.
-    if !app.state::<PinStore>().are_pins_visible()
-        && let Some(window) = app.get_webview_window(id.as_str())
-    {
-        let _ = window.hide();
+    // While pins are globally hidden, a freshly created pin (and its toolbar)
+    // must stay hidden too so the visibility flag stays consistent.
+    if !app.state::<PinStore>().are_pins_visible() {
+        if let Some(window) = app.get_webview_window(id.as_str()) {
+            let _ = window.hide();
+        }
+        if let Some(bar) = app.get_webview_window(&crate::pin_bar_label(&id)) {
+            let _ = bar.hide();
+        }
     }
 
     // Start the shared poller that drives toolbar visibility and click-through.
@@ -351,7 +381,7 @@ pub fn update_pin_state(
     upsert_persisted(
         &app,
         PersistedPin {
-            id,
+            id: id.clone(),
             x: position.x,
             y: position.y,
             width,
@@ -366,7 +396,23 @@ pub fn update_pin_state(
             pre_thumb_zoom,
             annotations,
         },
-    )
+    )?;
+
+    // Mirror the appearance to the toolbar window so its zoom label and active
+    // highlights stay in sync with the image window.
+    let bar_label = crate::pin_bar_label(&id);
+    let _ = app.emit_to(
+        bar_label,
+        "pin-bar-state",
+        serde_json::json!({
+            "zoom": zoom,
+            "clickThrough": click_through,
+            "flipH": flip_h,
+            "flipV": flip_v,
+            "thumbnail": thumbnail,
+        }),
+    );
+    Ok(())
 }
 
 /// Return the persisted appearance of a pin so a rebuilt window can restore its
@@ -410,6 +456,7 @@ pub fn restore_pins(app: &AppHandle) {
             WebviewUrl::App(format!("index.html#/pin?id={}", record.id).into()),
         )
         .position(record.x, record.y)
+        // Free image window size; the toolbar is a separate fixed-width window.
         .inner_size(record.width, record.height)
         .decorations(false)
         .transparent(true)
@@ -437,6 +484,29 @@ pub fn restore_pins(app: &AppHandle) {
             }
             Err(error) => eprintln!("[transnap] failed to restore pin {}: {error}", record.id),
         }
+
+        // Rebuild the paired fixed-width toolbar window.
+        let bar_id = crate::pin_bar_label(&record.id);
+        let bar_builder = WebviewWindowBuilder::new(
+            app,
+            bar_id.as_str(),
+            WebviewUrl::App(format!("index.html#/pinbar?id={}", record.id).into()),
+        )
+        .position(record.x, record.y)
+        .inner_size(crate::PIN_BAR_W, crate::PIN_TOOLBAR_H)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false);
+
+        #[cfg(target_os = "windows")]
+        let bar_builder = bar_builder.no_redirection_bitmap(true);
+
+        if let Err(error) = bar_builder.build() {
+            eprintln!("[transnap] failed to restore pin bar {}: {error}", record.id);
+        }
     }
 
     store.ensure_next_id_at_least(highest);
@@ -445,15 +515,36 @@ pub fn restore_pins(app: &AppHandle) {
     crate::ensure_pin_poller(app);
 }
 
-/// Close a pin window, drop its in-memory image, and delete its persisted data.
+/// Close a pin window and its toolbar, drop the in-memory image, and delete
+/// the persisted data.
 #[tauri::command]
 pub fn close_pin(app: AppHandle, id: String) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(id.as_str()) {
         let _ = window.close();
     }
+    if let Some(bar) = app.get_webview_window(&crate::pin_bar_label(&id)) {
+        let _ = bar.close();
+    }
     app.state::<PinStore>().remove(&id);
     delete_persisted(&app, &id)?;
     Ok(())
+}
+
+/// Forward a toolbar button press to the paired image window. The toolbar runs
+/// in its own window and holds no pin state itself; the image window performs
+/// the actual transform and persists it.
+#[tauri::command]
+pub fn pin_action(app: AppHandle, id: String, action: String) -> Result<(), String> {
+    app.emit_to(id.as_str(), "pin-action", action)
+        .map_err(|error| error.to_string())
+}
+
+/// Forward a notification from the image window to its toolbar (e.g. the result
+/// of a save), so the toolbar can show transient feedback without holding state.
+#[tauri::command]
+pub fn pin_bar_notify(app: AppHandle, id: String, event: String) -> Result<(), String> {
+    app.emit_to(crate::pin_bar_label(&id), "pin-bar-notify", event)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

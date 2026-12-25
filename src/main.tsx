@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import SettingsPage from "./settings/SettingsPage";
 import CaptureOverlay from "./capture/CaptureOverlay";
 import PinWindow from "./pin/PinWindow";
+import PinToolbar from "./pin/PinToolbar";
 import ShelfWindow from "./shelf/ShelfWindow";
 import EdgeWindow from "./edge/EdgeWindow";
 import ToolWindow from "./tools/ToolWindow";
@@ -20,7 +21,9 @@ if (navigator.userAgent.includes("Windows")) {
 
 const hash = window.location.hash;
 const isCaptureWindow = hash.startsWith("#/capture");
-const isPinWindow = hash.startsWith("#/pin");
+// Check pinbar before the generic pin route: "#/pinbar" also starts with "#/pin".
+const isPinBarWindow = hash.startsWith("#/pinbar");
+const isPinWindow = hash.startsWith("#/pin?");
 const isShelfWindow = hash.startsWith("#/shelf");
 const isEdgeWindow = hash.startsWith("#/edge");
 const isToolWindow = hash.startsWith("#/tool/");
@@ -28,7 +31,7 @@ const isSelectionWindow = hash.startsWith("#/selection");
 
 // Pin windows are transparent overlays; tag them so the opaque Windows
 // surface background (meant for solid settings/shelf windows) does not apply.
-if (isPinWindow) {
+if (isPinWindow || isPinBarWindow) {
   document.documentElement.classList.add("pin-window");
 }
 
@@ -54,6 +57,8 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <EdgeWindow />
     ) : isShelfWindow ? (
       <ShelfWindow />
+    ) : isPinBarWindow ? (
+      <PinToolbar />
     ) : isPinWindow ? (
       <PinWindow />
     ) : isCaptureWindow ? (

@@ -7,7 +7,7 @@
 }
 
 /* Image stage: the area below the reserved toolbar strip. The image, frame and
-   annotation canvas live here so the toolbar never overlaps the image. */
+   annotation canvas live here; the toolbar is a separate window. */
 .pin-stage {
   position: absolute;
   top: 44px;
@@ -38,15 +38,16 @@
   width: 100%;
   height: 100%;
   display: block;
+  /* fill lets the user freely stretch the image by dragging a window edge. */
   object-fit: fill;
   user-select: none;
   -webkit-user-drag: none;
   cursor: move;
 }
 
-/* At 90°/270° the unrotated image swaps axes; the rotate() transform then
-   makes it fill the (already swapped) stage exactly. The stage height is
-   100vh minus the 44px toolbar strip. */
+/* At 90°/270 the unrotated image swaps axes; the rotate() transform then makes
+   it fill the (already swapped) stage exactly. The stage height is 100vh minus
+   the 44px toolbar strip. */
 .pin-image.swapped {
   width: calc(100vh - 44px);
   height: 100vw;
@@ -175,29 +176,26 @@
   border-radius: 8px;
 }
 
-/* Top toolbar strip. It occupies the reserved 44px band across the window and
-   never floats over the image, so its width is independent of the image. */
+/* Independent toolbar window root. The window itself is shown/hidden by the
+   backend poller, so the toolbar is always rendered at full opacity. */
+.pin-bar-root {
+  width: 100%;
+  height: 100vh;
+  display: flex;
+  background: transparent;
+}
+
 .pin-toolbar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  position: relative;
   z-index: 15;
   display: flex;
   align-items: center;
   gap: 2px;
+  width: 100%;
   height: 44px;
   padding: 0 10px;
   background: rgba(28, 28, 30, 0.85);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s ease;
   white-space: nowrap;
-}
-
-.pin-toolbar.visible {
-  opacity: 1;
-  pointer-events: auto;
 }
 
 .pin-toolbar button {
@@ -232,6 +230,11 @@
 
 .pin-toolbar button.active {
   background: #3b82f6;
+  color: #ffffff;
+}
+
+.pin-toolbar button.pin-save-failed {
+  background: #ef4444;
   color: #ffffff;
 }
 

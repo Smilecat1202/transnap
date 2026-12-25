@@ -239,6 +239,16 @@ static PIN_HOVER_STATE: std::sync::LazyLock<
 /// interactive even while the rest of the pin is click-through.
 pub(crate) const PIN_TOOLBAR_H: f64 = 44.0;
 
+/// Fixed width of the independent pin toolbar window in logical points. It must
+/// match `BAR_W` in PinToolbar.tsx and is wide enough for every toolbar button
+/// (including close) to fit regardless of the image window's width.
+pub(crate) const PIN_BAR_W: f64 = 560.0;
+
+/// Label of the toolbar window paired with a given image window.
+pub(crate) fn pin_bar_label(id: &str) -> String {
+    format!("{id}-bar")
+}
+
 /// Raw pointer to the local NSEvent monitor that catches Esc while the shelf
 /// is open, so the panel can close without being a key webview.
 #[cfg(target_os = "macos")]
@@ -778,13 +788,15 @@ fn update_pin_through_ignoring(app: &AppHandle) {
         ids.iter().cloned().collect()
     };
 
-    let pin_labels: Vec<String> = windows
+    // Only image windows are polled here; each paired toolbar window is handled
+    // alongside its image window.
+    let image_labels: Vec<String> = windows
         .keys()
-        .filter(|label| label.starts_with("pin-"))
+        .filter(|label| label.starts_with("pin-") && !label.ends_with("-bar"))
         .cloned()
         .collect();
 
-    if pin_labels.is_empty() {
+    if image_labels.is_empty() {
         PIN_HOVER_STATE.lock().unwrap().clear();
         stop_pin_poller();
         return;
@@ -792,7 +804,7 @@ fn update_pin_through_ignoring(app: &AppHandle) {
 
     let mut hover_state = PIN_HOVER_STATE.lock().unwrap();
 
-    for label in pin_labels {
+    for label in image_labels {
         let Some(window) = windows.get(&label) else {
             continue;
         };
@@ -801,27 +813,56 @@ fn update_pin_through_ignoring(app: &AppHandle) {
         };
         let is_through = through.contains(&label);
 
-        // While click-through, only the toolbar strip accepts events; otherwise
-        // the whole window stays interactive.
+        // While click-through, only the top strip accepts events; otherwise the
+        // whole window stays interactive.
         let ignore = if is_through { !in_toolbar } else { false };
         let _ = window.set_ignore_cursor_events(ignore);
 
-        // The toolbar shows whenever the pointer is anywhere over the window,
-        // including in click-through mode. It acts as a visible guide so the
-        // user can move up onto the strip (which stays interactive) without
-        // having to locate a hidden area; the image region still passes clicks.
-        let toolbar_visible = in_window;
+        // The paired toolbar window: fixed width, centered over the image
+        // window's top edge.
+        let bar_label = pin_bar_label(&label);
+        let Some(bar) = windows.get(&bar_label) else {
+            continue;
+        };
 
-        if hover_state.get(&label) != Some(&toolbar_visible) {
-            hover_state.insert(label.clone(), toolbar_visible);
-            // Target this window only: WebviewWindow::emit is actually broadcast
-            // to every webview, which would make all pin toolbars share one value.
-            let _ = window.emit_to(
-                EventTarget::webview_window(label.clone()),
-                "pin-toolbar-visible",
-                toolbar_visible,
-            );
+        // Follow the image window. Read logical geometry and only reposition when
+        // the target moved, avoiding needless work on every 100ms tick.
+        if let (Ok(pos), Ok(size), Ok(bar_pos)) =
+            (window.outer_position(), window.outer_size(), bar.outer_position())
+        {
+            let factor = window.scale_factor().unwrap_or(1.0);
+            let img_x = pos.x as f64 / factor;
+            let img_y = pos.y as f64 / factor;
+            let img_w = size.width as f64 / factor;
+            let target_x = (img_x + img_w / 2.0 - PIN_BAR_W / 2.0).round();
+            let target_y = img_y.round();
+            let cur_x = bar_pos.x as f64 / factor;
+            let cur_y = bar_pos.y as f64 / factor;
+            if (cur_x - target_x).abs() > 0.5 || (cur_y - target_y).abs() > 0.5 {
+                let _ = bar.set_position(tauri::LogicalPosition::new(target_x, target_y));
+            }
         }
+
+        // Show while the pointer is over the image window or the toolbar itself.
+        // Including the bar matters because a centered 560pt bar can extend past a
+        // narrow image window's sides; hovering those overhangs must not hide it.
+        let in_bar = pin_pointer_state(bar)
+            .map(|(inside, _)| inside)
+            .unwrap_or(false);
+        let bar_visible = in_window || in_bar;
+
+        // Sync against the window's real visibility, not just the cached state:
+        // the bar can be hidden out-of-band (e.g. a window rebuild on restart),
+        // which would otherwise leave the cache stuck and never re-show it.
+        let real_visible = bar.is_visible().unwrap_or(false);
+        if bar_visible != real_visible {
+            if bar_visible {
+                let _ = bar.show();
+            } else {
+                let _ = bar.hide();
+            }
+        }
+        hover_state.insert(label.clone(), bar_visible);
     }
 
     // Drop hover entries for pins that no longer exist.
@@ -2779,14 +2820,20 @@ pub fn run() {
                 let _ = window.hide();
             }
 
-            // Drop the in-memory image when a pin window is destroyed, even if
-            // it was not closed through the `close_pin` command.
+            // Drop the in-memory image when a pin image window is destroyed,
+            // even if it was not closed through the `close_pin` command, and
+            // close its paired toolbar window. The toolbar window itself
+            // (label ending in "-bar") owns no image.
             let label = window.label();
-            if label.starts_with("pin-")
-                && let tauri::WindowEvent::Destroyed = event
+            if let tauri::WindowEvent::Destroyed = event
+                && label.starts_with("pin-")
+                && !label.ends_with("-bar")
             {
                 let store = window.state::<pin::PinStore>();
                 store.remove(label);
+                if let Some(bar) = window.get_webview_window(&pin_bar_label(label)) {
+                    let _ = bar.close();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -2831,6 +2878,8 @@ pub fn run() {
             pin::toggle_pins,
             pin::update_pin_state,
             pin::get_pin_state,
+            pin::pin_action,
+            pin::pin_bar_notify,
             set_pin_click_through,
             store::add_image_item,
             store::add_text_item,
