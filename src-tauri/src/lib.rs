@@ -889,6 +889,11 @@ fn update_pin_through_ignoring(app: &AppHandle) {
                 let _ = bar.hide();
             }
         }
+        // While shown, keep the toolbar stacked just above its image window so
+        // their overlap stays clickable after the image window moves or raises.
+        if bar_visible {
+            raise_window_above(&bar, window);
+        }
         hover_state.insert(label.clone(), bar_visible);
     }
 
@@ -1621,6 +1626,59 @@ fn order_window(window: &tauri::WebviewWindow, visible: bool) {
         let _ = window.show();
     } else {
         let _ = window.hide();
+    }
+}
+
+/// Stack `above` (a pin toolbar) directly over `reference` (its image window).
+/// The transparent, always-on-top image window otherwise sits above the toolbar
+/// in the same level and swallows real clicks on their overlap; keeping the
+/// toolbar just above its own window makes every button reachable without
+/// raising it above other apps.
+fn raise_window_above(above: &tauri::WebviewWindow, reference: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(above_ptr) = above.ns_window() else {
+            return;
+        };
+        let Ok(ref_ptr) = reference.ns_window() else {
+            return;
+        };
+        let above_ns = above_ptr as *mut objc2_app_kit::NSWindow;
+        let ref_ns = ref_ptr as *mut objc2_app_kit::NSWindow;
+        unsafe {
+            if let (Some(above_win), Some(ref_win)) = (above_ns.as_ref(), ref_ns.as_ref()) {
+                above_win.orderWindow_relativeTo(
+                    objc2_app_kit::NSWindowOrderingMode::Above,
+                    ref_win.windowNumber(),
+                );
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        };
+
+        let Ok(raw_above) = above.hwnd() else {
+            return;
+        };
+        let Ok(raw_ref) = reference.hwnd() else {
+            return;
+        };
+        let _ = unsafe {
+            SetWindowPos(
+                HWND(raw_above.0),
+                Some(HWND(raw_ref.0)),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        };
     }
 }
 
