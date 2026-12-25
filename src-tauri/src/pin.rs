@@ -272,6 +272,96 @@ fn fit_initial_geometry(
     (win_left, win_top, img_w, img_h)
 }
 
+/// Move a new pin window away from existing pins when its centered spot would be
+/// covered by an always-on-top pin. The offset cascades down-right inside the
+/// same monitor (wrapping to the left edge at the right boundary) so every new
+/// pin is visible immediately. `win_w`/`win_h` describe the full window frame,
+/// including the toolbar strip.
+fn cascade_away_from_pins(
+    app: &AppHandle,
+    mut left: f64,
+    mut top: f64,
+    win_w: f64,
+    win_h: f64,
+) -> (f64, f64) {
+    // Existing image-window frames in logical points.
+    let mut frames: Vec<(f64, f64, f64, f64)> = Vec::new();
+    for (label, win) in app.webview_windows() {
+        if !label.starts_with("pin-") || label.ends_with("-bar") {
+            continue;
+        }
+        if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
+            let factor = win.scale_factor().unwrap_or(1.0);
+            frames.push((
+                pos.x as f64 / factor,
+                pos.y as f64 / factor,
+                size.width as f64 / factor,
+                size.height as f64 / factor,
+            ));
+        }
+    }
+
+    if frames.is_empty() {
+        return (left, top);
+    }
+
+    // Monitor that contains the initial window, falling back to the primary.
+    let monitor = app
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|mon| {
+            let factor = mon.scale_factor();
+            let mx = mon.position().x as f64 / factor;
+            let my = mon.position().y as f64 / factor;
+            let mw = mon.size().width as f64 / factor;
+            let mh = mon.size().height as f64 / factor;
+            left >= mx && left < mx + mw && top >= my && top < my + mh
+        })
+        .or_else(|| app.primary_monitor().ok().flatten());
+
+    let Some(mon) = monitor else {
+        return (left, top);
+    };
+    let factor = mon.scale_factor();
+    let screen_x = mon.position().x as f64 / factor;
+    let screen_y = mon.position().y as f64 / factor;
+    let screen_w = mon.size().width as f64 / factor;
+    let screen_h = mon.size().height as f64 / factor;
+    let min_x = screen_x + SCREEN_MARGIN;
+    let min_y = screen_y + SCREEN_MARGIN;
+    let max_x = screen_x + screen_w - SCREEN_MARGIN - win_w;
+    let max_y = screen_y + screen_h - SCREEN_MARGIN - win_h;
+
+    let intersects = |candidate_left: f64, candidate_top: f64| -> bool {
+        frames.iter().any(|(x, y, w, h)| {
+            candidate_left < x + w
+                && candidate_left + win_w > *x
+                && candidate_top < y + h
+                && candidate_top + win_h > *y
+        })
+    };
+
+    let step = 32.0;
+    let mut attempts = 0;
+    while intersects(left, top) && attempts < 12 {
+        // Wrap to the next row when the right edge is reached.
+        left = if left + step <= max_x {
+            left + step
+        } else {
+            min_x
+        };
+        top = if max_y >= min_y {
+            (top + step).min(max_y)
+        } else {
+            min_y
+        };
+        attempts += 1;
+    }
+
+    (left, top)
+}
+
 /// Create a borderless, always-on-top pin window for a captured PNG.
 /// Position and size are logical points on the primary monitor.
 #[tauri::command]
@@ -304,6 +394,16 @@ pub async fn pin_capture(
     // on-screen. The window remains resizable for later enlargement.
     let (win_left, win_top, base_width, base_height) =
         fit_initial_geometry(&app, x, y, base_width, base_height);
+
+    // If the centered frame would overlap an existing pin, cascade it to a clear
+    // spot so the new pin is never fully hidden behind an always-on-top window.
+    let (win_left, win_top) = cascade_away_from_pins(
+        &app,
+        win_left,
+        win_top,
+        base_width,
+        base_height + crate::PIN_TOOLBAR_H,
+    );
 
     let builder = WebviewWindowBuilder::new(
         &app,
