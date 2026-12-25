@@ -3,7 +3,6 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { LogicalSize } from "@tauri-apps/api/dpi";
 import {
   COLORS,
   normRect,
@@ -18,9 +17,8 @@ const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 4;
 const MIN_OPACITY = 0.15;
 const THUMB_ZOOM = 0.2;
-// Height of the toolbar strip living above the image (logical points). Must
-// match PIN_TOOLBAR_H in lib.rs; the window reserves this space so the toolbar
-// is never clipped by the image width.
+// Height of the top strip used to move the whole window (logical points). Must
+// match PIN_TOOLBAR_H in lib.rs; the image viewport sits below it.
 const TOOLBAR_H = 44;
 // Annotation stroke width in physical pixels (base image space).
 const ANNOT_LINE_WIDTH = 4;
@@ -67,6 +65,13 @@ export default function PinWindow() {
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [annotTool, setAnnotTool] = useState<AnnotTool>("pencil");
   const [annotColor, setAnnotColor] = useState(COLORS[5]);
+  // Image-content offset inside the viewport (logical points).
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  // Viewport (pin-stage) size, kept in sync with the window.
+  const [stageSize, setStageSize] = useState({
+    width: window.innerWidth,
+    height: window.innerHeight - TOOLBAR_H,
+  });
   const [textDraft, setTextDraft] = useState<{
     x: number;
     y: number;
@@ -80,9 +85,10 @@ export default function PinWindow() {
     screenX: number;
     screenY: number;
   } | null>(null);
+
   useEffect(() => {
     // Scope the listener to this exact window. A default listener registers with
-    // target `Any`, which the backend always delivers to regardless of any emit
+    // target `Any`, which the backend always delivers to regardless of any
     // filter, so every pin would receive every pin's events. Targeting this
     // WebviewWindow makes the backend's emit_to delivery actually selective.
     const selfTarget = { kind: "WebviewWindow" as const, label: id.current };
@@ -99,10 +105,8 @@ export default function PinWindow() {
       unlistenThrough.then((stop) => stop());
     };
   }, []);
+
   const baseSize = useRef<{ width: number; height: number } | null>(null);
-  // True while a resize originates from our own setSize, so the onResized
-  // handler does not treat it as a manual drag-resize.
-  const applyingLayout = useRef(false);
   const zoomRef = useRef(1);
   const rotationRef = useRef(0);
   const opacityRef = useRef(1);
@@ -115,6 +119,7 @@ export default function PinWindow() {
   const shapesRef = useRef<Shape[]>([]);
   const annotToolRef = useRef<AnnotTool>("pencil");
   const annotColorRef = useRef(COLORS[5]);
+  const panRef = useRef({ x: 0, y: 0 });
   const annotationCanvasRef = useRef<HTMLCanvasElement>(null);
   // Offscreen canvas holding the unmodified base frame, for pixel sampling.
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -133,6 +138,60 @@ export default function PinWindow() {
   // In-progress polyline vertices (not yet committed), or null when idle.
   const lineStripDraftRef = useRef<{ x: number; y: number }[] | null>(null);
   const id = useRef(pinIdFromHash());
+  // In-content pan gesture state.
+  const panGesture = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origin: { x: number; y: number };
+  } | null>(null);
+
+  // Current on-screen (visual) size of the image, accounting for zoom and
+  // rotation, in logical points.
+  const getVisualSize = () => {
+    const base = baseSize.current;
+    if (!base) return { w: 0, h: 0 };
+    const z = zoomRef.current;
+    const swapped = rotationRef.current === 90 || rotationRef.current === 270;
+    const dw = (swapped ? base.height : base.width) * z;
+    const dh = (swapped ? base.width : base.height) * z;
+    return { w: swapped ? dh : dw, h: swapped ? dw : dh };
+  };
+
+  // Unrotated element size used for the content box.
+  const getContentSize = () => {
+    const base = baseSize.current;
+    if (!base) return { w: 0, h: 0 };
+    const z = zoomRef.current;
+    const swapped = rotationRef.current === 90 || rotationRef.current === 270;
+    return {
+      w: (swapped ? base.height : base.width) * z,
+      h: (swapped ? base.width : base.height) * z,
+    };
+  };
+
+  // Keep the image inside the viewport: when it is larger, allow panning up to
+  // its edges; when it is smaller, centre it (no pan).
+  const clampPan = useCallback(
+    (next: { x: number; y: number }) => {
+      const visual = getVisualSize();
+      const maxX =
+        visual.w > stageSize.width ? (visual.w - stageSize.width) / 2 : 0;
+      const maxY =
+        visual.h > stageSize.height ? (visual.h - stageSize.height) / 2 : 0;
+      return {
+        x: Math.min(Math.max(next.x, -maxX), maxX),
+        y: Math.min(Math.max(next.y, -maxY), maxY),
+      };
+    },
+    [stageSize],
+  );
+
+  const commitPan = (next: { x: number; y: number }) => {
+    const clamped = clampPan(next);
+    panRef.current = clamped;
+    setPan(clamped);
+  };
 
   const close = useCallback(async () => {
     const currentId = id.current;
@@ -143,31 +202,11 @@ export default function PinWindow() {
     }
   }, []);
 
-  // Resize the window to match the current zoom and rotation. The width is
-  // free: the toolbar lives in a separate fixed-width window, so this window
-  // never needs a minimum width and the image can be stretched or resized.
-  // At 90°/270 the image axes swap, so the bounds swap too.
-  const applyLayout = useCallback(
-    async (nextZoom: number, nextRotation: number) => {
-      const base = baseSize.current;
-      if (!base) return;
-      const swapped = nextRotation === 90 || nextRotation === 270;
-      const imgW = (swapped ? base.height : base.width) * nextZoom;
-      const imgH = (swapped ? base.width : base.height) * nextZoom;
-      const winW = Math.max(40, imgW);
-      const winH = imgH + TOOLBAR_H;
-      applyingLayout.current = true;
-      await getCurrentWindow()
-        .setSize(new LogicalSize(winW, Math.max(TOOLBAR_H + 40, winH)))
-        .catch(() => undefined);
-      // Release the guard on the next turn so the resize event from this
-      // programmatic setSize is not mistaken for a manual resize.
-      window.setTimeout(() => {
-        applyingLayout.current = false;
-      }, 0);
-    },
-    [],
-  );
+  // Re-constrain the pan. The window itself no longer resizes with zoom; zoom
+  // only changes the image inside the viewport, so this just clamps the offset.
+  const applyLayout = useCallback(async () => {
+    commitPan(panRef.current);
+  }, [clampPan]);
 
   // Persist the current appearance; the backend reads the window position, so we
   // only send the values tracked in refs. Failures are non-fatal: a missed save
@@ -185,6 +224,19 @@ export default function PinWindow() {
       preThumbZoom: preThumbZoomRef.current,
       annotations: shapesRef.current,
     }).catch(() => undefined);
+  }, []);
+
+  // Track the window/viewport size, including after a manual edge resize, and
+  // re-clamp the pan so the image stays within the viewport.
+  useEffect(() => {
+    const update = () => {
+      setStageSize({
+        width: window.innerWidth,
+        height: window.innerHeight - TOOLBAR_H,
+      });
+    };
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
   }, []);
 
   // Load the pinned image once, establish the base (unzoomed) logical size, and
@@ -215,7 +267,9 @@ export default function PinWindow() {
         flipVRef.current = saved.flipV;
         thumbnailRef.current = saved.thumbnail;
         preThumbZoomRef.current = saved.preThumbZoom;
-        shapesRef.current = Array.isArray(saved.annotations) ? saved.annotations : [];
+        shapesRef.current = Array.isArray(saved.annotations)
+          ? saved.annotations
+          : [];
         setZoom(saved.zoom);
         setRotation(saved.rotation);
         setOpacity(saved.opacity);
@@ -229,15 +283,17 @@ export default function PinWindow() {
             enabled: true,
           }).catch(() => undefined);
         }
-        // Resize the rebuilt window to match the restored zoom and rotation.
-        await applyLayout(saved.zoom, saved.rotation);
+        await applyLayout();
       } else {
         // Brand-new pin: the window was created at the capture selection size,
-        // which is already the free base size, so it starts at zoom 1.
-        baseSize.current = windowSize;
+        // which is the base image size, so it starts at zoom 1.
+        baseSize.current = {
+          width: windowSize.width,
+          height: Math.max(40, windowSize.height - TOOLBAR_H),
+        };
         zoomRef.current = 1;
         setZoom(1);
-        await applyLayout(1, 0);
+        await applyLayout();
       }
 
       const bytes = await invoke<number[]>("get_pin_image", {
@@ -253,8 +309,8 @@ export default function PinWindow() {
     };
   }, [applyLayout]);
 
-  // Save after dragging; onMoved fires continuously, so debounce the write until
-  // the user pauses or releases.
+  // Save after moving the whole window; onMoved fires continuously, so debounce
+  // the write until the user pauses.
   useEffect(() => {
     const win = getCurrentWindow();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -273,54 +329,15 @@ export default function PinWindow() {
     };
   }, [persistCurrent]);
 
-  // When the user drag-resizes the window (rather than our own setSize), derive
-  // the new zoom from the image-area height and update the percentage label.
-  // The width is not forced back: the image fills the stage (object-fit: fill),
-  // so dragging a side edge freely stretches it. The height drives the zoom label
-  // because it always reflects a true scale against the base image.
-  useEffect(() => {
-    const win = getCurrentWindow();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let unlisten: (() => void) | undefined;
-    win.onResized(({ payload }) => {
-      if (applyingLayout.current) return;
-      const base = baseSize.current;
-      if (!base) return;
-      void (async () => {
-        const factor = await win.scaleFactor();
-        const winH = payload.height / factor;
-        const imgH = Math.max(40, winH - TOOLBAR_H);
-        const swapped = rotationRef.current === 90 || rotationRef.current === 270;
-        const baseH = swapped ? base.width : base.height;
-        const next = Math.min(
-          MAX_ZOOM,
-          Math.max(MIN_ZOOM, imgH / baseH),
-        );
-        zoomRef.current = next;
-        setZoom(next);
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => {
-          void persistCurrent();
-        }, 400);
-      })();
-    }).then((fn) => {
-      unlisten = fn;
-    });
-    return () => {
-      if (unlisten) unlisten();
-      if (timer) clearTimeout(timer);
-    };
-  }, [persistCurrent]);
-
   const applyZoom = useCallback(
     async (nextZoom: number) => {
       const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom));
       zoomRef.current = clamped;
       setZoom(clamped);
-      await applyLayout(clamped, rotationRef.current);
+      commitPan(panRef.current);
       await persistCurrent();
     },
-    [applyLayout, persistCurrent],
+    [clampPan, persistCurrent],
   );
 
   const rotateBy = useCallback(
@@ -328,14 +345,14 @@ export default function PinWindow() {
       const next = (rotationRef.current + delta + 360) % 360;
       rotationRef.current = next;
       setRotation(next);
-      await applyLayout(zoomRef.current, next);
+      commitPan(panRef.current);
       await persistCurrent();
     },
-    [applyLayout, persistCurrent],
+    [clampPan, persistCurrent],
   );
 
   // Mirror the pin. Flipping never changes the window bounds, only the image's
-  // transform, so no layout resize is needed.
+  // transform, so no layout work is needed.
   const toggleFlip = useCallback(
     async (axis: "h" | "v") => {
       if (axis === "h") {
@@ -362,9 +379,9 @@ export default function PinWindow() {
     [persistCurrent],
   );
 
-  // Toggle partial click-through. The backend keeps the top toolbar strip
-  // interactive while the image area lets clicks pass through, so the user can
-  // always hover the toolbar and click here to turn it back off.
+  // Toggle partial click-through. The backend keeps the top strip interactive
+  // while the image viewport lets clicks pass through, so the user can always
+  // hover the top strip and click here to turn it back off.
   const toggleClickThrough = useCallback(async () => {
     const next = !clickThroughRef.current;
     clickThroughRef.current = next;
@@ -376,7 +393,7 @@ export default function PinWindow() {
   }, [persistCurrent]);
 
   // Collapse to a thumbnail (Shift + double-click) or restore the prior zoom.
-  // applyZoom resizes the window and persists, so no extra save is needed.
+  // The window stays put; only the image zoom changes.
   const toggleThumbnail = useCallback(async () => {
     if (thumbnailRef.current) {
       thumbnailRef.current = false;
@@ -412,10 +429,10 @@ export default function PinWindow() {
         width: image.naturalWidth,
         height: image.naturalHeight,
       };
-      const canvas = annotationCanvasRef.current;
-      if (canvas) {
-        canvas.width = image.naturalWidth;
-        canvas.height = image.naturalHeight;
+      const canvas = annotationCanvasRef;
+      if (canvas.current) {
+        canvas.current.width = image.naturalWidth;
+        canvas.current.height = image.naturalHeight;
       }
       // Build an offscreen copy of the base frame for color sampling.
       const base = document.createElement("canvas");
@@ -438,15 +455,18 @@ export default function PinWindow() {
     };
   }, [imageUrl, repaintAnnotations]);
 
-  const chooseAnnotTool = useCallback((tool: AnnotTool) => {
-    // Switching away abandons an unfinished polyline.
-    if (tool !== "lineStrip" && lineStripDraftRef.current) {
-      lineStripDraftRef.current = null;
-      repaintAnnotations();
-    }
-    annotToolRef.current = tool;
-    setAnnotTool(tool);
-  }, [repaintAnnotations]);
+  const chooseAnnotTool = useCallback(
+    (tool: AnnotTool) => {
+      // Switching away abandons an unfinished polyline.
+      if (tool !== "lineStrip" && lineStripDraftRef.current) {
+        lineStripDraftRef.current = null;
+        repaintAnnotations();
+      }
+      annotToolRef.current = tool;
+      setAnnotTool(tool);
+    },
+    [repaintAnnotations],
+  );
 
   const chooseAnnotColor = useCallback((color: string) => {
     annotColorRef.current = color;
@@ -485,7 +505,7 @@ export default function PinWindow() {
       };
     },
     [],
-);
+  );
 
   // Pick the color at the event, select it and copy its hex value.
   const applyPickAt = useCallback(
@@ -748,6 +768,40 @@ export default function PinWindow() {
     void persistCurrent();
   }, [persistCurrent, repaintAnnotations]);
 
+  // In-content pan: press and drag the image to move it inside the viewport.
+  const beginPan = useCallback(
+    (event: ReactPointerEvent) => {
+      if (event.button !== 0 || annotatingRef.current) return;
+      panGesture.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        origin: { ...panRef.current },
+      };
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    },
+    [],
+  );
+
+  const onPanMove = useCallback(
+    (event: ReactPointerEvent) => {
+      const gesture = panGesture.current;
+      if (!gesture || event.pointerId !== gesture.pointerId) return;
+      commitPan({
+        x: gesture.origin.x + event.clientX - gesture.startX,
+        y: gesture.origin.y + event.clientY - gesture.startY,
+      });
+    },
+    [clampPan],
+  );
+
+  const endPan = useCallback((event: ReactPointerEvent) => {
+    const gesture = panGesture.current;
+    if (!gesture || event.pointerId !== gesture.pointerId) return;
+    panGesture.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  }, []);
+
   // Render the pin exactly as it appears—zoom, rotation, flip and opacity—onto
   // an offscreen canvas and return PNG bytes. The output bounds swap axes at
   // 90°/270°, and opacity is baked into the alpha channel.
@@ -921,7 +975,7 @@ export default function PinWindow() {
         }
         return;
       }
-      // While annotating, transform shortcuts are suspended (key already swallowed).
+      // While annotating, transform shortcuts are suspended (key swallowed).
       if (annotatingRef.current) return;
       const noMod = !event.metaKey && !event.ctrlKey && !event.altKey;
       if (event.key === "1" && noMod) {
@@ -955,64 +1009,65 @@ export default function PinWindow() {
 
   const onWheel = (event: React.WheelEvent) => {
     const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
-    applyZoom(zoom * factor);
+    void applyZoom(zoom * factor);
   };
 
+  const contentSize = getContentSize();
+
   return (
-    <div
-      className="pin-root"
-      onPointerMove={(event) => {
-        if (pickingRef.current) sampleAt(event);
-      }}
-      onPointerDown={(event) => {
-        if (pickingRef.current && annotToolRef.current !== "picker") {
-          void applyPickAt(event);
-        }
-      }}
-    >
-      {/* Image stage below the reserved toolbar strip. The frame, image and
-          annotation canvas live here; the toolbar is a separate window. */}
+    <div className="pin-root">
+      {/* Top strip: drag here to move the whole window (stays on-screen). */}
+      <div className="pin-drag-strip" data-tauri-drag-region />
+
+      {/* Image viewport. The frame, image and annotation canvas live here;
+          the independent toolbar is a separate window. */}
       <div className="pin-stage">
-        {/* Fixed frame hugging the stage edge (does not rotate with the image)
-            so a pinned image is always recognizable, even at low opacity. */}
+        {/* Fixed frame hugging the viewport edge (does not rotate with the
+            image) so a pinned image is always recognizable. */}
         <div className="pin-frame" />
+
         {imageUrl ? (
-          <img
-            className={`pin-image ${rotation === 90 || rotation === 270 ? "swapped" : ""}`}
-            src={imageUrl}
-            alt="pinned capture"
+          <div
+            className="pin-content"
             style={{
+              width: contentSize.w,
+              height: contentSize.h,
+              left: (stageSize.width - contentSize.w) / 2,
+              top: (stageSize.height - contentSize.h) / 2,
+              transform: `translate(${pan.x}px, ${pan.y}px) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
               opacity,
-              transform: `translate(-50%, -50%) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
             }}
-            data-tauri-drag-region
+            onPointerDown={beginPan}
+            onPointerMove={onPanMove}
+            onPointerUp={endPan}
+            onPointerCancel={endPan}
             onWheel={onWheel}
             onDoubleClick={(event) => {
               if (event.shiftKey) void toggleThumbnail();
               else void close();
             }}
-            draggable={false}
-          />
+          >
+            <img
+              className="pin-image"
+              src={imageUrl}
+              alt="pinned capture"
+              draggable={false}
+            />
+
+            {/* Annotation overlay in base physical pixels. It shares the
+                content transform; it only intercepts events while active. */}
+            <canvas
+              ref={annotationCanvasRef}
+              data-shape-count={shapes.length}
+              className={`pin-annotation ${annotating ? "is-active" : ""}`}
+              onPointerDown={annotating ? onAnnotPointerDown : undefined}
+              onPointerMove={annotating ? onAnnotPointerMove : undefined}
+              onPointerUp={annotating ? onAnnotPointerUp : undefined}
+            />
+          </div>
         ) : (
           <div className="pin-loading">加载中…</div>
         )}
-
-        {/* Annotation overlay in base physical pixels. It shares the image's
-            transform so shapes follow rotation/flip; it only intercepts events
-            while annotation mode is active. */}
-        <canvas
-          ref={annotationCanvasRef}
-          data-shape-count={shapes.length}
-          className={`pin-annotation ${
-            rotation === 90 || rotation === 270 ? "swapped" : ""
-          } ${annotating ? "is-active" : ""}`}
-          style={{
-            transform: `translate(-50%, -50%) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
-          }}
-          onPointerDown={annotating ? onAnnotPointerDown : undefined}
-          onPointerMove={annotating ? onAnnotPointerMove : undefined}
-          onPointerUp={annotating ? onAnnotPointerUp : undefined}
-        />
       </div>
 
       {textDraft && naturalSize.current && (
@@ -1138,7 +1193,6 @@ export default function PinWindow() {
           </button>
         </div>
       )}
-
     </div>
   );
 }

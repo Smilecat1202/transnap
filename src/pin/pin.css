@@ -6,17 +6,29 @@
   background: transparent;
 }
 
-/* Image stage: the area below the reserved toolbar strip. The image, frame and
-   annotation canvas live here; the toolbar is a separate window. */
+/* Top strip: drag here to move the whole window. It stays on-screen, so the
+   native drag region never needs to leave the screen. */
+.pin-drag-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 44px;
+  background: transparent;
+}
+
+/* Image viewport below the top strip. overflow clips the image so it can pan
+   inside the window while the window itself stays fully on-screen. */
 .pin-stage {
   position: absolute;
   top: 44px;
   left: 0;
   width: 100vw;
   height: calc(100vh - 44px);
+  overflow: hidden;
 }
 
-/* Fixed frame around the image stage (a sibling of the rotating image) so it
+/* Fixed frame around the viewport (a sibling of the transformed content) so it
    stays axis-aligned and visible regardless of image opacity. */
 .pin-frame {
   position: absolute;
@@ -31,42 +43,36 @@
   pointer-events: none;
 }
 
-.pin-image {
+/* Content box sized to the zoomed (unrotated) image, positioned in the
+   viewport and transformed (pan/rotate/flip). It owns the pan gesture. */
+.pin-content {
   position: absolute;
-  top: 50%;
-  left: 50%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.pin-content:active {
+  cursor: grabbing;
+}
+
+.pin-image {
+  display: block;
   width: 100%;
   height: 100%;
-  display: block;
-  /* fill lets the user freely stretch the image by dragging a window edge. */
   object-fit: fill;
   user-select: none;
   -webkit-user-drag: none;
-  cursor: move;
-}
-
-/* At 90°/270 the unrotated image swaps axes; the rotate() transform then makes
-   it fill the (already swapped) stage exactly. The stage height is 100vh minus
-   the 44px toolbar strip. */
-.pin-image.swapped {
-  width: calc(100vh - 44px);
-  height: 100vw;
-}
-
-/* Annotation overlay shares the image geometry and transform but stays
-   event-transparent until annotation mode is active. */
-.pin-annotation {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 100%;
-  height: 100%;
   pointer-events: none;
 }
 
-.pin-annotation.swapped {
-  width: calc(100vh - 44px);
-  height: 100vw;
+/* Annotation overlay fills the content box and shares its transform; it stays
+   event-transparent until annotation mode is active. */
+.pin-annotation {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .pin-annotation.is-active {
