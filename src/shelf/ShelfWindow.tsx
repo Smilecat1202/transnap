@@ -642,7 +642,7 @@ export default function ShelfWindow() {
         const rendered = await renderTextToPng(item.text);
         const { x, y } = centerPosition(rendered.width, rendered.height);
         await invoke("pin_capture", {
-          png: Array.from(rendered.png),
+          png: rendered.png,
           x,
           y,
           width: rendered.width,
@@ -655,7 +655,7 @@ export default function ShelfWindow() {
         const { width, height } = await loadImageSize(url);
         const { x, y } = centerPosition(width, height);
         await invoke("pin_capture", {
-          png: Array.from(new Uint8Array(buffer)),
+          png: new Uint8Array(buffer),
           x,
           y,
           width,
@@ -663,8 +663,9 @@ export default function ShelfWindow() {
         });
       }
       toast.success("已贴图");
-    } catch {
-      toast.error("贴图失败，请重试");
+    } catch (error) {
+      console.error("pin failed", error);
+      toast.error(`贴图失败：${String(error)}`);
     }
   };
 

@@ -834,8 +834,35 @@ fn update_pin_through_ignoring(app: &AppHandle) {
             let img_x = pos.x as f64 / factor;
             let img_y = pos.y as f64 / factor;
             let img_w = size.width as f64 / factor;
-            let target_x = (img_x + img_w / 2.0 - PIN_BAR_W / 2.0).round();
-            let target_y = img_y.round();
+            let mut target_x = (img_x + img_w / 2.0 - PIN_BAR_W / 2.0).round();
+            let mut target_y = img_y.round();
+
+            // Clamp the toolbar inside the image window's monitor so it is never
+            // pushed off-screen, even when the image is larger than the display.
+            // This keeps the close button reachable as a permanent escape hatch.
+            if let Ok(Some(mon)) = window.current_monitor() {
+                let mf = mon.scale_factor();
+                let m_left = mon.position().x as f64 / mf;
+                let m_top = mon.position().y as f64 / mf;
+                let m_w = mon.size().width as f64 / mf;
+                let m_h = mon.size().height as f64 / mf;
+
+                let min_x = m_left;
+                let max_x = m_left + m_w - PIN_BAR_W;
+                target_x = if max_x >= min_x {
+                    target_x.clamp(min_x, max_x)
+                } else {
+                    m_left
+                };
+                let min_y = m_top;
+                let max_y = m_top + m_h - PIN_TOOLBAR_H;
+                target_y = if max_y >= min_y {
+                    target_y.clamp(min_y, max_y)
+                } else {
+                    m_top
+                };
+            }
+
             let cur_x = bar_pos.x as f64 / factor;
             let cur_y = bar_pos.y as f64 / factor;
             if (cur_x - target_x).abs() > 0.5 || (cur_y - target_y).abs() > 0.5 {

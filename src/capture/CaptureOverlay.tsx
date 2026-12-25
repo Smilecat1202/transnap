@@ -1458,7 +1458,7 @@ export default function CaptureOverlay() {
     if (!rect || !pngBytes.current || !meta) return;
     try {
       await invoke("pin_capture", {
-        png: Array.from(pngBytes.current),
+        png: pngBytes.current,
         x: meta.x + rect.x,
         y: meta.y + rect.y,
         width: rect.width,
@@ -1483,7 +1483,7 @@ export default function CaptureOverlay() {
       const baseX = (pointer ? meta.x + pointer.x : meta.x) + 12;
       const baseY = (pointer ? meta.y + pointer.y : meta.y) + 12;
       await invoke("pin_capture", {
-        png: Array.from(card.png),
+        png: card.png,
         x: baseX,
         y: baseY,
         width: card.width,

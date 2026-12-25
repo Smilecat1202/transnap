@@ -191,6 +191,87 @@ impl PinStore {
     }
 }
 
+const SCREEN_MARGIN: f64 = 16.0;
+
+/// Fit a pin's initial window inside the target monitor so a large capture or
+/// long text never starts off-screen. The image is scaled down proportionally
+/// (never cropped); the window stays resizable so it can be enlarged later.
+/// Returns the window's logical (left, top, imageWidth, imageHeight); `top` is
+/// already shifted up by the toolbar strip, and the image sizes exclude it.
+fn fit_initial_geometry(
+    app: &AppHandle,
+    origin_x: f64,
+    origin_y: f64,
+    raw_width: f64,
+    raw_height: f64,
+) -> (f64, f64, f64, f64) {
+    let mut img_w = raw_width;
+    let mut img_h = raw_height;
+
+    // Choose the monitor containing the requested point, else primary.
+    let monitors = app.available_monitors().unwrap_or_default();
+    let mut chosen = None;
+    for mon in &monitors {
+        let factor = mon.scale_factor();
+        let mx = mon.position().x as f64 / factor;
+        let my = mon.position().y as f64 / factor;
+        let mw = mon.size().width as f64 / factor;
+        let mh = mon.size().height as f64 / factor;
+        if origin_x >= mx && origin_x < mx + mw && origin_y >= my && origin_y < my + mh {
+            chosen = Some(mon);
+            break;
+        }
+    }
+    let primary = app.primary_monitor().ok().flatten();
+    let chosen = chosen
+        .or_else(|| primary.as_ref())
+        .or_else(|| monitors.first());
+
+    let Some(mon) = chosen else {
+        return (origin_x, origin_y - crate::PIN_TOOLBAR_H, img_w, img_h);
+    };
+
+    let factor = mon.scale_factor();
+    let screen_x = mon.position().x as f64 / factor;
+    let screen_y = mon.position().y as f64 / factor;
+    let screen_w = mon.size().width as f64 / factor;
+    let screen_h = mon.size().height as f64 / factor;
+
+    // The whole window (image + 44pt toolbar strip) must fit within margins.
+    let avail_w = screen_w - SCREEN_MARGIN * 2.0;
+    let avail_total_h = screen_h - SCREEN_MARGIN * 2.0;
+    let avail_img_h = avail_total_h - crate::PIN_TOOLBAR_H;
+
+    if avail_w > 0.0 && avail_img_h > 0.0 {
+        let scale = (avail_w / img_w).min(avail_img_h / img_h).min(1.0);
+        if scale.is_finite() && scale < 1.0 {
+            img_w *= scale;
+            img_h *= scale;
+        }
+    }
+
+    let win_total_h = img_h + crate::PIN_TOOLBAR_H;
+    let mut win_left = screen_x + (screen_w - img_w) / 2.0;
+    let mut win_top = screen_y + (screen_h - win_total_h) / 2.0;
+
+    let min_x = screen_x + SCREEN_MARGIN;
+    let max_x = screen_x + screen_w - SCREEN_MARGIN - img_w;
+    win_left = if max_x >= min_x {
+        win_left.clamp(min_x, max_x)
+    } else {
+        min_x
+    };
+    let min_y = screen_y + SCREEN_MARGIN;
+    let max_y = screen_y + screen_h - SCREEN_MARGIN - win_total_h;
+    win_top = if max_y >= min_y {
+        win_top.clamp(min_y, max_y)
+    } else {
+        min_y
+    };
+
+    (win_left, win_top, img_w, img_h)
+}
+
 /// Create a borderless, always-on-top pin window for a captured PNG.
 /// Position and size are logical points on the primary monitor.
 #[tauri::command]
@@ -218,15 +299,18 @@ pub async fn pin_capture(
     // messages; building synchronously inside the command therefore deadlocks
     // until the watchdog dismisses the session. The async command leaves the
     // main loop free to service window creation.
-    // The window reserves a TOOLBAR_H strip above the image, so its top is
-    // shifted up by that height; the image area then covers the exact selection.
-    let win_y = y - crate::PIN_TOOLBAR_H;
+    // Fit the initial window inside the target monitor so a large capture or
+    // long text is scaled down proportionally (not cropped) and stays fully
+    // on-screen. The window remains resizable for later enlargement.
+    let (win_left, win_top, base_width, base_height) =
+        fit_initial_geometry(&app, x, y, base_width, base_height);
+
     let builder = WebviewWindowBuilder::new(
         &app,
         id.as_str(),
         WebviewUrl::App(format!("index.html#/pin?id={id}").into()),
     )
-    .position(x, win_y)
+    .position(win_left, win_top)
     // The image window keeps a free size: it can be stretched or resized like
     // any window and large images are never clipped. The toolbar lives in a
     // separate fixed-width window, so it does not constrain this window.
@@ -258,7 +342,7 @@ pub async fn pin_capture(
         bar_id.as_str(),
         WebviewUrl::App(format!("index.html#/pinbar?id={id}").into()),
     )
-    .position(x, win_y)
+    .position(win_left, win_top)
     .inner_size(crate::PIN_BAR_W, crate::PIN_TOOLBAR_H)
     .decorations(false)
     .transparent(true)
@@ -281,8 +365,8 @@ pub async fn pin_capture(
         &app,
         PersistedPin {
             id: id.clone(),
-            x,
-            y: win_y,
+            x: win_left,
+            y: win_top,
             width: base_width,
             height: base_height,
             zoom: 1.0,
