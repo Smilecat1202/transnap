@@ -546,14 +546,9 @@ pub async fn pin_capture(
     #[cfg(target_os = "windows")]
     let builder = builder.no_redirection_bitmap(true);
 
-    let pin_window = match builder.build() {
-        Ok(window) => window,
-        Err(error) => return Err(error.to_string()),
-    };
-
-    // Lift the native top-edge frame constraint so tall pins can move upward.
-    #[cfg(target_os = "macos")]
-    unconstrain_pin_window(&pin_window);
+    if let Err(error) = builder.build() {
+        return Err(error.to_string());
+    }
 
     // Independent toolbar window: fixed width, non-resizable. It is positioned
     // and shown/hidden by the poller as the image window moves and pointer hovers.
@@ -785,10 +780,6 @@ pub fn restore_pins(app: &AppHandle) {
 
         match built {
             Ok(window) => {
-                // Lift the native top-edge frame constraint so tall pins can
-                // move upward after a restart too.
-                #[cfg(target_os = "macos")]
-                unconstrain_pin_window(&window);
                 if record.click_through {
                     let _ = window.set_ignore_cursor_events(true);
                     crate::PIN_THROUGH_IDS
@@ -879,66 +870,6 @@ pub fn pin_bar_notify(app: AppHandle, id: String, event: String) -> Result<(), S
 // off-screen but is clamped to retain a MIN_PIN_VISIBLE strip, and the separate
 // toolbar window is independently clamped fully inside the screen.
 // ---------------------------------------------------------------------------
-
-#[cfg(target_os = "macos")]
-mod pin_window_class {
-    use objc2::define_class;
-    use objc2::{ClassType, MainThreadOnly};
-    use objc2_app_kit::{NSScreen, NSWindow};
-    use objc2_foundation::NSRect;
-
-    define_class!(
-        // NSWindow is main-thread-only, so the subclass has to match.
-        #[unsafe(super(NSWindow))]
-        #[name = "TransnapPinWindow"]
-        #[thread_kind = MainThreadOnly]
-        struct TransnapPinWindow;
-
-        impl TransnapPinWindow {
-            /// Return the proposed frame unchanged instead of letting the system
-            /// pin the top edge to the visible screen. That native constraint
-            /// otherwise blocks moving a tall pin upward, while moving it
-            /// downward (bottom edge off-screen) is allowed.
-            #[unsafe(method(constrainFrameRect:toScreen:))]
-            fn constrain_frame_rect(
-                &self,
-                frame_rect: NSRect,
-                _screen: Option<&NSScreen>,
-            ) -> NSRect {
-                frame_rect
-            }
-        }
-    );
-
-    /// Swap a pin window's class to the unconstrained subclass. Safe to call
-    /// right after the window is built; the drag clamp still keeps a visible
-    /// strip on screen.
-    pub(super) fn unconstrain(ns_window: &NSWindow) {
-        let cls = TransnapPinWindow::class();
-        // SAFETY: `cls` is a registered subclass of NSWindow, so replacing the
-        // window's isa keeps every NSWindow method valid.
-        unsafe {
-            objc2::ffi::object_setClass(
-                ns_window as *const NSWindow as *mut objc2::runtime::AnyObject,
-                cls,
-            );
-        }
-    }
-}
-
-/// Lift the native top-edge frame constraint on a pin's image window so it can
-/// be moved freely in every direction; the drag clamp still keeps a visible
-/// strip on screen.
-#[cfg(target_os = "macos")]
-fn unconstrain_pin_window(window: &tauri::WebviewWindow) {
-    let Ok(raw) = window.ns_window() else {
-        return;
-    };
-    let ns_window = raw as *mut objc2_app_kit::NSWindow;
-    if let Some(ns_window) = unsafe { ns_window.as_ref() } {
-        pin_window_class::unconstrain(ns_window);
-    }
-}
 
 #[cfg(target_os = "macos")]
 struct DragSession {
