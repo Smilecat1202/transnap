@@ -57,6 +57,9 @@ pub async fn explain_capture(
     question: String,
     session_id: Option<String>,
 ) -> Result<String, String> {
+    // Keep the capture session alive for the whole (possibly long) explanation.
+    let capture_state = app.state::<crate::capture::CaptureState>();
+    let _ai_guard = capture_state.begin_ai();
     let mut settings = crate::config::load(&app);
     settings.provider.api_key = crate::secrets::load_api_key(&app, &settings.provider.provider_id);
 
@@ -161,10 +164,14 @@ pub async fn explain_capture(
 }
 
 fn app_state_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
-        .build()
-        .map_err(|error| error.to_string())
+    // Streaming: cap the connection and the idle gap between reads, but not the
+    // total duration, so a long answer that keeps producing tokens is allowed
+    // to finish while a stalled connection still fails promptly.
+    crate::http_util::build_client(
+        std::time::Duration::from_secs(10),
+        None,
+        Some(std::time::Duration::from_secs(60)),
+    )
 }
 
 #[cfg(test)]

@@ -9,12 +9,34 @@ use std::time::Duration;
 
 use reqwest::{Response, StatusCode};
 
-/// Retries after the initial attempt (up to three attempts in total).
-pub const MAX_RETRIES: u32 = 2;
-/// Backoff before each retry, in milliseconds.
-const RETRY_DELAYS_MS: [u64; 2] = [500, 1000];
+/// Retries after the initial attempt (two attempts in total). A single retry is
+/// enough to ride out a momentary gateway hiccup while keeping the user's wait
+/// short on a genuinely unreachable service.
+pub const MAX_RETRIES: u32 = 1;
+/// Backoff before the retry, in milliseconds.
+const RETRY_DELAYS_MS: [u64; 1] = [500];
 /// Characters kept from a non-HTML error body.
 const MAX_DETAIL_CHARS: usize = 200;
+
+/// Build an HTTP client with a short connect timeout so an unreachable host
+/// fails fast instead of stalling on the default timeout. `total_timeout` caps
+/// the whole request (use for non-streaming calls); `read_timeout` caps the gap
+/// between two reads (use for streaming, where a long overall duration is fine
+/// as long as data keeps arriving).
+pub fn build_client(
+    connect_timeout: Duration,
+    total_timeout: Option<Duration>,
+    read_timeout: Option<Duration>,
+) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder().connect_timeout(connect_timeout);
+    if let Some(total) = total_timeout {
+        builder = builder.timeout(total);
+    }
+    if let Some(read) = read_timeout {
+        builder = builder.read_timeout(read);
+    }
+    builder.build().map_err(|error| error.to_string())
+}
 
 /// Send a request built by `build`, retrying transient failures. The closure is
 /// invoked again for every attempt because a `RequestBuilder` is single-use.
@@ -237,7 +259,7 @@ mod tests {
             .await
             .expect_err("should fail after retries");
 
-        assert_eq!(hits.load(Ordering::SeqCst), 3, "initial + two retries");
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "initial + one retry");
         assert_eq!(err, "服务暂时不可用，请稍后重试");
         assert!(!err.contains("Cloudflare"), "HTML must not leak: {err}");
         assert!(!err.to_lowercase().contains("<html"));
@@ -246,7 +268,7 @@ mod tests {
     #[tokio::test]
     async fn succeeds_after_transient_failures() {
         let (base, hits) = spawn_mock(|attempt| {
-            if attempt <= 2 {
+            if attempt <= 1 {
                 (500, "text/html", "<html>gateway error</html>".to_string())
             } else {
                 (
@@ -261,8 +283,8 @@ mod tests {
 
         let response = send_with_retry(|| client.post(&url))
             .await
-            .expect("third attempt should succeed");
+            .expect("second attempt should succeed");
         assert!(response.status().is_success());
-        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
     }
 }

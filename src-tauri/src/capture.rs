@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use serde::Serialize;
@@ -151,6 +152,31 @@ pub struct CaptureState {
     /// once the session has been idle (no interaction) for the idle timeout, so
     /// typing or annotating never gets cut off mid-action.
     pub last_activity: Mutex<Instant>,
+    /// True while an OCR/AI request is in flight. The watchdog treats this as
+    /// ongoing work and never idles the session out while the user is waiting
+    /// on a translation or explanation.
+    pub ai_in_flight: AtomicBool,
+}
+
+/// RAII guard that clears `ai_in_flight` when dropped, including on an early
+/// return or a propagated error, so the flag can never get stuck on.
+pub struct AiFlightGuard<'a> {
+    state: &'a CaptureState,
+}
+
+impl Drop for AiFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.state.ai_in_flight.store(false, Ordering::SeqCst);
+    }
+}
+
+impl CaptureState {
+    /// Mark an AI request as started; the returned guard clears the flag when
+    /// it goes out of scope.
+    pub fn begin_ai(&self) -> AiFlightGuard<'_> {
+        self.ai_in_flight.store(true, Ordering::SeqCst);
+        AiFlightGuard { state: self }
+    }
 }
 
 impl Default for CaptureState {
@@ -160,6 +186,7 @@ impl Default for CaptureState {
             active: Mutex::new(false),
             generation: Mutex::new(0),
             last_activity: Mutex::new(Instant::now()),
+            ai_in_flight: AtomicBool::new(false),
         }
     }
 }

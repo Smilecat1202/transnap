@@ -218,6 +218,17 @@ static ERASER_POINTER_INSIDE: std::sync::atomic::AtomicBool =
 #[cfg(target_os = "macos")]
 static PANEL_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Timestamp (ms) of the most recent Esc seen by the capture monitor. Two Esc
+/// presses within a short window force a backend dismiss even if the frontend
+/// is wedged, giving the user a reliable way out without restarting the app.
+#[cfg(target_os = "macos")]
+static LAST_ESCAPE_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Window within which a second Esc is treated as a force-quit request.
+#[cfg(target_os = "macos")]
+const ESCAPE_FORCE_QUIT_WINDOW_MS: u64 = 800;
+
 /// Labels of pin windows currently in click-through mode. The polling thread
 /// reads this set to decide which windows ignore cursor events.
 static PIN_THROUGH_IDS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -596,6 +607,26 @@ fn install_capture_focus_monitor(app: &AppHandle) {
             // keyDown to the page even though the window is key and the web view
             // is first responder. Forward the keys over a Tauri event instead.
             if event.r#type() == objc2_app_kit::NSEventType::KeyDown {
+                // Backend escape hatch: two Esc presses within the force-quit
+                // window dismiss the session even if the frontend is wedged. A
+                // single Esc is still forwarded below for the staged navigation.
+                if event.keyCode() == 53 {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    let last = LAST_ESCAPE_MS.swap(
+                        now,
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
+                    if now.saturating_sub(last) < ESCAPE_FORCE_QUIT_WINDOW_MS {
+                        let force_handle = handle.clone();
+                        let inner_handle = force_handle.clone();
+                        let _ = force_handle.run_on_main_thread(move || {
+                            dismiss_capture(&inner_handle);
+                        });
+                    }
+                }
                 let flags = event.modifierFlags();
                 let payload = CaptureKeyPayload {
                     key: ns_event_key(event),
@@ -1315,6 +1346,10 @@ struct TranslationResponse {
 /// translation. Emits `translate-progress` events with stage and progress.
 #[tauri::command]
 async fn translate_capture(app: AppHandle, png: Vec<u8>) -> Result<TranslationResponse, String> {
+    // Keep the idle watchdog from closing the session while the user waits on
+    // the local OCR and cloud translation stages.
+    let capture_state = app.state::<capture::CaptureState>();
+    let _ai_guard = capture_state.begin_ai();
     let mut settings = config::load(&app);
     settings.provider.api_key = secrets::load_api_key(&app, &settings.provider.provider_id);
 
@@ -1339,10 +1374,11 @@ async fn translate_capture(app: AppHandle, png: Vec<u8>) -> Result<TranslationRe
     }
 
     emit_progress("connecting", 30);
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = http_util::build_client(
+        Duration::from_secs(8),
+        Some(Duration::from_secs(20)),
+        None,
+    )?;
 
     emit_progress("translating", 45);
     let translations = match translate::translate_blocks(&client, &blocks, &settings).await {
@@ -1368,10 +1404,11 @@ async fn translate_text(app: AppHandle, text: String) -> Result<String, String> 
     let mut settings = config::load(&app);
     settings.provider.api_key = secrets::load_api_key(&app, &settings.provider.provider_id);
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = http_util::build_client(
+        Duration::from_secs(8),
+        Some(Duration::from_secs(20)),
+        None,
+    )?;
 
     translate::translate_text(&client, &text, &settings).await
 }
@@ -2425,10 +2462,11 @@ fn save_api_key(app: AppHandle, provider_id: String, api_key: String) -> Result<
 async fn list_provider_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
     let url = crate::http_util::join_endpoint(&base_url, "models")?;
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = http_util::build_client(
+        Duration::from_secs(8),
+        Some(Duration::from_secs(20)),
+        None,
+    )?;
 
     let response = crate::http_util::send_with_retry(|| {
         let mut request = client.get(url.clone());
@@ -3154,10 +3192,11 @@ fn run_selection_translation(app: AppHandle) {
         let mut settings = config::load(&app);
         settings.provider.api_key = secrets::load_api_key(&app, &settings.provider.provider_id);
 
-        let client = match reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-        {
+        let client = match http_util::build_client(
+            Duration::from_secs(8),
+            Some(Duration::from_secs(20)),
+            None,
+        ) {
             Ok(client) => client,
             Err(error) => {
                 open_selection_window(
@@ -3637,6 +3676,7 @@ const WATCHDOG_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const WATCHDOG_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 fn spawn_watchdog(app: AppHandle, generation: u64) {
+    use std::sync::atomic::Ordering;
     let is_current = move |app: &AppHandle| -> (bool, bool) {
         let state = app.state::<capture::CaptureState>();
         let same_gen = state
@@ -3673,13 +3713,16 @@ fn spawn_watchdog(app: AppHandle, generation: u64) {
             if !still_current {
                 return;
             }
-            let idle_for = app
-                .state::<capture::CaptureState>()
+            let state = app.state::<capture::CaptureState>();
+            let ai_busy = state.ai_in_flight.load(Ordering::SeqCst);
+            let idle_for = state
                 .last_activity
                 .lock()
                 .map(|last| last.elapsed())
                 .unwrap_or_else(|_| Duration::from_secs(0));
-            if idle_for >= WATCHDOG_IDLE_TIMEOUT {
+            // A request in flight counts as ongoing work even though the user is
+            // not touching the keyboard or mouse.
+            if !ai_busy && idle_for >= WATCHDOG_IDLE_TIMEOUT {
                 eprintln!("[transnap] watchdog: idle timeout, dismissing");
                 dismiss_capture(&app);
                 return;
