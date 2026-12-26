@@ -978,6 +978,11 @@ pub(crate) fn ensure_pin_drag_monitor(app: &AppHandle) {
     });
 }
 
+/// Non-macOS builds move pins through Tauri's `start_dragging()` inside
+/// `pin_native_drag`, so no long-lived native event monitor is required.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn ensure_pin_drag_monitor(_app: &AppHandle) {}
+
 /// Whether the given native window is a pin's main image window (not its
 /// toolbar, and not any other app window).
 #[cfg(target_os = "macos")]
@@ -1264,6 +1269,82 @@ pub fn recover_offscreen_pins(app: AppHandle) -> Result<usize, String> {
         };
 
         ns_window.setFrameOrigin(objc2_foundation::NSPoint::new(target_x, target_y));
+        recovered += 1;
+    }
+
+    Ok(recovered)
+}
+
+/// Cross-platform counterpart to the macOS recovery command: move any pin that
+/// is not fully inside one monitor back onto the primary monitor, centered and
+/// clamped so a reachable strip always stays visible. Returns the count moved.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn recover_offscreen_pins(app: AppHandle) -> Result<usize, String> {
+    // Logical rectangles for every monitor.
+    let mut monitor_rects: Vec<MonitorRect> = Vec::new();
+    for mon in app.available_monitors().unwrap_or_default() {
+        let factor = mon.scale_factor() as f64;
+        monitor_rects.push(MonitorRect {
+            left: mon.position().x as f64 / factor,
+            top: mon.position().y as f64 / factor,
+            width: mon.size().width as f64 / factor,
+            height: mon.size().height as f64 / factor,
+        });
+    }
+
+    let primary = app
+        .primary_monitor()
+        .map_err(|error| error.to_string())?
+        .map(|mon| {
+            let factor = mon.scale_factor() as f64;
+            MonitorRect {
+                left: mon.position().x as f64 / factor,
+                top: mon.position().y as f64 / factor,
+                width: mon.size().width as f64 / factor,
+                height: mon.size().height as f64 / factor,
+            }
+        })
+        .ok_or_else(|| "no primary monitor".to_string())?;
+
+    let mut recovered = 0usize;
+
+    for (label, win) in app.webview_windows() {
+        if !label.starts_with("pin-") || label.ends_with("-bar") {
+            continue;
+        }
+        let factor = win.scale_factor().unwrap_or(1.0);
+        let Ok(pos) = win.outer_position() else {
+            continue;
+        };
+        let Ok(size) = win.outer_size() else {
+            continue;
+        };
+        let left = pos.x as f64 / factor;
+        let top = pos.y as f64 / factor;
+        let win_w = size.width as f64 / factor;
+        let win_h = size.height as f64 / factor;
+
+        // Fully visible when the whole frame lies inside one monitor.
+        let fully_visible = monitor_rects.iter().any(|rect| {
+            left >= rect.left
+                && top >= rect.top
+                && left + win_w <= rect.left + rect.width
+                && top + win_h <= rect.top + rect.height
+        });
+        if fully_visible {
+            continue;
+        }
+
+        // Center on the primary monitor, then clamp to a reachable strip.
+        let centered = (
+            primary.left + (primary.width - win_w) / 2.0,
+            primary.top + (primary.height - win_h) / 2.0,
+        );
+        let (new_left, new_top) =
+            clamp_origin_to_monitor(centered, win_w, win_h, &primary);
+        win.set_position(tauri::LogicalPosition::new(new_left, new_top))
+            .map_err(|error| error.to_string())?;
         recovered += 1;
     }
 
