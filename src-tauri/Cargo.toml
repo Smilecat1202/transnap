@@ -84,6 +84,7 @@ objc2-app-kit = { version = "0.3.2", features = [
     "NSApplication",
     "NSStatusBar",
     "NSPanel",
+    "NSGraphicsContext",
 ] }
 objc2-vision = "0.3.2"
 objc2-foundation = "0.3.2"

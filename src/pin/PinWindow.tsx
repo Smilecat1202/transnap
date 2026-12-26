@@ -13,8 +13,6 @@ import {
 import { rgbToHex, sampleRgba, type Rgba } from "../capture/color";
 import "./pin.css";
 
-const MIN_ZOOM = 0.15;
-const MAX_ZOOM = 4;
 const MIN_OPACITY = 0.15;
 const THUMB_ZOOM = 0.2;
 // Height of the top strip used to move the whole window (logical points). Must
@@ -56,7 +54,6 @@ function pinIdFromHash(): string {
 
 export default function PinWindow() {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
-  const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [opacity, setOpacity] = useState(1);
   const [flipH, setFlipH] = useState(false);
@@ -65,8 +62,6 @@ export default function PinWindow() {
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [annotTool, setAnnotTool] = useState<AnnotTool>("pencil");
   const [annotColor, setAnnotColor] = useState(COLORS[5]);
-  // Image-content offset inside the viewport (logical points).
-  const [pan, setPan] = useState({ x: 0, y: 0 });
   // Viewport (pin-stage) size, kept in sync with the window.
   const [stageSize, setStageSize] = useState({
     width: window.innerWidth,
@@ -119,7 +114,6 @@ export default function PinWindow() {
   const shapesRef = useRef<Shape[]>([]);
   const annotToolRef = useRef<AnnotTool>("pencil");
   const annotColorRef = useRef(COLORS[5]);
-  const panRef = useRef({ x: 0, y: 0 });
   const annotationCanvasRef = useRef<HTMLCanvasElement>(null);
   // Offscreen canvas holding the unmodified base frame, for pixel sampling.
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -138,59 +132,15 @@ export default function PinWindow() {
   // In-progress polyline vertices (not yet committed), or null when idle.
   const lineStripDraftRef = useRef<{ x: number; y: number }[] | null>(null);
   const id = useRef(pinIdFromHash());
-  // In-content pan gesture state.
-  const panGesture = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    origin: { x: number; y: number };
-  } | null>(null);
 
-  // Current on-screen (visual) size of the image, accounting for zoom and
-  // rotation, in logical points.
-  const getVisualSize = () => {
-    const base = baseSize.current;
-    if (!base) return { w: 0, h: 0 };
-    const z = zoomRef.current;
-    const swapped = rotationRef.current === 90 || rotationRef.current === 270;
-    const dw = (swapped ? base.height : base.width) * z;
-    const dh = (swapped ? base.width : base.height) * z;
-    return { w: swapped ? dh : dw, h: swapped ? dw : dh };
-  };
-
-  // Unrotated element size used for the content box.
+  // Unrotated size of the content box (the image plus its annotation canvas),
+  // in logical points. The backend resizes the whole window to this size (plus
+  // the toolbar strip), so the image is never cropped or stretched.
   const getContentSize = () => {
     const base = baseSize.current;
     if (!base) return { w: 0, h: 0 };
     const z = zoomRef.current;
-    const swapped = rotationRef.current === 90 || rotationRef.current === 270;
-    return {
-      w: (swapped ? base.height : base.width) * z,
-      h: (swapped ? base.width : base.height) * z,
-    };
-  };
-
-  // Keep the image inside the viewport: when it is larger, allow panning up to
-  // its edges; when it is smaller, centre it (no pan).
-  const clampPan = useCallback(
-    (next: { x: number; y: number }) => {
-      const visual = getVisualSize();
-      const maxX =
-        visual.w > stageSize.width ? (visual.w - stageSize.width) / 2 : 0;
-      const maxY =
-        visual.h > stageSize.height ? (visual.h - stageSize.height) / 2 : 0;
-      return {
-        x: Math.min(Math.max(next.x, -maxX), maxX),
-        y: Math.min(Math.max(next.y, -maxY), maxY),
-      };
-    },
-    [stageSize],
-  );
-
-  const commitPan = (next: { x: number; y: number }) => {
-    const clamped = clampPan(next);
-    panRef.current = clamped;
-    setPan(clamped);
+    return { w: base.width * z, h: base.height * z };
   };
 
   const close = useCallback(async () => {
@@ -201,12 +151,6 @@ export default function PinWindow() {
       await getCurrentWindow().close().catch(() => undefined);
     }
   }, []);
-
-  // Re-constrain the pan. The window itself no longer resizes with zoom; zoom
-  // only changes the image inside the viewport, so this just clamps the offset.
-  const applyLayout = useCallback(async () => {
-    commitPan(panRef.current);
-  }, [clampPan]);
 
   // Persist the current appearance; the backend reads the window position, so we
   // only send the values tracked in refs. Failures are non-fatal: a missed save
@@ -226,8 +170,8 @@ export default function PinWindow() {
     }).catch(() => undefined);
   }, []);
 
-  // Track the window/viewport size, including after a manual edge resize, and
-  // re-clamp the pan so the image stays within the viewport.
+  // Track the window/viewport size, including after a backend resize or a manual
+  // edge resize, so the content stays aligned with the real window.
   useEffect(() => {
     const update = () => {
       setStageSize({
@@ -270,7 +214,6 @@ export default function PinWindow() {
         shapesRef.current = Array.isArray(saved.annotations)
           ? saved.annotations
           : [];
-        setZoom(saved.zoom);
         setRotation(saved.rotation);
         setOpacity(saved.opacity);
         setFlipH(saved.flipH);
@@ -283,7 +226,6 @@ export default function PinWindow() {
             enabled: true,
           }).catch(() => undefined);
         }
-        await applyLayout();
       } else {
         // Brand-new pin: the window was created at the capture selection size,
         // which is the base image size, so it starts at zoom 1.
@@ -292,8 +234,6 @@ export default function PinWindow() {
           height: Math.max(40, windowSize.height - TOOLBAR_H),
         };
         zoomRef.current = 1;
-        setZoom(1);
-        await applyLayout();
       }
 
       const bytes = await invoke<number[]>("get_pin_image", {
@@ -307,7 +247,8 @@ export default function PinWindow() {
     return () => {
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [applyLayout]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Save after moving the whole window; onMoved fires continuously, so debounce
   // the write until the user pauses.
@@ -329,26 +270,54 @@ export default function PinWindow() {
     };
   }, [persistCurrent]);
 
+  // Resize the whole window around an anchor. `factor` scales the current zoom;
+  // `client` is the pointer position in window coordinates (wheel), or null to
+  // anchor at the window center (toolbar +/- buttons). The backend performs the
+  // actual resize and off-screen clamp and returns the resulting zoom.
   const applyZoom = useCallback(
-    async (nextZoom: number) => {
-      const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom));
-      zoomRef.current = clamped;
-      setZoom(clamped);
-      commitPan(panRef.current);
+    async (factor: number, client: { x: number; y: number } | null) => {
+      const win = getCurrentWindow();
+      const dpr = await win.scaleFactor();
+      const pos = await win.outerPosition();
+      const winLeft = pos.x / dpr;
+      const winTop = pos.y / dpr;
+
+      let anchorX = 0.5;
+      let anchorY = 0.5;
+      let pointerX = winLeft + stageSize.width / 2;
+      let pointerY = winTop + TOOLBAR_H + stageSize.height / 2;
+      if (client) {
+        anchorX = client.x / stageSize.width;
+        anchorY = (client.y - TOOLBAR_H) / stageSize.height;
+        pointerX = winLeft + client.x;
+        pointerY = winTop + client.y;
+      }
+
+      const newZoom = await invoke<number>("pin_resize", {
+        id: id.current,
+        factor,
+        anchorX,
+        anchorY,
+        pointerX,
+        pointerY,
+      });
+      zoomRef.current = newZoom;
       await persistCurrent();
     },
-    [clampPan, persistCurrent],
+    [persistCurrent, stageSize],
   );
 
   const rotateBy = useCallback(
     async (delta: number) => {
-      const next = (rotationRef.current + delta + 360) % 360;
-      rotationRef.current = next;
-      setRotation(next);
-      commitPan(panRef.current);
+      const newRotation = await invoke<number>("pin_rotate", {
+        id: id.current,
+        delta,
+      });
+      rotationRef.current = newRotation;
+      setRotation(newRotation);
       await persistCurrent();
     },
-    [clampPan, persistCurrent],
+    [persistCurrent],
   );
 
   // Mirror the pin. Flipping never changes the window bounds, only the image's
@@ -393,15 +362,15 @@ export default function PinWindow() {
   }, [persistCurrent]);
 
   // Collapse to a thumbnail (Shift + double-click) or restore the prior zoom.
-  // The window stays put; only the image zoom changes.
+  // The window itself shrinks/grows around its center.
   const toggleThumbnail = useCallback(async () => {
     if (thumbnailRef.current) {
       thumbnailRef.current = false;
-      await applyZoom(preThumbZoomRef.current);
+      await applyZoom(preThumbZoomRef.current / THUMB_ZOOM, null);
     } else {
       preThumbZoomRef.current = zoomRef.current;
       thumbnailRef.current = true;
-      await applyZoom(THUMB_ZOOM);
+      await applyZoom(THUMB_ZOOM / zoomRef.current, null);
     }
   }, [applyZoom]);
 
@@ -768,47 +737,11 @@ export default function PinWindow() {
     void persistCurrent();
   }, [persistCurrent, repaintAnnotations]);
 
-  // Press and drag on the image. When the whole image fits the viewport there is
-  // nothing to pan, so the drag moves the window itself (classic feel); once the
-  // image is zoomed past the viewport, the same drag pans it inside instead.
-  const beginPan = useCallback(
-    (event: ReactPointerEvent) => {
-      if (event.button !== 0 || annotatingRef.current) return;
-      const visual = getVisualSize();
-      const fitsViewport =
-        visual.w <= stageSize.width && visual.h <= stageSize.height;
-      if (fitsViewport) {
-        void getCurrentWindow().startDragging();
-        return;
-      }
-      panGesture.current = {
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startY: event.clientY,
-        origin: { ...panRef.current },
-      };
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-    },
-    [stageSize],
-  );
-
-  const onPanMove = useCallback(
-    (event: ReactPointerEvent) => {
-      const gesture = panGesture.current;
-      if (!gesture || event.pointerId !== gesture.pointerId) return;
-      commitPan({
-        x: gesture.origin.x + event.clientX - gesture.startX,
-        y: gesture.origin.y + event.clientY - gesture.startY,
-      });
-    },
-    [clampPan],
-  );
-
-  const endPan = useCallback((event: ReactPointerEvent) => {
-    const gesture = panGesture.current;
-    if (!gesture || event.pointerId !== gesture.pointerId) return;
-    panGesture.current = null;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  // Press and drag on the image: a plain left drag always moves the whole
+  // window, regardless of zoom, so the behaviour never silently switches.
+  const beginPan = useCallback((event: ReactPointerEvent) => {
+    if (event.button !== 0 || annotatingRef.current) return;
+    void invoke("pin_native_drag").catch(() => undefined);
   }, []);
 
   // Render the pin exactly as it appears—zoom, rotation, flip and opacity—onto
@@ -893,10 +826,10 @@ export default function PinWindow() {
       (event) => {
         switch (event.payload) {
           case "zoom-out":
-            void applyZoom(zoomRef.current / 1.2);
+            void applyZoom(1 / 1.2, null);
             break;
           case "zoom-in":
-            void applyZoom(zoomRef.current * 1.2);
+            void applyZoom(1.2, null);
             break;
           case "rotate-ccw":
             void rotateBy(-90);
@@ -1018,7 +951,7 @@ export default function PinWindow() {
 
   const onWheel = (event: React.WheelEvent) => {
     const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
-    void applyZoom(zoom * factor);
+    void applyZoom(factor, { x: event.clientX, y: event.clientY });
   };
 
   const contentSize = getContentSize();
@@ -1043,13 +976,10 @@ export default function PinWindow() {
               height: contentSize.h,
               left: (stageSize.width - contentSize.w) / 2,
               top: (stageSize.height - contentSize.h) / 2,
-              transform: `translate(${pan.x}px, ${pan.y}px) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
+              transform: `rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
               opacity,
             }}
             onPointerDown={beginPan}
-            onPointerMove={onPanMove}
-            onPointerUp={endPan}
-            onPointerCancel={endPan}
             onWheel={onWheel}
             onDoubleClick={(event) => {
               if (event.shiftKey) void toggleThumbnail();

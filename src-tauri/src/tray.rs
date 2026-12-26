@@ -69,6 +69,10 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     // pin window ignores cursor events.
     let release_through_item =
         MenuItem::with_id(app, "release-through", "取消所有贴图穿透", true, None::<&str>)?;
+    // Manual escape hatch for a pin dragged mostly off-screen, where its narrow
+    // visible strip can fall outside WindowServer's mouse hit routing.
+    let recover_item =
+        MenuItem::with_id(app, "recover-pins", "恢复屏幕外贴图", true, None::<&str>)?;
     let tool_separator = PredefinedMenuItem::separator(app)?;
     let qr_item = MenuItem::with_id(app, "tool-qr", "二维码", true, None::<&str>)?;
     let batch_item = MenuItem::with_id(app, "tool-batch", "图片批处理", true, None::<&str>)?;
@@ -85,6 +89,7 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &pins_separator,
             &toggle_pins_item,
             &release_through_item,
+            &recover_item,
             &tool_separator,
             &qr_item,
             &batch_item,
@@ -109,6 +114,9 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 let _ = crate::pin::toggle_pins(app.clone());
             }
             "release-through" => crate::release_all_pin_through(app),
+            "recover-pins" => {
+                let _ = crate::pin::recover_offscreen_pins(app.clone());
+            }
             "tool-qr" => crate::open_tools_window(app, "qr"),
             "tool-batch" => crate::open_tools_window(app, "batch"),
             "tool-ocr" => crate::open_tools_window(app, "ocr"),
