@@ -39,10 +39,30 @@ pub struct PersistedPin {
     /// Zoom to restore when leaving the thumbnail.
     #[serde(default = "default_one")]
     pub pre_thumb_zoom: f64,
+    /// In-view pan offset (top-left, logical points) used when the zoomed image
+    /// is larger than the window. Zero while the whole image fits.
+    #[serde(default)]
+    pub pan_x: f64,
+    #[serde(default)]
+    pub pan_y: f64,
     /// Annotation shapes added on top of the pin, stored as an opaque JSON array.
     /// The frontend owns the shape schema; the backend only round-trips it.
     #[serde(default = "default_annotations")]
     pub annotations: serde_json::Value,
+}
+
+/// Result of a pin resize: the persisted zoom plus the real window geometry and
+/// the full content size, so the frontend can derive the in-view pan offset.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinResizeResult {
+    pub zoom: f64,
+    pub win_left: f64,
+    pub win_top: f64,
+    pub win_w: f64,
+    pub win_h: f64,
+    pub content_w: f64,
+    pub content_h: f64,
 }
 
 fn default_one() -> f64 {
@@ -224,32 +244,43 @@ struct MonitorRect {
     height: f64,
 }
 
-/// Clamp a window's top-left origin so the frame keeps at least
-/// `MIN_PIN_VISIBLE` points inside `monitor`, independently on each axis.
-/// When the window is larger than the monitor it is pinned to the edge that
-/// preserves the visible strip rather than letting the range invert.
-fn clamp_origin_to_monitor(
+/// Clamp a window's size so it always fits inside `monitor` with the screen
+/// margin on every side. The image keeps its own size inside the window and is
+/// panned in-view; the window itself never grows beyond the display.
+fn clamp_window_size_to_monitor(
+    target_w: f64,
+    target_h: f64,
+    monitor: &MonitorRect,
+) -> (f64, f64) {
+    let max_w = (monitor.width - SCREEN_MARGIN * 2.0).max(80.0);
+    let max_h = (monitor.height - SCREEN_MARGIN * 2.0).max(80.0);
+    (target_w.min(max_w), target_h.min(max_h))
+}
+
+/// Clamp a fully on-screen window origin so the whole frame stays inside
+/// `monitor` with the screen margin (no off-screen strip).
+fn clamp_full_origin_to_monitor(
     origin: (f64, f64),
     win_w: f64,
     win_h: f64,
     monitor: &MonitorRect,
 ) -> (f64, f64) {
     let x = {
-        let lo = monitor.left - win_w + MIN_PIN_VISIBLE;
-        let hi = monitor.left + monitor.width - MIN_PIN_VISIBLE;
+        let lo = monitor.left + SCREEN_MARGIN;
+        let hi = monitor.left + monitor.width - SCREEN_MARGIN - win_w;
         if lo <= hi {
             origin.0.clamp(lo, hi)
         } else {
-            monitor.left
+            lo
         }
     };
     let y = {
-        let lo = monitor.top - win_h + MIN_PIN_VISIBLE;
-        let hi = monitor.top + monitor.height - MIN_PIN_VISIBLE;
+        let lo = monitor.top + SCREEN_MARGIN;
+        let hi = monitor.top + monitor.height - SCREEN_MARGIN - win_h;
         if lo <= hi {
             origin.1.clamp(lo, hi)
         } else {
-            monitor.top
+            lo
         }
     };
     (x, y)
@@ -593,6 +624,8 @@ pub async fn pin_capture(
             flip_v: false,
             thumbnail: false,
             pre_thumb_zoom: 1.0,
+            pan_x: 0.0,
+            pan_y: 0.0,
             annotations: serde_json::json!([]),
         },
     )?;
@@ -664,6 +697,8 @@ pub fn update_pin_state(
     flip_v: bool,
     thumbnail: bool,
     pre_thumb_zoom: f64,
+    pan_x: f64,
+    pan_y: f64,
     annotations: serde_json::Value,
 ) -> Result<(), String> {
     let Some(window) = app.get_webview_window(id.as_str()) else {
@@ -696,6 +731,8 @@ pub fn update_pin_state(
             flip_v,
             thumbnail,
             pre_thumb_zoom,
+            pan_x,
+            pan_y,
             annotations,
         },
     )?;
@@ -752,20 +789,33 @@ pub fn restore_pins(app: &AppHandle) {
         };
         store.insert(&record.id, png);
 
-        // Rebuild at the persisted zoom/rotation so the window opens at the exact
-        // size it had before quitting (no post-mount resize jump).
-        let (restore_w, restore_img_h) =
+        // Rebuild at the persisted zoom/rotation. The window is clamped inside
+        // its monitor so a large image opens fully on-screen and is panned in-view
+        // (the persisted pan offset is restored by the frontend on mount).
+        let (content_w, content_h) =
             visual_image_size(record.width, record.height, record.zoom, record.rotation);
+        let desired_w = content_w;
+        let desired_h = content_h + crate::PIN_TOOLBAR_H;
+        let monitor = best_monitor_for_frame(
+            app,
+            record.x,
+            record.y,
+            desired_w,
+            desired_h,
+        );
+        let (win_w, win_h) = clamp_window_size_to_monitor(desired_w, desired_h, &monitor);
+        let (win_left, win_top) =
+            clamp_full_origin_to_monitor((record.x, record.y), win_w, win_h, &monitor);
 
         let restore_builder = WebviewWindowBuilder::new(
             app,
             record.id.as_str(),
             WebviewUrl::App(format!("index.html#/pin?id={}", record.id).into()),
         )
-        .position(record.x, record.y)
-        // Free image window size; the toolbar is a separate fixed-width window.
-        // Add the 44pt top drag strip that lives inside this window.
-        .inner_size(restore_w, restore_img_h + crate::PIN_TOOLBAR_H)
+        .position(win_left, win_top)
+        // Window stays inside the monitor; the image pans within it. The 44pt
+        // top drag strip is part of this window.
+        .inner_size(win_w, win_h)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -933,16 +983,28 @@ pub(crate) fn ensure_pin_drag_monitor(app: &AppHandle) {
                     if let Some(ns_win) = ev.window(mtm) {
                         let raw = Retained::as_ptr(&ns_win) as *mut NSWindow;
                         if pin_window_is_main(&app, raw) {
-                            // Use the event's own position so the session anchors to
-                            // the mouse-down instant even if the pointer has already
-                            // moved by the time this monitor closure runs.
-                            let loc = ev.locationInWindow();
-                            let win_frame = ns_win.frame();
-                            let global_mouse = NSPoint::new(
-                                win_frame.origin.x + loc.x,
-                                win_frame.origin.y + loc.y,
-                            );
-                            open_drag_session(&ns_win, global_mouse);
+                            // Viewer mode: when the zoomed content overflows the
+                            // viewport, leave the event for the frontend to pan the
+                            // in-view image. Only when the content fits do we open a
+                            // native window-move session (reliable, no dropped first
+                            // frames).
+                            let label_opt = pin_label_for_ns_window(&app, raw);
+                            let wants_pan = label_opt
+                                .as_ref()
+                                .map(|label| pin_is_pannable(&app, label))
+                                .unwrap_or(false);
+                            if !wants_pan {
+                                // Use the event's own position so the session anchors
+                                // to the mouse-down instant even if the pointer has
+                                // already moved by the time this monitor closure runs.
+                                let loc = ev.locationInWindow();
+                                let win_frame = ns_win.frame();
+                                let global_mouse = NSPoint::new(
+                                    win_frame.origin.x + loc.x,
+                                    win_frame.origin.y + loc.y,
+                                );
+                                open_drag_session(&ns_win, global_mouse);
+                            }
                         }
                     }
                 }
@@ -998,6 +1060,54 @@ fn pin_window_is_main(app: &AppHandle, raw: *mut objc2_app_kit::NSWindow) -> boo
         }
     }
     false
+}
+
+/// Map a native window pointer back to its pin label (the main image window
+/// only; never the toolbar or another app window).
+#[cfg(target_os = "macos")]
+fn pin_label_for_ns_window(
+    app: &AppHandle,
+    raw: *mut objc2_app_kit::NSWindow,
+) -> Option<String> {
+    for (label, win) in app.webview_windows() {
+        if !label.starts_with("pin-") || label.ends_with("-bar") {
+            continue;
+        }
+        if let Ok(ptr) = win.ns_window()
+            && ptr as *mut objc2_app_kit::NSWindow == raw
+        {
+            return Some(label);
+        }
+    }
+    None
+}
+
+/// Whether a pin's zoomed content is larger than its viewport (stage), so a
+/// left drag should pan the in-view content rather than move the window. This
+/// mirrors the frontend's automatic switch and uses the live window size plus
+/// the persisted base size/zoom/rotation.
+#[cfg(target_os = "macos")]
+fn pin_is_pannable(app: &AppHandle, label: &str) -> bool {
+    let Some(window) = app.get_webview_window(label) else {
+        return false;
+    };
+    let factor = window.scale_factor().unwrap_or(1.0);
+    let Ok(inner) = window.inner_size() else {
+        return false;
+    };
+    let stage_w = inner.width as f64 / factor;
+    let stage_h = inner.height as f64 / factor - crate::PIN_TOOLBAR_H;
+
+    let Some(record) = load_persisted(app).into_iter().find(|item| item.id == label) else {
+        return false;
+    };
+    let (content_w, content_h) = visual_image_size(
+        record.width,
+        record.height,
+        record.zoom,
+        record.rotation,
+    );
+    content_w > stage_w || content_h > stage_h
 }
 
 /// Build a fresh drag session for a pin window, capturing its current frame,
@@ -1085,12 +1195,14 @@ pub fn pin_native_drag(window: tauri::WebviewWindow) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Resize a pin window around an anchor point. The whole window (image plus the
-/// toolbar strip) is resized, so the image stays fully visible and never
-/// stretches. `factor` scales the current zoom; `anchor_x`/`anchor_y` are the
-/// anchor normalized over the image area (0-1); `pointer_x`/`pointer_y` are the
-/// anchor's screen position in logical points (top-left origin). The result is
-/// clamped to keep a `MIN_PIN_VISIBLE` strip on screen. Returns the new zoom.
+/// Resize a pin around an anchor point. The zoomed image keeps its full size
+/// (content), but the window itself is clamped inside the monitor; when the
+/// image grows beyond the window it is panned in-view rather than pushing the
+/// frame off-screen. `factor` scales the current zoom; `anchor_x`/`anchor_y`
+/// normalize the anchor over the image (0-1); `pointer_x`/`pointer_y` are the
+/// anchor's screen position in logical points (top-left origin). Returns the
+/// new zoom and the real window/content geometry so the frontend can place the
+/// image and derive its pan offset.
 #[tauri::command]
 pub fn pin_resize(
     app: AppHandle,
@@ -1100,7 +1212,7 @@ pub fn pin_resize(
     anchor_y: f64,
     pointer_x: f64,
     pointer_y: f64,
-) -> Result<f64, String> {
+) -> Result<PinResizeResult, String> {
     let window = app
         .get_webview_window(id.as_str())
         .ok_or_else(|| "pin window not found".to_string())?;
@@ -1113,29 +1225,40 @@ pub fn pin_resize(
     let rotation = record.rotation;
     let new_zoom = (record.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
 
-    // New visual image size and full window size.
-    let (new_img_w, new_img_h) =
+    // Full content (image) size and the desired window size.
+    let (content_w, content_h) =
         visual_image_size(record.width, record.height, new_zoom, rotation);
-    let new_win_w = new_img_w;
-    let new_win_h = new_img_h + crate::PIN_TOOLBAR_H;
+    let desired_win_w = content_w;
+    let desired_win_h = content_h + crate::PIN_TOOLBAR_H;
 
-    // Current window geometry (top-left logical).
+    // Current window geometry (top-left logical), used to choose the monitor.
     let scale_factor = window.scale_factor().unwrap_or(1.0);
     let cur_pos = window.outer_position().map_err(|error| error.to_string())?;
     let cur_left = cur_pos.x as f64 / scale_factor;
     let cur_top = cur_pos.y as f64 / scale_factor;
 
-    // Keep the anchor's screen point stationary while the image area grows.
+    let monitor = best_monitor_for_frame(
+        &app,
+        cur_left,
+        cur_top,
+        desired_win_w,
+        desired_win_h,
+    );
+
+    // The window never exceeds the monitor; clamp its size before positioning.
+    let (new_win_w, new_win_h) =
+        clamp_window_size_to_monitor(desired_win_w, desired_win_h, &monitor);
+
+    // Keep the anchor's screen point stationary while the image grows.
     let ax = anchor_x.clamp(0.0, 1.0);
     let ay = anchor_y.clamp(0.0, 1.0);
-    let new_img_left = pointer_x - ax * new_img_w;
-    let new_img_top = pointer_y - ay * new_img_h;
-    let target_origin = (new_img_left, new_img_top - crate::PIN_TOOLBAR_H);
+    let target_img_left = pointer_x - ax * content_w;
+    let target_img_top = pointer_y - ay * content_h;
+    let target_origin = (target_img_left, target_img_top - crate::PIN_TOOLBAR_H);
 
-    // Retain a visible strip on the monitor the window currently occupies.
-    let monitor = best_monitor_for_frame(&app, cur_left, cur_top, new_win_w, new_win_h);
+    // The whole window stays fully on-screen.
     let (new_left, new_top) =
-        clamp_origin_to_monitor(target_origin, new_win_w, new_win_h, &monitor);
+        clamp_full_origin_to_monitor(target_origin, new_win_w, new_win_h, &monitor);
 
     window
         .set_size(tauri::LogicalSize::new(new_win_w, new_win_h))
@@ -1144,13 +1267,21 @@ pub fn pin_resize(
         .set_position(tauri::LogicalPosition::new(new_left, new_top))
         .map_err(|error| error.to_string())?;
 
-    Ok(new_zoom)
+    Ok(PinResizeResult {
+        zoom: new_zoom,
+        win_left: new_left,
+        win_top: new_top,
+        win_w: new_win_w,
+        win_h: new_win_h,
+        content_w,
+        content_h,
+    })
 }
 
-/// Rotate a pin by `delta` degrees (typically ±90). The window is resized so its
-/// axes swap while the image stays fully visible and un-stretched; it rotates
-/// around the window's current center. The result is clamped to keep a visible
-/// strip. Returns the new rotation in degrees.
+/// Rotate a pin by `delta` degrees (typically ±90). The window is clamped
+/// inside the monitor and re-centered across the axis swap; the image keeps its
+/// full size and is panned in-view when it exceeds the window. Returns the new
+/// rotation in degrees. The frontend resets its pan offset after rotation.
 #[tauri::command]
 pub fn pin_rotate(app: AppHandle, id: String, delta: f64) -> Result<f64, String> {
     let window = app
@@ -1165,8 +1296,8 @@ pub fn pin_rotate(app: AppHandle, id: String, delta: f64) -> Result<f64, String>
 
     let (new_img_w, new_img_h) =
         visual_image_size(record.width, record.height, record.zoom, new_rotation);
-    let new_win_w = new_img_w;
-    let new_win_h = new_img_h + crate::PIN_TOOLBAR_H;
+    let desired_win_w = new_img_w;
+    let desired_win_h = new_img_h + crate::PIN_TOOLBAR_H;
 
     // Keep the window's center stationary across the axis swap.
     let factor = window.scale_factor().unwrap_or(1.0);
@@ -1178,11 +1309,19 @@ pub fn pin_rotate(app: AppHandle, id: String, delta: f64) -> Result<f64, String>
     let cur_h = cur_size.height as f64 / factor;
     let center_x = cur_left + cur_w / 2.0;
     let center_y = cur_top + cur_h / 2.0;
-    let target_origin = (center_x - new_win_w / 2.0, center_y - new_win_h / 2.0);
 
-    let monitor = best_monitor_for_frame(&app, cur_left, cur_top, new_win_w, new_win_h);
+    let monitor = best_monitor_for_frame(
+        &app,
+        cur_left,
+        cur_top,
+        desired_win_w,
+        desired_win_h,
+    );
+    let (new_win_w, new_win_h) =
+        clamp_window_size_to_monitor(desired_win_w, desired_win_h, &monitor);
+    let target_origin = (center_x - new_win_w / 2.0, center_y - new_win_h / 2.0);
     let (new_left, new_top) =
-        clamp_origin_to_monitor(target_origin, new_win_w, new_win_h, &monitor);
+        clamp_full_origin_to_monitor(target_origin, new_win_w, new_win_h, &monitor);
 
     window
         .set_size(tauri::LogicalSize::new(new_win_w, new_win_h))
@@ -1336,13 +1475,13 @@ pub fn recover_offscreen_pins(app: AppHandle) -> Result<usize, String> {
             continue;
         }
 
-        // Center on the primary monitor, then clamp to a reachable strip.
+        // Center on the primary monitor, then keep the whole window on-screen.
         let centered = (
             primary.left + (primary.width - win_w) / 2.0,
             primary.top + (primary.height - win_h) / 2.0,
         );
         let (new_left, new_top) =
-            clamp_origin_to_monitor(centered, win_w, win_h, &primary);
+            clamp_full_origin_to_monitor(centered, win_w, win_h, &primary);
         win.set_position(tauri::LogicalPosition::new(new_left, new_top))
             .map_err(|error| error.to_string())?;
         recovered += 1;
@@ -1355,7 +1494,14 @@ pub fn recover_offscreen_pins(app: AppHandle) -> Result<usize, String> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{PersistedPin, PinStore, delete_from_dir, load_from_dir, upsert_to_dir};
+    use super::{
+        clamp_full_origin_to_monitor, clamp_window_size_to_monitor, MonitorRect, PersistedPin,
+        PinStore, delete_from_dir, load_from_dir, upsert_to_dir,
+    };
+
+    fn monitor(left: f64, top: f64, width: f64, height: f64) -> MonitorRect {
+        MonitorRect { left, top, width, height }
+    }
 
     fn sample_pin(id: &str, x: f64, y: f64) -> PersistedPin {
         PersistedPin {
@@ -1372,6 +1518,8 @@ mod tests {
             flip_v: false,
             thumbnail: false,
             pre_thumb_zoom: 1.0,
+            pan_x: 0.0,
+            pan_y: 0.0,
             annotations: serde_json::json!([]),
         }
     }
@@ -1537,5 +1685,85 @@ mod tests {
         assert_eq!(loaded[0].annotations[0]["type"], "arrow");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pan_offsets_round_trip_through_disk() {
+        let dir = temp_pins_dir();
+        let mut pin = sample_pin("pin-1", 10.0, 20.0);
+        pin.pan_x = -120.5;
+        pin.pan_y = -340.0;
+        upsert_to_dir(&dir, pin).unwrap();
+
+        let loaded = load_from_dir(&dir);
+        assert_eq!(loaded[0].pan_x, -120.5);
+        assert_eq!(loaded[0].pan_y, -340.0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_record_defaults_pan_to_zero() {
+        let json = r#"[{"id":"pin-9","x":10,"y":20,"width":100,"height":50}]"#;
+        let records: Vec<PersistedPin> = serde_json::from_str(json).expect("parse legacy");
+        assert_eq!(records[0].pan_x, 0.0);
+        assert_eq!(records[0].pan_y, 0.0);
+    }
+
+    #[test]
+    fn window_size_smaller_than_screen_is_unchanged() {
+        let mon = monitor(0.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(clamp_window_size_to_monitor(100.0, 100.0, &mon), (100.0, 100.0));
+    }
+
+    #[test]
+    fn oversized_window_is_shrunk_to_fit_with_margin() {
+        let mon = monitor(0.0, 0.0, 1920.0, 1080.0);
+        // max = monitor - 2 * margin(16) = 1888 x 1048.
+        assert_eq!(
+            clamp_window_size_to_monitor(3000.0, 3000.0, &mon),
+            (1888.0, 1048.0),
+        );
+    }
+
+    #[test]
+    fn tiny_monitor_keeps_minimum_window_size() {
+        let mon = monitor(0.0, 0.0, 50.0, 50.0);
+        // (50 - 32) would be 18, floored to the 80 minimum.
+        assert_eq!(clamp_window_size_to_monitor(100.0, 100.0, &mon), (80.0, 80.0));
+    }
+
+    #[test]
+    fn full_origin_inside_monitor_is_unchanged() {
+        let mon = monitor(0.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(
+            clamp_full_origin_to_monitor((100.0, 100.0), 400.0, 300.0, &mon),
+            (100.0, 100.0),
+        );
+    }
+
+    #[test]
+    fn full_origin_off_edges_is_pulled_back_with_margin() {
+        let mon = monitor(0.0, 0.0, 1920.0, 1080.0);
+        // Past the top-left: clamped to the margin.
+        assert_eq!(
+            clamp_full_origin_to_monitor((-50.0, -50.0), 400.0, 300.0, &mon),
+            (16.0, 16.0),
+        );
+        // Past the bottom-right: clamped to width/height - margin - window.
+        assert_eq!(
+            clamp_full_origin_to_monitor((2000.0, 2000.0), 400.0, 300.0, &mon),
+            (1504.0, 764.0),
+        );
+    }
+
+    #[test]
+    fn full_origin_pins_to_margin_when_window_exceeds_monitor() {
+        let mon = monitor(0.0, 0.0, 1920.0, 1080.0);
+        // Window larger than the monitor: range inverts, pin to the low edge.
+        assert_eq!(
+            clamp_full_origin_to_monitor((500.0, 500.0), 2000.0, 2000.0, &mon),
+            (16.0, 16.0),
+        );
     }
 }

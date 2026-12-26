@@ -43,8 +43,26 @@ interface SavedPinState {
   flipV: boolean;
   thumbnail: boolean;
   preThumbZoom: number;
+  panX: number;
+  panY: number;
   annotations: Shape[];
 }
+
+// Result of the pin_resize command: real window geometry plus the full content
+// size, used to derive the in-view pan offset.
+interface PinResizeResult {
+  zoom: number;
+  winLeft: number;
+  winTop: number;
+  winW: number;
+  winH: number;
+  contentW: number;
+  contentH: number;
+}
+
+// Clamp a number into [lo, hi].
+const clampNum = (v: number, lo: number, hi: number) =>
+  Math.min(hi, Math.max(lo, v));
 
 function pinIdFromHash(): string {
   const query = window.location.hash.split("?")[1] ?? "";
@@ -67,6 +85,9 @@ export default function PinWindow() {
     width: window.innerWidth,
     height: window.innerHeight - TOOLBAR_H,
   });
+  // In-view pan offset (top-left, logical). Only used while the zoomed content
+  // is larger than the viewport; mirrored into panRef for use inside callbacks.
+  const [pan, setPan] = useState({ x: 0, y: 0 });
   const [textDraft, setTextDraft] = useState<{
     x: number;
     y: number;
@@ -110,6 +131,16 @@ export default function PinWindow() {
   const flipVRef = useRef(false);
   const thumbnailRef = useRef(false);
   const preThumbZoomRef = useRef(1);
+  const panRef = useRef({ x: 0, y: 0 });
+  // Active in-view content drag (pointer captured on the content box).
+  const panGestureRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originPanX: number;
+    originPanY: number;
+  }>({ active: false, pointerId: -1, startX: 0, startY: 0, originPanX: 0, originPanY: 0 });
   const annotatingRef = useRef(false);
   const shapesRef = useRef<Shape[]>([]);
   const annotToolRef = useRef<AnnotTool>("pencil");
@@ -166,6 +197,8 @@ export default function PinWindow() {
       flipV: flipVRef.current,
       thumbnail: thumbnailRef.current,
       preThumbZoom: preThumbZoomRef.current,
+      panX: panRef.current.x,
+      panY: panRef.current.y,
       annotations: shapesRef.current,
     }).catch(() => undefined);
   }, []);
@@ -211,6 +244,8 @@ export default function PinWindow() {
         flipVRef.current = saved.flipV;
         thumbnailRef.current = saved.thumbnail;
         preThumbZoomRef.current = saved.preThumbZoom;
+        panRef.current = { x: saved.panX ?? 0, y: saved.panY ?? 0 };
+        setPan(panRef.current);
         shapesRef.current = Array.isArray(saved.annotations)
           ? saved.annotations
           : [];
@@ -270,10 +305,11 @@ export default function PinWindow() {
     };
   }, [persistCurrent]);
 
-  // Resize the whole window around an anchor. `factor` scales the current zoom;
-  // `client` is the pointer position in window coordinates (wheel), or null to
-  // anchor at the window center (toolbar +/- buttons). The backend performs the
-  // actual resize and off-screen clamp and returns the resulting zoom.
+  // Resize around an anchor. `factor` scales the current zoom; `client` is the
+  // pointer position in window coordinates (wheel), or null to anchor at the
+  // window center (toolbar +/-). The backend clamps the window inside the
+  // monitor and returns its real geometry plus the full content size; the pan
+  // offset is derived here so the anchor point stays under the pointer.
   const applyZoom = useCallback(
     async (factor: number, client: { x: number; y: number } | null) => {
       const win = getCurrentWindow();
@@ -293,7 +329,7 @@ export default function PinWindow() {
         pointerY = winTop + client.y;
       }
 
-      const newZoom = await invoke<number>("pin_resize", {
+      const result = await invoke<PinResizeResult>("pin_resize", {
         id: id.current,
         factor,
         anchorX,
@@ -301,7 +337,39 @@ export default function PinWindow() {
         pointerX,
         pointerY,
       });
-      zoomRef.current = newZoom;
+      zoomRef.current = result.zoom;
+
+      // New viewport (stage) size from the real clamped window.
+      const stageW = result.winW;
+      const stageH = result.winH - TOOLBAR_H;
+
+      // Pointer position relative to the stage.
+      let relX = stageW / 2;
+      let relY = stageH / 2;
+      if (client) {
+        relX = pointerX - result.winLeft;
+        relY = pointerY - result.winTop - TOOLBAR_H;
+      }
+
+      // Place the content so its anchor point lands under the pointer.
+      let nextPanX = relX - anchorX * result.contentW;
+      let nextPanY = relY - anchorY * result.contentH;
+
+      // When the content fits, the layout centers it (pan ignored). Otherwise
+      // clamp the pan so the image can reach both edges.
+      if (result.contentW > stageW) {
+        nextPanX = clampNum(nextPanX, stageW - result.contentW, 0);
+      } else {
+        nextPanX = 0;
+      }
+      if (result.contentH > stageH) {
+        nextPanY = clampNum(nextPanY, stageH - result.contentH, 0);
+      } else {
+        nextPanY = 0;
+      }
+      panRef.current = { x: nextPanX, y: nextPanY };
+      setPan(panRef.current);
+
       await persistCurrent();
     },
     [persistCurrent, stageSize],
@@ -315,6 +383,9 @@ export default function PinWindow() {
       });
       rotationRef.current = newRotation;
       setRotation(newRotation);
+      // Rotation re-centers the window, so any in-view pan is no longer valid.
+      panRef.current = { x: 0, y: 0 };
+      setPan(panRef.current);
       await persistCurrent();
     },
     [persistCurrent],
@@ -737,12 +808,70 @@ export default function PinWindow() {
     void persistCurrent();
   }, [persistCurrent, repaintAnnotations]);
 
-  // Press and drag on the image: a plain left drag always moves the whole
-  // window, regardless of zoom, so the behaviour never silently switches.
-  const beginPan = useCallback((event: ReactPointerEvent) => {
-    if (event.button !== 0 || annotatingRef.current) return;
-    void invoke("pin_native_drag").catch(() => undefined);
-  }, []);
+  // Press and drag on the image. When the zoomed content is larger than the
+  // viewport, the drag pans the content inside the fixed window (viewer mode);
+  // when the content fits, the drag moves the whole window. The switch is
+  // automatic so long images always let you reach both the top and bottom.
+  const beginPan = useCallback(
+    (event: ReactPointerEvent) => {
+      if (event.button !== 0 || annotatingRef.current) return;
+      const cs = getContentSize();
+      const pannable = cs.w > stageSize.width || cs.h > stageSize.height;
+      if (pannable) {
+        panGestureRef.current = {
+          active: true,
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          originPanX: panRef.current.x,
+          originPanY: panRef.current.y,
+        };
+        try {
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+        } catch {
+          /* pointer capture unavailable; move/up still fire on the element */
+        }
+      } else {
+        void invoke("pin_native_drag").catch(() => undefined);
+      }
+    },
+    [stageSize],
+  );
+
+  // While captured, move the content within the viewport and clamp each axis so
+  // the image cannot be dragged past its own edges.
+  const onContentPointerMove = (event: ReactPointerEvent) => {
+    const g = panGestureRef.current;
+    if (!g.active || event.pointerId !== g.pointerId) return;
+    const cs = getContentSize();
+    let nextPanX = g.originPanX + (event.clientX - g.startX);
+    let nextPanY = g.originPanY + (event.clientY - g.startY);
+    if (cs.w > stageSize.width) {
+      nextPanX = clampNum(nextPanX, stageSize.width - cs.w, 0);
+    } else {
+      nextPanX = 0;
+    }
+    if (cs.h > stageSize.height) {
+      nextPanY = clampNum(nextPanY, stageSize.height - cs.h, 0);
+    } else {
+      nextPanY = 0;
+    }
+    panRef.current = { x: nextPanX, y: nextPanY };
+    setPan(panRef.current);
+  };
+
+  // Release the capture and persist the final pan offset.
+  const onContentPointerUp = (event: ReactPointerEvent) => {
+    const g = panGestureRef.current;
+    if (!g.active || event.pointerId !== g.pointerId) return;
+    g.active = false;
+    try {
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+    } catch {
+      /* ignore */
+    }
+    void persistCurrent();
+  };
 
   // Render the pin exactly as it appears—zoom, rotation, flip and opacity—onto
   // an offscreen canvas and return PNG bytes. The output bounds swap axes at
@@ -956,6 +1085,19 @@ export default function PinWindow() {
 
   const contentSize = getContentSize();
 
+  // Content position inside the stage: centered when it fits, otherwise the
+  // clamped pan offset. Both edges are reachable when the content overflows.
+  const contentLayout = {
+    left:
+      contentSize.w <= stageSize.width
+        ? (stageSize.width - contentSize.w) / 2
+        : clampNum(pan.x, stageSize.width - contentSize.w, 0),
+    top:
+      contentSize.h <= stageSize.height
+        ? (stageSize.height - contentSize.h) / 2
+        : clampNum(pan.y, stageSize.height - contentSize.h, 0),
+  };
+
   return (
     <div className="pin-root">
       {/* Top strip: drag here to move the whole window (stays on-screen). */}
@@ -974,12 +1116,16 @@ export default function PinWindow() {
             style={{
               width: contentSize.w,
               height: contentSize.h,
-              left: (stageSize.width - contentSize.w) / 2,
-              top: (stageSize.height - contentSize.h) / 2,
+              left: contentLayout.left,
+              top: contentLayout.top,
               transform: `rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
               opacity,
+              touchAction: "none",
             }}
             onPointerDown={beginPan}
+            onPointerMove={onContentPointerMove}
+            onPointerUp={onContentPointerUp}
+            onPointerCancel={onContentPointerUp}
             onWheel={onWheel}
             onDoubleClick={(event) => {
               if (event.shiftKey) void toggleThumbnail();
