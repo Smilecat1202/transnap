@@ -16,11 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Windows 在云端原生构建；macOS 安装包改用本地构建，
+          # 以使用钥匙串内的稳定签名证书（TCC 授权跨构建沿用），私钥不上传云端。
           - os: windows-latest
             args: ""
-          # universal 通用包：一个 dmg 同时支持 Intel 与 Apple Silicon
-          - os: macos-latest
-            args: "--target universal-apple-darwin"
 
     steps:
       - name: Checkout
