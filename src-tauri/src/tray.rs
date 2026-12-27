@@ -67,8 +67,13 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         MenuItem::with_id(app, "toggle-pins", "显示/隐藏所有贴图", true, None::<&str>)?;
     // Escape hatch for click-through: a tray click is delivered even when every
     // pin window ignores cursor events.
-    let release_through_item =
-        MenuItem::with_id(app, "release-through", "取消所有贴图穿透", true, None::<&str>)?;
+    let release_through_item = MenuItem::with_id(
+        app,
+        "release-through",
+        "取消所有贴图穿透",
+        true,
+        None::<&str>,
+    )?;
     // Manual escape hatch for a pin dragged mostly off-screen, where its narrow
     // visible strip can fall outside WindowServer's mouse hit routing.
     let recover_item =

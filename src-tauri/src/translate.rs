@@ -251,8 +251,7 @@ fn parse_translation_array(content: &str) -> Result<Vec<Value>, String> {
     }
     // Salvage every complete object and drop a partial trailing object; the
     // ids it never reached keep their source text via the fallback mapping.
-    repair_truncated_array(span)
-        .ok_or_else(|| "could not parse translated JSON array".to_string())
+    repair_truncated_array(span).ok_or_else(|| "could not parse translated JSON array".to_string())
 }
 
 /// Recover complete objects from a possibly truncated array. A length-cut

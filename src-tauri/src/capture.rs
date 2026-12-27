@@ -53,9 +53,7 @@ pub fn play_shutter_sound() {
 /// binary (see assets/make_shutter.py), so it works offline and needs no files.
 #[cfg(target_os = "windows")]
 pub fn play_shutter_sound() {
-    use windows::Win32::Media::Audio::{
-        PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT,
-    };
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
     use windows::core::PCWSTR;
 
     // Static bytes stay valid for the whole async playback. With SND_MEMORY the
@@ -65,13 +63,7 @@ pub fn play_shutter_sound() {
 
     // Async keeps the UI thread free; NODEFAULT suppresses the fallback beep if
     // the buffer ever fails to parse.
-    let _ = unsafe {
-        PlaySoundW(
-            sound,
-            None,
-            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
-        )
-    };
+    let _ = unsafe { PlaySoundW(sound, None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -341,9 +333,9 @@ fn capture_monitor_direct(
     height: i32,
 ) -> Result<Vec<u8>, String> {
     use windows::Win32::Graphics::Gdi::{
-        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BitBlt, CreateCompatibleBitmap,
-        CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetWindowDC,
-        HGDIOBJ, ReleaseDC, SelectObject, SRCCOPY,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetWindowDC, HGDIOBJ, ReleaseDC,
+        SRCCOPY, SelectObject,
     };
     use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 
@@ -890,9 +882,7 @@ pub fn get_window_rects() -> Result<Vec<WindowRect>, String> {
 fn scale_for_physical_point(x: i32, y: i32, monitor_infos: &[(Rect, f64)]) -> f64 {
     monitor_infos
         .iter()
-        .find(|(rect, _)| {
-            x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom()
-        })
+        .find(|(rect, _)| x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom())
         .map(|(_, scale)| *scale)
         .unwrap_or(1.0)
 }

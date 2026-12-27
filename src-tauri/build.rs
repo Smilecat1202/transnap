@@ -1,8 +1,12 @@
 fn main() {
     tauri_build::build();
 
-    #[cfg(target_os = "macos")]
-    {
+    // build.rs always compiles and runs on the host (macOS), so `cfg(target_os)`
+    // here reports the host OS even when cross-compiling to Windows. Inspect the
+    // TARGET triple instead, so Apple-only framework linking is gated on the real
+    // target and does not leak into a Windows build.
+    let target = std::env::var("TARGET").unwrap_or_default();
+    if target.contains("apple") {
         // CGEvent keyboard synthesis for plain-text paste lives in CoreGraphics.
         println!("cargo:rustc-link-lib=framework=CoreGraphics");
         // Accessibility hit-testing (AXUIElement…) lives in ApplicationServices.

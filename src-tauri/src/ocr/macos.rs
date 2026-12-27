@@ -2,8 +2,8 @@ use core::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use objc2::rc::autoreleasepool;
 use objc2::AnyThread;
+use objc2::rc::autoreleasepool;
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
 use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequestTextRecognitionLevel};

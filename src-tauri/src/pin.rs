@@ -214,6 +214,7 @@ impl PinStore {
 const SCREEN_MARGIN: f64 = 16.0;
 /// Minimum on-screen strip (logical points) retained when a pin is dragged past
 /// a screen edge, so a partially off-screen window can always be grabbed back.
+#[cfg(target_os = "macos")]
 const MIN_PIN_VISIBLE: f64 = 40.0;
 /// Allowed zoom range for a pin, matching the frontend constants.
 const MIN_ZOOM: f64 = 0.15;
@@ -221,12 +222,7 @@ const MAX_ZOOM: f64 = 4.0;
 
 /// On-screen (visual) image size for a base image at `zoom`, accounting for the
 /// axis swap at 90°/270°. Logical points; the toolbar strip is excluded.
-fn visual_image_size(
-    base_w: f64,
-    base_h: f64,
-    zoom: f64,
-    rotation: f64,
-) -> (f64, f64) {
+fn visual_image_size(base_w: f64, base_h: f64, zoom: f64, rotation: f64) -> (f64, f64) {
     let w = base_w * zoom;
     let h = base_h * zoom;
     if rotation == 90.0 || rotation == 270.0 {
@@ -247,11 +243,7 @@ struct MonitorRect {
 /// Clamp a window's size so it always fits inside `monitor` with the screen
 /// margin on every side. The image keeps its own size inside the window and is
 /// panned in-view; the window itself never grows beyond the display.
-fn clamp_window_size_to_monitor(
-    target_w: f64,
-    target_h: f64,
-    monitor: &MonitorRect,
-) -> (f64, f64) {
+fn clamp_window_size_to_monitor(target_w: f64, target_h: f64, monitor: &MonitorRect) -> (f64, f64) {
     let max_w = (monitor.width - SCREEN_MARGIN * 2.0).max(80.0);
     let max_h = (monitor.height - SCREEN_MARGIN * 2.0).max(80.0);
     (target_w.min(max_w), target_h.min(max_h))
@@ -268,20 +260,12 @@ fn clamp_full_origin_to_monitor(
     let x = {
         let lo = monitor.left + SCREEN_MARGIN;
         let hi = monitor.left + monitor.width - SCREEN_MARGIN - win_w;
-        if lo <= hi {
-            origin.0.clamp(lo, hi)
-        } else {
-            lo
-        }
+        if lo <= hi { origin.0.clamp(lo, hi) } else { lo }
     };
     let y = {
         let lo = monitor.top + SCREEN_MARGIN;
         let hi = monitor.top + monitor.height - SCREEN_MARGIN - win_h;
-        if lo <= hi {
-            origin.1.clamp(lo, hi)
-        } else {
-            lo
-        }
+        if lo <= hi { origin.1.clamp(lo, hi) } else { lo }
     };
     (x, y)
 }
@@ -297,34 +281,33 @@ fn best_monitor_for_frame(
 ) -> MonitorRect {
     let mut monitors: Vec<(MonitorRect, f64)> = Vec::new();
     for mon in app.available_monitors().unwrap_or_default() {
-        let factor = mon.scale_factor() as f64;
+        let factor = mon.scale_factor();
         let rect = MonitorRect {
             left: mon.position().x as f64 / factor,
             top: mon.position().y as f64 / factor,
             width: mon.size().width as f64 / factor,
             height: mon.size().height as f64 / factor,
         };
-        let overlap_x = (frame_left + frame_w).min(rect.left + rect.width)
-            - frame_left.max(rect.left);
-        let overlap_y = (frame_top + frame_h).min(rect.top + rect.height)
-            - frame_top.max(rect.top);
+        let overlap_x =
+            (frame_left + frame_w).min(rect.left + rect.width) - frame_left.max(rect.left);
+        let overlap_y = (frame_top + frame_h).min(rect.top + rect.height) - frame_top.max(rect.top);
         let area = overlap_x.max(0.0) * overlap_y.max(0.0);
         monitors.push((rect, area));
     }
     monitors.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    if let Some((rect, area)) = monitors.first() {
-        if *area > 0.0 {
-            return MonitorRect {
-                left: rect.left,
-                top: rect.top,
-                width: rect.width,
-                height: rect.height,
-            };
-        }
+    if let Some((rect, area)) = monitors.first()
+        && *area > 0.0
+    {
+        return MonitorRect {
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+        };
     }
     // Fallback: primary monitor.
     if let Some(mon) = app.primary_monitor().ok().flatten() {
-        let factor = mon.scale_factor() as f64;
+        let factor = mon.scale_factor();
         return MonitorRect {
             left: mon.position().x as f64 / factor,
             top: mon.position().y as f64 / factor,
@@ -332,12 +315,16 @@ fn best_monitor_for_frame(
             height: mon.size().height as f64 / factor,
         };
     }
-    monitors.into_iter().next().map(|(r, _)| r).unwrap_or(MonitorRect {
-        left: 0.0,
-        top: 0.0,
-        width: f64::INFINITY,
-        height: f64::INFINITY,
-    })
+    monitors
+        .into_iter()
+        .next()
+        .map(|(r, _)| r)
+        .unwrap_or(MonitorRect {
+            left: 0.0,
+            top: 0.0,
+            width: f64::INFINITY,
+            height: f64::INFINITY,
+        })
 }
 
 /// Fit a pin's initial window inside the target monitor so a large capture or
@@ -370,9 +357,7 @@ fn fit_initial_geometry(
         }
     }
     let primary = app.primary_monitor().ok().flatten();
-    let chosen = chosen
-        .or_else(|| primary.as_ref())
-        .or_else(|| monitors.first());
+    let chosen = chosen.or(primary.as_ref()).or_else(|| monitors.first());
 
     let Some(mon) = chosen else {
         return (origin_x, origin_y - crate::PIN_TOOLBAR_H, img_w, img_h);
@@ -796,13 +781,7 @@ pub fn restore_pins(app: &AppHandle) {
             visual_image_size(record.width, record.height, record.zoom, record.rotation);
         let desired_w = content_w;
         let desired_h = content_h + crate::PIN_TOOLBAR_H;
-        let monitor = best_monitor_for_frame(
-            app,
-            record.x,
-            record.y,
-            desired_w,
-            desired_h,
-        );
+        let monitor = best_monitor_for_frame(app, record.x, record.y, desired_w, desired_h);
         let (win_w, win_h) = clamp_window_size_to_monitor(desired_w, desired_h, &monitor);
         let (win_left, win_top) =
             clamp_full_origin_to_monitor((record.x, record.y), win_w, win_h, &monitor);
@@ -863,7 +842,10 @@ pub fn restore_pins(app: &AppHandle) {
         let bar_builder = bar_builder.no_redirection_bitmap(true);
 
         if let Err(error) = bar_builder.build() {
-            eprintln!("[transnap] failed to restore pin bar {}: {error}", record.id);
+            eprintln!(
+                "[transnap] failed to restore pin bar {}: {error}",
+                record.id
+            );
         }
     }
 
@@ -938,13 +920,11 @@ struct DragSession {
 
 /// The currently active drag, if any.
 #[cfg(target_os = "macos")]
-static PIN_DRAG_SESSION: std::sync::Mutex<Option<DragSession>> =
-    std::sync::Mutex::new(None);
+static PIN_DRAG_SESSION: std::sync::Mutex<Option<DragSession>> = std::sync::Mutex::new(None);
 
 /// Raw pointer to the long-lived monitor; `None` when not installed yet.
 #[cfg(target_os = "macos")]
-static PIN_DRAG_MONITOR: std::sync::Mutex<Option<usize>> =
-    std::sync::Mutex::new(None);
+static PIN_DRAG_MONITOR: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
 
 /// Install the single long-lived drag monitor once. Safe to call repeatedly.
 #[cfg(target_os = "macos")]
@@ -979,32 +959,30 @@ pub(crate) fn ensure_pin_drag_monitor(app: &AppHandle) {
                 // dragged event can arrive. The async IPC path used to build the
                 // session too late, so the first drag moves were silently dropped.
                 let mtm = objc2::MainThreadMarker::new().unwrap();
-                if !is_shift {
-                    if let Some(ns_win) = ev.window(mtm) {
-                        let raw = Retained::as_ptr(&ns_win) as *mut NSWindow;
-                        if pin_window_is_main(&app, raw) {
-                            // Viewer mode: when the zoomed content overflows the
-                            // viewport, leave the event for the frontend to pan the
-                            // in-view image. Only when the content fits do we open a
-                            // native window-move session (reliable, no dropped first
-                            // frames).
-                            let label_opt = pin_label_for_ns_window(&app, raw);
-                            let wants_pan = label_opt
-                                .as_ref()
-                                .map(|label| pin_is_pannable(&app, label))
-                                .unwrap_or(false);
-                            if !wants_pan {
-                                // Use the event's own position so the session anchors
-                                // to the mouse-down instant even if the pointer has
-                                // already moved by the time this monitor closure runs.
-                                let loc = ev.locationInWindow();
-                                let win_frame = ns_win.frame();
-                                let global_mouse = NSPoint::new(
-                                    win_frame.origin.x + loc.x,
-                                    win_frame.origin.y + loc.y,
-                                );
-                                open_drag_session(&ns_win, global_mouse);
-                            }
+                if !is_shift && let Some(ns_win) = ev.window(mtm) {
+                    let raw = Retained::as_ptr(&ns_win) as *mut NSWindow;
+                    if pin_window_is_main(&app, raw) {
+                        // Viewer mode: when the zoomed content overflows the
+                        // viewport, leave the event for the frontend to pan the
+                        // in-view image. Only when the content fits do we open a
+                        // native window-move session (reliable, no dropped first
+                        // frames).
+                        let label_opt = pin_label_for_ns_window(&app, raw);
+                        let wants_pan = label_opt
+                            .as_ref()
+                            .map(|label| pin_is_pannable(&app, label))
+                            .unwrap_or(false);
+                        if !wants_pan {
+                            // Use the event's own position so the session anchors
+                            // to the mouse-down instant even if the pointer has
+                            // already moved by the time this monitor closure runs.
+                            let loc = ev.locationInWindow();
+                            let win_frame = ns_win.frame();
+                            let global_mouse = NSPoint::new(
+                                win_frame.origin.x + loc.x,
+                                win_frame.origin.y + loc.y,
+                            );
+                            open_drag_session(&ns_win, global_mouse);
                         }
                     }
                 }
@@ -1028,12 +1006,11 @@ pub(crate) fn ensure_pin_drag_monitor(app: &AppHandle) {
             event.as_ptr()
         });
 
-        let mask = NSEventMask::LeftMouseDown
-            | NSEventMask::LeftMouseDragged
-            | NSEventMask::LeftMouseUp;
-        if let Some(token) = unsafe {
-            NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block)
-        } {
+        let mask =
+            NSEventMask::LeftMouseDown | NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp;
+        if let Some(token) =
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) }
+        {
             let raw: *mut AnyObject = Retained::into_raw(token);
             *PIN_DRAG_MONITOR.lock().unwrap() = Some(raw as usize);
         }
@@ -1053,10 +1030,10 @@ fn pin_window_is_main(app: &AppHandle, raw: *mut objc2_app_kit::NSWindow) -> boo
         if !label.starts_with("pin-") || label.ends_with("-bar") {
             continue;
         }
-        if let Ok(ptr) = win.ns_window() {
-            if ptr as *mut objc2_app_kit::NSWindow == raw {
-                return true;
-            }
+        if let Ok(ptr) = win.ns_window()
+            && ptr as *mut objc2_app_kit::NSWindow == raw
+        {
+            return true;
         }
     }
     false
@@ -1065,10 +1042,7 @@ fn pin_window_is_main(app: &AppHandle, raw: *mut objc2_app_kit::NSWindow) -> boo
 /// Map a native window pointer back to its pin label (the main image window
 /// only; never the toolbar or another app window).
 #[cfg(target_os = "macos")]
-fn pin_label_for_ns_window(
-    app: &AppHandle,
-    raw: *mut objc2_app_kit::NSWindow,
-) -> Option<String> {
+fn pin_label_for_ns_window(app: &AppHandle, raw: *mut objc2_app_kit::NSWindow) -> Option<String> {
     for (label, win) in app.webview_windows() {
         if !label.starts_with("pin-") || label.ends_with("-bar") {
             continue;
@@ -1098,15 +1072,14 @@ fn pin_is_pannable(app: &AppHandle, label: &str) -> bool {
     let stage_w = inner.width as f64 / factor;
     let stage_h = inner.height as f64 / factor - crate::PIN_TOOLBAR_H;
 
-    let Some(record) = load_persisted(app).into_iter().find(|item| item.id == label) else {
+    let Some(record) = load_persisted(app)
+        .into_iter()
+        .find(|item| item.id == label)
+    else {
         return false;
     };
-    let (content_w, content_h) = visual_image_size(
-        record.width,
-        record.height,
-        record.zoom,
-        record.rotation,
-    );
+    let (content_w, content_h) =
+        visual_image_size(record.width, record.height, record.zoom, record.rotation);
     content_w > stage_w || content_h > stage_h
 }
 
@@ -1190,9 +1163,7 @@ pub fn pin_native_drag(app: AppHandle, window: tauri::WebviewWindow) -> Result<(
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
 pub fn pin_native_drag(window: tauri::WebviewWindow) -> Result<(), String> {
-    window
-        .start_dragging()
-        .map_err(|error| error.to_string())
+    window.start_dragging().map_err(|error| error.to_string())
 }
 
 /// Resize a pin around an anchor point. The zoomed image keeps its full size
@@ -1226,8 +1197,7 @@ pub fn pin_resize(
     let new_zoom = (record.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
 
     // Full content (image) size and the desired window size.
-    let (content_w, content_h) =
-        visual_image_size(record.width, record.height, new_zoom, rotation);
+    let (content_w, content_h) = visual_image_size(record.width, record.height, new_zoom, rotation);
     let desired_win_w = content_w;
     let desired_win_h = content_h + crate::PIN_TOOLBAR_H;
 
@@ -1237,13 +1207,7 @@ pub fn pin_resize(
     let cur_left = cur_pos.x as f64 / scale_factor;
     let cur_top = cur_pos.y as f64 / scale_factor;
 
-    let monitor = best_monitor_for_frame(
-        &app,
-        cur_left,
-        cur_top,
-        desired_win_w,
-        desired_win_h,
-    );
+    let monitor = best_monitor_for_frame(&app, cur_left, cur_top, desired_win_w, desired_win_h);
 
     // The window never exceeds the monitor; clamp its size before positioning.
     let (new_win_w, new_win_h) =
@@ -1310,13 +1274,7 @@ pub fn pin_rotate(app: AppHandle, id: String, delta: f64) -> Result<f64, String>
     let center_x = cur_left + cur_w / 2.0;
     let center_y = cur_top + cur_h / 2.0;
 
-    let monitor = best_monitor_for_frame(
-        &app,
-        cur_left,
-        cur_top,
-        desired_win_w,
-        desired_win_h,
-    );
+    let monitor = best_monitor_for_frame(&app, cur_left, cur_top, desired_win_w, desired_win_h);
     let (new_win_w, new_win_h) =
         clamp_window_size_to_monitor(desired_win_w, desired_win_h, &monitor);
     let target_origin = (center_x - new_win_w / 2.0, center_y - new_win_h / 2.0);
@@ -1332,7 +1290,6 @@ pub fn pin_rotate(app: AppHandle, id: String, delta: f64) -> Result<f64, String>
 
     Ok(new_rotation)
 }
-
 
 /// display, so a window stranded across screen edges (where its narrow visible
 /// strip can fall outside WindowServer's hit routing) is always recoverable.
@@ -1423,7 +1380,7 @@ pub fn recover_offscreen_pins(app: AppHandle) -> Result<usize, String> {
     // Logical rectangles for every monitor.
     let mut monitor_rects: Vec<MonitorRect> = Vec::new();
     for mon in app.available_monitors().unwrap_or_default() {
-        let factor = mon.scale_factor() as f64;
+        let factor = mon.scale_factor();
         monitor_rects.push(MonitorRect {
             left: mon.position().x as f64 / factor,
             top: mon.position().y as f64 / factor,
@@ -1436,7 +1393,7 @@ pub fn recover_offscreen_pins(app: AppHandle) -> Result<usize, String> {
         .primary_monitor()
         .map_err(|error| error.to_string())?
         .map(|mon| {
-            let factor = mon.scale_factor() as f64;
+            let factor = mon.scale_factor();
             MonitorRect {
                 left: mon.position().x as f64 / factor,
                 top: mon.position().y as f64 / factor,
@@ -1480,8 +1437,7 @@ pub fn recover_offscreen_pins(app: AppHandle) -> Result<usize, String> {
             primary.left + (primary.width - win_w) / 2.0,
             primary.top + (primary.height - win_h) / 2.0,
         );
-        let (new_left, new_top) =
-            clamp_full_origin_to_monitor(centered, win_w, win_h, &primary);
+        let (new_left, new_top) = clamp_full_origin_to_monitor(centered, win_w, win_h, &primary);
         win.set_position(tauri::LogicalPosition::new(new_left, new_top))
             .map_err(|error| error.to_string())?;
         recovered += 1;
@@ -1495,12 +1451,17 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{
-        clamp_full_origin_to_monitor, clamp_window_size_to_monitor, MonitorRect, PersistedPin,
-        PinStore, delete_from_dir, load_from_dir, upsert_to_dir,
+        MonitorRect, PersistedPin, PinStore, clamp_full_origin_to_monitor,
+        clamp_window_size_to_monitor, delete_from_dir, load_from_dir, upsert_to_dir,
     };
 
     fn monitor(left: f64, top: f64, width: f64, height: f64) -> MonitorRect {
-        MonitorRect { left, top, width, height }
+        MonitorRect {
+            left,
+            top,
+            width,
+            height,
+        }
     }
 
     fn sample_pin(id: &str, x: f64, y: f64) -> PersistedPin {
@@ -1713,7 +1674,10 @@ mod tests {
     #[test]
     fn window_size_smaller_than_screen_is_unchanged() {
         let mon = monitor(0.0, 0.0, 1920.0, 1080.0);
-        assert_eq!(clamp_window_size_to_monitor(100.0, 100.0, &mon), (100.0, 100.0));
+        assert_eq!(
+            clamp_window_size_to_monitor(100.0, 100.0, &mon),
+            (100.0, 100.0)
+        );
     }
 
     #[test]
@@ -1730,7 +1694,10 @@ mod tests {
     fn tiny_monitor_keeps_minimum_window_size() {
         let mon = monitor(0.0, 0.0, 50.0, 50.0);
         // (50 - 32) would be 18, floored to the 80 minimum.
-        assert_eq!(clamp_window_size_to_monitor(100.0, 100.0, &mon), (80.0, 80.0));
+        assert_eq!(
+            clamp_window_size_to_monitor(100.0, 100.0, &mon),
+            (80.0, 80.0)
+        );
     }
 
     #[test]

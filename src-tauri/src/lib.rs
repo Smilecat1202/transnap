@@ -64,7 +64,7 @@ fn activate_app() {
 /// the app (letting its window become key) and never changes the policy.
 #[cfg(target_os = "macos")]
 fn activate_app_any_thread(app: &AppHandle) {
-    let _ = app.run_on_main_thread(move || activate_app());
+    let _ = app.run_on_main_thread(activate_app);
 }
 
 /// `applicationShouldTerminate:` callback. The tray "退出" item sets the
@@ -84,12 +84,11 @@ unsafe extern "C-unwind" fn app_should_terminate(
     }
     // NSTerminateCancel: hide the window. The app is already a permanent
     // accessory, so no policy change is needed; it stays resident in the menu bar.
-    if let Some(app) = APP_HANDLE.get() {
-        if let Some(main) = app.get_webview_window("main")
-            && let Err(error) = main.hide()
-        {
-            eprintln!("[transnap] failed to hide main window: {error}");
-        }
+    if let Some(app) = APP_HANDLE.get()
+        && let Some(main) = app.get_webview_window("main")
+        && let Err(error) = main.hide()
+    {
+        eprintln!("[transnap] failed to hide main window: {error}");
     }
     0
 }
@@ -222,8 +221,7 @@ static PANEL_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// presses within a short window force a backend dismiss even if the frontend
 /// is wedged, giving the user a reliable way out without restarting the app.
 #[cfg(target_os = "macos")]
-static LAST_ESCAPE_MS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static LAST_ESCAPE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Window within which a second Esc is treated as a force-quit request.
 #[cfg(target_os = "macos")]
@@ -234,16 +232,13 @@ const ESCAPE_FORCE_QUIT_WINDOW_MS: u64 = 800;
 static PIN_THROUGH_IDS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Whether the click-through polling thread is currently alive.
-static PIN_POLL_RUNNING: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static PIN_POLL_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Last toolbar-visibility state pushed to each pin, so an event is emitted
 /// only when the value actually changes.
 static PIN_HOVER_STATE: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<String, bool>>,
-> = std::sync::LazyLock::new(|| {
-    std::sync::Mutex::new(std::collections::HashMap::new())
-});
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 /// Height of the pin toolbar strip in logical points. It must match the
 /// `TOOLBAR_H` constant in PinWindow.tsx; the cursor keeps this strip
@@ -615,10 +610,7 @@ fn install_capture_focus_monitor(app: &AppHandle) {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_millis() as u64)
                         .unwrap_or(0);
-                    let last = LAST_ESCAPE_MS.swap(
-                        now,
-                        std::sync::atomic::Ordering::SeqCst,
-                    );
+                    let last = LAST_ESCAPE_MS.swap(now, std::sync::atomic::Ordering::SeqCst);
                     if now.saturating_sub(last) < ESCAPE_FORCE_QUIT_WINDOW_MS {
                         let force_handle = handle.clone();
                         let inner_handle = force_handle.clone();
@@ -795,10 +787,8 @@ fn pin_pointer_state(window: &tauri::WebviewWindow) -> Option<(bool, bool)> {
     let toolbar_height = (PIN_TOOLBAR_H * scale) as i32;
     let right = position.x + size.width as i32;
     let bottom = position.y + size.height as i32;
-    let in_window = point.x >= position.x
-        && point.x <= right
-        && point.y >= position.y
-        && point.y <= bottom;
+    let in_window =
+        point.x >= position.x && point.x <= right && point.y >= position.y && point.y <= bottom;
     let in_toolbar = in_window && point.y <= position.y + toolbar_height;
     Some((in_window, in_toolbar))
 }
@@ -858,9 +848,11 @@ fn update_pin_through_ignoring(app: &AppHandle) {
 
         // Follow the image window. Read logical geometry and only reposition when
         // the target moved, avoiding needless work on every 100ms tick.
-        if let (Ok(pos), Ok(size), Ok(bar_pos)) =
-            (window.outer_position(), window.outer_size(), bar.outer_position())
-        {
+        if let (Ok(pos), Ok(size), Ok(bar_pos)) = (
+            window.outer_position(),
+            window.outer_size(),
+            bar.outer_position(),
+        ) {
             let factor = window.scale_factor().unwrap_or(1.0);
             let img_x = pos.x as f64 / factor;
             let img_y = pos.y as f64 / factor;
@@ -923,7 +915,7 @@ fn update_pin_through_ignoring(app: &AppHandle) {
         // While shown, keep the toolbar stacked just above its image window so
         // their overlap stays clickable after the image window moves or raises.
         if bar_visible {
-            raise_window_above(&bar, window);
+            raise_window_above(bar, window);
         }
         hover_state.insert(label.clone(), bar_visible);
     }
@@ -1243,10 +1235,7 @@ fn encode_rgba_png(rgba: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
 /// needed for history is encoded on a background thread and never blocks the
 /// clipboard result or the overlay's close.
 #[tauri::command]
-async fn copy_capture_rgba(
-    app: AppHandle,
-    request: tauri::ipc::Request<'_>,
-) -> Result<(), String> {
+async fn copy_capture_rgba(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     fn parse_header(headers: &http::HeaderMap, name: &str) -> Result<usize, String> {
         headers
             .get(name)
@@ -1374,11 +1363,8 @@ async fn translate_capture(app: AppHandle, png: Vec<u8>) -> Result<TranslationRe
     }
 
     emit_progress("connecting", 30);
-    let client = http_util::build_client(
-        Duration::from_secs(8),
-        Some(Duration::from_secs(20)),
-        None,
-    )?;
+    let client =
+        http_util::build_client(Duration::from_secs(8), Some(Duration::from_secs(20)), None)?;
 
     emit_progress("translating", 45);
     let translations = match translate::translate_blocks(&client, &blocks, &settings).await {
@@ -1404,11 +1390,8 @@ async fn translate_text(app: AppHandle, text: String) -> Result<String, String> 
     let mut settings = config::load(&app);
     settings.provider.api_key = secrets::load_api_key(&app, &settings.provider.provider_id);
 
-    let client = http_util::build_client(
-        Duration::from_secs(8),
-        Some(Duration::from_secs(20)),
-        None,
-    )?;
+    let client =
+        http_util::build_client(Duration::from_secs(8), Some(Duration::from_secs(20)), None)?;
 
     translate::translate_text(&client, &text, &settings).await
 }
@@ -1696,7 +1679,7 @@ fn raise_window_above(above: &tauri::WebviewWindow, reference: &tauri::WebviewWi
     {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
         };
 
         let Ok(raw_above) = above.hwnd() else {
@@ -1832,7 +1815,7 @@ fn shelf_poll_step(app: &AppHandle) {
         }
     } else {
         let panel = app.get_webview_window("shelf");
-        let panel_frame = panel.as_ref().and_then(|window| window_frame(window));
+        let panel_frame = panel.as_ref().and_then(window_frame);
         let inside = panel_frame
             .map(|frame| point_in_frame(mx, my, frame))
             .unwrap_or(false);
@@ -1856,8 +1839,7 @@ fn shelf_poll_step(app: &AppHandle) {
                         .max(1.0);
                     relative_y / scale
                 };
-                let _ = app
-                    .emit_to("shelf", "shelf://pointer", Some(relative_y));
+                let _ = app.emit_to("shelf", "shelf://pointer", Some(relative_y));
             }
         } else {
             // Reset the hover focus. A hover-opened panel closes immediately on
@@ -2177,10 +2159,7 @@ fn configure_shelf_non_activating(window: &tauri::WebviewWindow) {
         return;
     };
 
-    extern "C-unwind" fn is_nonactivating(
-        _this: *mut AnyObject,
-        _cmd: Sel,
-    ) -> Bool {
+    extern "C-unwind" fn is_nonactivating(_this: *mut AnyObject, _cmd: Sel) -> Bool {
         Bool::YES
     }
 
@@ -2198,9 +2177,7 @@ fn configure_shelf_non_activating(window: &tauri::WebviewWindow) {
     };
 
     // Write the WindowServer tag so the non-activating routing actually holds.
-    let _: () = unsafe {
-        objc2::msg_send![ns_window, _setPreventsActivation: Bool::YES]
-    };
+    let _: () = unsafe { objc2::msg_send![ns_window, _setPreventsActivation: Bool::YES] };
 }
 
 /// Read the persisted application settings.
@@ -2462,11 +2439,8 @@ fn save_api_key(app: AppHandle, provider_id: String, api_key: String) -> Result<
 async fn list_provider_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
     let url = crate::http_util::join_endpoint(&base_url, "models")?;
 
-    let client = http_util::build_client(
-        Duration::from_secs(8),
-        Some(Duration::from_secs(20)),
-        None,
-    )?;
+    let client =
+        http_util::build_client(Duration::from_secs(8), Some(Duration::from_secs(20)), None)?;
 
     let response = crate::http_util::send_with_retry(|| {
         let mut request = client.get(url.clone());
@@ -2859,8 +2833,7 @@ pub fn run() {
                 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
                 if let Some(mtm) = MainThreadMarker::new() {
                     let ns_app = NSApplication::sharedApplication(mtm);
-                    let _ =
-                        ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+                    let _ = ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
                 }
             }
             let settings = config::load(app.handle());
