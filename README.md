@@ -8,6 +8,14 @@
 >
 > Docs: [Documentation index](docs/README.md) · [Development overview](docs/development/README.md) · [Release process](docs/development/release.md) · [Changelog](CHANGELOG.md) · [UI Design Drafts](docs/design/README.md)
 
+## Preview
+
+<img src="assets/screenshots/03-toolbox.png" width="720" alt="Toolbox with seven offline tools">
+
+<img src="assets/screenshots/02-translation.png" width="720" alt="Translation settings: target language, style and model">
+
+<img src="assets/screenshots/01-settings.png" width="720" alt="General settings: appearance, launch and Boyenote integration">
+
 ## Why Transnap
 
 - **Instant workflow**: global hotkey → region select → OCR → AI, without leaving the current window
@@ -53,9 +61,27 @@
 
 ## Installing
 
-**Windows (64-bit):** download `Transnap_0.1.0_x64-setup.exe`, double-click it, and approve the UAC prompt to install for all users.
+Download the installer for your platform from [GitHub Releases](https://github.com/Smilecat1202/transnap/releases/latest):
 
-**macOS:** download the universal DMG (supports both Apple Silicon and Intel), open it, and drag Transnap into Applications. The first releases are not signed or notarized, so Gatekeeper may block the app on first launch. To open it, right-click the app, choose **Open**, and confirm; or go to **System Settings → Privacy & Security** and click **Open Anyway**. The screen-capture feature additionally needs Screen Recording permission, granted in the same privacy settings.
+| Platform | File | Download |
+|---|---|---|
+| macOS (universal, Apple Silicon + Intel) | `Transnap_0.1.0_universal.dmg` | [Download](https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_universal.dmg) |
+| Windows (64-bit) | `Transnap_0.1.0_x64-setup.exe` | [Download](https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_x64-setup.exe) |
+
+**Windows:** double-click the installer and approve the UAC prompt to install for all users.
+
+**macOS:** open the DMG and drag Transnap into Applications. The first releases are not signed or notarized, so Gatekeeper may block the app on first launch. To open it, right-click the app, choose **Open**, and confirm; or go to **System Settings → Privacy & Security** and click **Open Anyway**. The screen-capture feature additionally needs Screen Recording permission, granted in the same privacy settings.
+
+### Verify the download
+
+SHA-256 checksums for v0.1.0:
+
+- `Transnap_0.1.0_universal.dmg`
+  `1e62794842452120ba691e12e0bde7a3b37fcec551bbcb2110ce7f9520b78f92`
+- `Transnap_0.1.0_x64-setup.exe`
+  `e100fbd475b00c94416f0cbaa57432888051cb5adf2acf768c03e479ea5ad186`
+
+You can also compute the SHA-256 of a downloaded file with the Security tool inside Transnap's own toolbox.
 
 ## Permissions
 

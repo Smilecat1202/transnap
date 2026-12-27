@@ -8,6 +8,14 @@
 >
 > 文档：[文档总索引](docs/README.md) · [开发总览](docs/development/README.md) · [发版流程](docs/development/release.md) · [更新日志](CHANGELOG.md) · [UI 设计稿](docs/design/README.md)
 
+## 界面预览
+
+<img src="assets/screenshots/03-toolbox.png" width="720" alt="内置七个离线工具的工具箱">
+
+<img src="assets/screenshots/02-translation.png" width="720" alt="翻译设置：目标语言、译文风格与模型">
+
+<img src="assets/screenshots/01-settings.png" width="720" alt="通用设置：外观、启动方式与拨叶笔记集成">
+
 ## 为什么选择 Transnap
 
 - **流程即时**：全局快捷键 → 框选 → OCR → AI，全程不离开当前窗口
@@ -53,9 +61,27 @@
 
 ## 安装
 
-**Windows（64 位）**：下载 `Transnap_0.1.0_x64-setup.exe`，双击后在用户账户控制（UAC）弹窗点“是”，即可为所有用户安装。
+前往 [GitHub Releases](https://github.com/Smilecat1202/transnap/releases/latest) 下载对应平台的安装包：
 
-**macOS**：下载通用 dmg（同时支持 Apple Silicon 与 Intel），打开后将 Transnap 拖入“应用程序”文件夹。早期版本尚未签名与公证，首次启动若 Gatekeeper 拦截，右键点应用选**打开**并确认，或进入**系统设置 → 隐私与安全性**点**仍要打开**。截屏功能还需在同一隐私设置中授予屏幕录制权限。
+| 平台 | 文件 | 下载 |
+|---|---|---|
+| macOS（Apple Silicon + Intel 通用） | `Transnap_0.1.0_universal.dmg` | [下载](https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_universal.dmg) |
+| Windows（64 位） | `Transnap_0.1.0_x64-setup.exe` | [下载](https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_x64-setup.exe) |
+
+**Windows**：双击安装包，在用户账户控制（UAC）弹窗点“是”，即可为所有用户安装。
+
+**macOS**：打开 dmg 后将 Transnap 拖入“应用程序”文件夹。早期版本尚未签名与公证，首次启动若 Gatekeeper 拦截，右键点应用选**打开**并确认，或进入**系统设置 → 隐私与安全性**点**仍要打开**。截屏功能还需在同一隐私设置中授予屏幕录制权限。
+
+### 校验下载完整性
+
+v0.1.0 安装包的 SHA-256：
+
+- `Transnap_0.1.0_universal.dmg`
+  `1e62794842452120ba691e12e0bde7a3b37fcec551bbcb2110ce7f9520b78f92`
+- `Transnap_0.1.0_x64-setup.exe`
+  `e100fbd475b00c94416f0cbaa57432888051cb5adf2acf768c03e479ea5ad186`
+
+也可以直接用 Transnap 工具箱里的「安全工具」对下载文件计算 SHA-256 进行比对。
 
 ## 权限说明
 
