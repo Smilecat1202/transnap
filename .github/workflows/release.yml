@@ -5,6 +5,10 @@ on:
     tags:
       - "v*"
 
+# 内置 GITHUB_TOKEN 默认只读，创建/上传 Release 需要 contents 写权限
+permissions:
+  contents: write
+
 jobs:
   publish:
     runs-on: ${{ matrix.os }}
