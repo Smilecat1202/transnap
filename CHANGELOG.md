@@ -53,6 +53,7 @@
 - 调试构建改用独立 bundle identifier，与正式包互不干扰。
 - 设置界面与工具箱扁平化打磨，关于页接入真实链接。
 - 边缘触发条配置并入置物卡片，置物架启用时才显示、关闭即收起，设置不再割裂。
+- 安装包按平台各收敛为一个：Windows 仅保留 NSIS 安装程序（不再生成 MSI），macOS 改为 universal 通用 dmg，一个文件同时支持 Apple Silicon 与 Intel，用户无需按芯片选择。
 
 ### Fixed
 

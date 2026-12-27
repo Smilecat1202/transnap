@@ -4,7 +4,7 @@
 
 **Translate + Snap —— 按下快捷键，框选屏幕任意区域，即可对它执行 AI 操作：在并排面板里翻译文字、询问这张图的含义、标注、钉屏置顶，或丢到屏幕边缘的置物架。基于 Tauri 2 与 Rust 构建，以 MIT 协议开源。**
 
-> 状态：v0.1 正在积极开发中，尚未发布正式版。
+> 状态：v0.1.0 已发布，支持 macOS 与 Windows。
 >
 > 文档：[文档总索引](docs/README.md) · [开发总览](docs/development/README.md) · [发版流程](docs/development/release.md) · [更新日志](CHANGELOG.md) · [UI 设计稿](docs/design/README.md)
 
@@ -47,13 +47,15 @@
 
 ## 平台支持
 
-- macOS（Apple Silicon 与 Intel）—— 完整支持；首个公开版本仅发布 macOS
-- Windows —— 实验性，尚未在真机验证；不发布 Windows 安装包
-- Linux —— 计划在首个稳定版之后支持
+- macOS（Apple Silicon 与 Intel）—— 完整支持，提供通用 dmg，一个安装包通吃两种芯片
+- Windows（64 位）—— 已支持，提供 NSIS 安装包，双击经 UAC 提权安装
+- Linux —— 计划在后续版本支持
 
-## 在 macOS 上安装
+## 安装
 
-早期版本尚未签名与公证，首次启动时 Gatekeeper 可能拦截。打开方式：右键点应用，选择**打开**并确认；或进入**系统设置 → 隐私与安全性**，点击**仍要打开**。截屏功能还需要屏幕录制权限，在同一隐私设置中授予。
+**Windows（64 位）**：下载 `Transnap_0.1.0_x64-setup.exe`，双击后在用户账户控制（UAC）弹窗点“是”，即可为所有用户安装。
+
+**macOS**：下载通用 dmg（同时支持 Apple Silicon 与 Intel），打开后将 Transnap 拖入“应用程序”文件夹。早期版本尚未签名与公证，首次启动若 Gatekeeper 拦截，右键点应用选**打开**并确认，或进入**系统设置 → 隐私与安全性**点**仍要打开**。截屏功能还需在同一隐私设置中授予屏幕录制权限。
 
 ## 权限说明
 
@@ -85,8 +87,9 @@ cargo fmt             # 格式化 Rust 代码
 - [x] M2：兼容 OpenAI 的翻译，带并排结果面板
 - [x] M3：设置、密钥安全存储、托盘、钉图、标注、置物架、剪贴板历史、AI 解释
 - [x] macOS CI、release 工作流与 issue 模板
-- [ ] M4：首个公开 GitHub 版本（macOS），随后推出签名与公证安装包
-- [ ] M5：经过验证的 Windows 支持
+- [x] M4：首个公开 GitHub 版本 v0.1.0，macOS 与 Windows 双端发布
+- [x] M5：经过验证的 Windows 支持
+- [ ] 后续：macOS 签名与公证安装包
 
 ## 许可证
 

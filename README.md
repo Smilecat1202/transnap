@@ -4,7 +4,7 @@
 
 **Translate + Snap — press a hotkey, snip any region of your screen, and run AI actions on it: translate the text in a side-by-side panel, ask what the image means, annotate it, pin it on top, or drop it onto a screen-edge shelf. Built with Tauri 2 and Rust. Open source under the MIT license.**
 
-> Status: v0.1 in active development. No release yet.
+> Status: v0.1.0 is released for macOS and Windows.
 >
 > Docs: [Documentation index](docs/README.md) · [Development overview](docs/development/README.md) · [Release process](docs/development/release.md) · [Changelog](CHANGELOG.md) · [UI Design Drafts](docs/design/README.md)
 
@@ -47,13 +47,15 @@
 
 ## Platforms
 
-- macOS (Apple Silicon & Intel) — fully supported; the first public release is macOS-only
-- Windows — experimental and not yet verified on real devices; no Windows build is published
-- Linux — planned after the first stable release
+- macOS (Apple Silicon & Intel) — fully supported; a universal DMG covers both chips in one file
+- Windows (64-bit) — supported with an NSIS installer that elevates via UAC
+- Linux — planned for a later release
 
-## Installing on macOS
+## Installing
 
-The first releases are not signed or notarized, so Gatekeeper may block the app on first launch. To open it, right-click the app, choose **Open**, and confirm; or go to **System Settings → Privacy & Security** and click **Open Anyway**. The screen-capture feature additionally needs Screen Recording permission, granted in the same privacy settings.
+**Windows (64-bit):** download `Transnap_0.1.0_x64-setup.exe`, double-click it, and approve the UAC prompt to install for all users.
+
+**macOS:** download the universal DMG (supports both Apple Silicon and Intel), open it, and drag Transnap into Applications. The first releases are not signed or notarized, so Gatekeeper may block the app on first launch. To open it, right-click the app, choose **Open**, and confirm; or go to **System Settings → Privacy & Security** and click **Open Anyway**. The screen-capture feature additionally needs Screen Recording permission, granted in the same privacy settings.
 
 ## Permissions
 
@@ -85,8 +87,9 @@ cargo fmt             # format Rust code
 - [x] M2: OpenAI-compatible translation with a side-by-side result panel
 - [x] M3: settings, secure key storage, tray, pin, annotation, shelf, clipboard history, AI explain
 - [x] CI on macOS, release workflow and issue templates
-- [ ] M4: the first public GitHub release (macOS), followed by signed and notarized installers
-- [ ] M5: verified Windows support
+- [x] M4: the first public GitHub release v0.1.0, shipping on macOS and Windows
+- [x] M5: verified Windows support
+- [ ] Later: signed and notarized macOS installers
 
 ## License
 
