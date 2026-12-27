@@ -19,7 +19,11 @@ fn main() {
 /// toolchain layout. Under Command Line Tools its hard-coded paths do not exist,
 /// so the Swift back-deployment libraries are neither linked nor found at runtime.
 /// Detect the real developer directory and wire them up here.
-#[cfg(target_os = "macos")]
+///
+/// Deliberately not `cfg(target_os = "macos")`: it is called from the runtime
+/// `TARGET` check above, so that call still has to compile on every host
+/// (including a Windows runner building natively). The body only uses std and is
+/// never invoked on non-Apple targets.
 fn link_swift_compatibility() {
     use std::path::Path;
     use std::process::Command;
