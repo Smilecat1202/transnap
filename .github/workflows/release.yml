@@ -12,6 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - os: windows-latest
+            args: ""
           - os: macos-latest
             args: "--target aarch64-apple-darwin"
           - os: macos-latest
@@ -32,8 +34,14 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - name: Rust targets
+      - name: Rust targets (macOS only)
+        if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
