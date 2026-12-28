@@ -13,23 +13,33 @@
 >
 > 文档：[文档总索引](docs/README.md) · [开发总览](docs/development/README.md) · [发版流程](docs/development/release.md) · [更新日志](CHANGELOG.md) · [UI 设计稿](docs/design/README.md)
 
-## 界面预览
+## 效果演示
+
+平时用得最多的，是下面三个功能。
+
+**截图翻译**
+
+按下全局快捷键，框住任意区域——一段话、一条报错、文档的一角。原生 OCR 识别出文字，交给 AI 翻译，原文和译文并排，可直接复制。
 
 <img src="assets/gifs/gif-translate.gif" width="720" alt="快捷键截屏、原生 OCR 与 AI 翻译一气呵成">
 
-<img src="assets/screenshots/04-capture.png" width="720" alt="框选屏幕任意区域，带完整工具条">
+<p><em>框选 → OCR → 翻译，一个面板里完成。</em></p>
 
-<img src="assets/screenshots/05-translate-result.png" width="720" alt="AI 翻译，原文与译文对照呈现">
+**钉屏置顶**
 
-<img src="assets/screenshots/06-pin.png" width="720" alt="把截图钉在其他窗口最前面">
+截图能变成悬浮窗，一直停在其他窗口最上面。可以缩放、旋转、调透明度，也能拖到任意位置。
 
-<img src="assets/screenshots/07-shelf.png" width="720" alt="屏幕边缘置物架，把截图和剪贴内容收纳成卡片">
+<img src="assets/gifs/gif-pin.gif" width="720" alt="钉屏置顶，并可随手拖动置顶窗口">
 
-<img src="assets/screenshots/03-toolbox.png" width="720" alt="内置七个离线工具的工具箱">
+<p><em>窗口钉在最上层，可拖动、缩放。</em></p>
 
-<img src="assets/screenshots/02-translation.png" width="720" alt="翻译设置：目标语言、译文风格与模型">
+**屏幕边缘置物架**
 
-<img src="assets/screenshots/01-settings.png" width="720" alt="通用设置：外观、启动方式与拨叶笔记集成">
+截图、取色、复制的内容会自动存成卡片。鼠标往屏幕边缘一靠，置物架滑出来，上下滑动就能翻找，点一下复制，常用的可以加星标。
+
+<img src="assets/gifs/gif-shelf.gif" width="720" alt="置物架滑出并上下滑动浏览卡片">
+
+<p><em>内容自动堆成卡片，鼠标靠一下边缘就能找到。</em></p>
 
 ## 为什么选择 Transnap
 
@@ -49,14 +59,10 @@
 - 中英文原生 OCR，带逐词边界框
 - AI 翻译带处理指示与真实进度；结果在并排面板中呈现，可复制、可切换目标语言
 - 屏幕钉图：让截图始终置顶，支持缩放、旋转、翻转、透明度、点击穿透与拖拽；钉图重启后保留，可保存为文件，也可一键全部显示或隐藏
-
-  <img src="assets/gifs/gif-pin.gif" width="560" alt="钉屏置顶，并可随手拖动置顶窗口">
 - 无需重新截图，直接把剪贴板里的文字或图片变成钉图
 - 原地标注：矩形、椭圆、箭头、画笔、高亮、马赛克、序号与文字，支持撤销/重做与调色板
 - AI 解释与追问：对整张截图做多模态讲解，流式输出，支持多轮对话
 - 屏幕边缘置物架：截图与剪贴板内容以卡片堆叠，点击复制、双击移除、加星保留
-
-  <img src="assets/gifs/gif-shelf.gif" width="560" alt="置物架滑出并上下滑动浏览卡片">
 - 可选的拨叶笔记（Boyenote）集成：安装并配对拨叶笔记后，可直接从截图工具条把截图发送过去；未检测到兼容应用时入口隐藏
 - 剪贴板历史（默认关闭）：记录文字与图片，内置密码类应用忽略名单
 - 跨文字与图片 OCR 的历史搜索，可按类型筛选

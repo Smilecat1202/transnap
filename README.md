@@ -13,23 +13,33 @@
 >
 > Docs: [Documentation index](docs/README.md) · [Development overview](docs/development/README.md) · [Release process](docs/development/release.md) · [Changelog](CHANGELOG.md) · [UI Design Drafts](docs/design/README.md)
 
-## Preview
+## See it in action
+
+Three features do most of the daily work.
+
+**Snip and translate**
+
+Press the global hotkey and drag over any region — a paragraph, an error message, part of a document. Native OCR reads the text and hands it to AI; the original and translation sit side by side, ready to copy.
 
 <img src="assets/gifs/gif-translate.gif" width="720" alt="Hotkey capture, native OCR and AI translation in one flow">
 
-<img src="assets/screenshots/04-capture.png" width="720" alt="Snip any screen region with a full toolbar">
+<p><em>Snip → OCR → translate, all in one panel.</em></p>
 
-<img src="assets/screenshots/05-translate-result.png" width="720" alt="AI translation with original and translated text side by side">
+**Pin on top**
 
-<img src="assets/screenshots/06-pin.png" width="720" alt="Pin a capture on top of other windows">
+A capture can become a floating window that stays above everything else. Zoom, rotate, change its opacity, or drag it anywhere.
 
-<img src="assets/screenshots/07-shelf.png" width="720" alt="Screen-edge shelf keeps captures and clips as cards">
+<img src="assets/gifs/gif-pin.gif" width="720" alt="Pin a capture and drag the always-on-top window">
 
-<img src="assets/screenshots/03-toolbox.png" width="720" alt="Toolbox with seven offline tools">
+<p><em>The window stays on top and can be dragged or zoomed.</em></p>
 
-<img src="assets/screenshots/02-translation.png" width="720" alt="Translation settings: target language, style and model">
+**Screen-edge shelf**
 
-<img src="assets/screenshots/01-settings.png" width="720" alt="General settings: appearance, launch and Boyenote integration">
+Screenshots, colour picks and copied clips are automatically filed as cards. Hover at the screen edge and the shelf slides out — scroll to find anything, click to copy, star the ones you use often.
+
+<img src="assets/gifs/gif-shelf.gif" width="720" alt="The shelf slides out and scrolls through cards">
+
+<p><em>Everything stacks as cards, one edge-hover away.</em></p>
 
 ## Why Transnap
 
@@ -49,14 +59,10 @@
 - Native OCR for Chinese and English, with per-word bounding boxes
 - AI translation with a processing indicator and real progress; results shown in a side-by-side panel with copy and target-language switching
 - Screen pin: keep a capture always on top, with zoom, rotation, flip, opacity, click-through and drag; pins persist across restarts, can be saved to files, and shown or hidden all at once
-
-  <img src="assets/gifs/gif-pin.gif" width="560" alt="Pin a capture and drag the always-on-top window">
 - Turn clipboard text or images directly into a pin without taking a new screenshot first
 - In-place annotation: rectangle, ellipse, arrow, pencil, highlight, mosaic, number badges and text, with undo/redo and a colour palette
 - AI explain & follow-up: multimodal explanation of the whole screenshot, streamed, with multi-turn chat
 - Screen-edge shelf: captures and clips stack as cards, click to copy, double-click to remove, star to keep
-
-  <img src="assets/gifs/gif-shelf.gif" width="560" alt="The shelf slides out and scrolls through cards">
 - Optional Boyenote integration: when the Boyenote note app is installed and paired, send a capture to it directly from the capture toolbar; the entry stays hidden until a compatible app is detected
 - Clipboard history (off by default): watch text and images, with a built-in ignore list for password apps
 - History search across text and image OCR, filtered by type
