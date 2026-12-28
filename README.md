@@ -15,6 +15,16 @@
 
 ## Preview
 
+<img src="assets/gifs/gif-translate.gif" width="720" alt="Hotkey capture, native OCR and AI translation in one flow">
+
+<img src="assets/screenshots/04-capture.png" width="720" alt="Snip any screen region with a full toolbar">
+
+<img src="assets/screenshots/05-translate-result.png" width="720" alt="AI translation with original and translated text side by side">
+
+<img src="assets/screenshots/06-pin.png" width="720" alt="Pin a capture on top of other windows">
+
+<img src="assets/screenshots/07-shelf.png" width="720" alt="Screen-edge shelf keeps captures and clips as cards">
+
 <img src="assets/screenshots/03-toolbox.png" width="720" alt="Toolbox with seven offline tools">
 
 <img src="assets/screenshots/02-translation.png" width="720" alt="Translation settings: target language, style and model">
@@ -39,10 +49,14 @@
 - Native OCR for Chinese and English, with per-word bounding boxes
 - AI translation with a processing indicator and real progress; results shown in a side-by-side panel with copy and target-language switching
 - Screen pin: keep a capture always on top, with zoom, rotation, flip, opacity, click-through and drag; pins persist across restarts, can be saved to files, and shown or hidden all at once
+
+  <img src="assets/gifs/gif-pin.gif" width="560" alt="Pin a capture and drag the always-on-top window">
 - Turn clipboard text or images directly into a pin without taking a new screenshot first
 - In-place annotation: rectangle, ellipse, arrow, pencil, highlight, mosaic, number badges and text, with undo/redo and a colour palette
 - AI explain & follow-up: multimodal explanation of the whole screenshot, streamed, with multi-turn chat
 - Screen-edge shelf: captures and clips stack as cards, click to copy, double-click to remove, star to keep
+
+  <img src="assets/gifs/gif-shelf.gif" width="560" alt="The shelf slides out and scrolls through cards">
 - Optional Boyenote integration: when the Boyenote note app is installed and paired, send a capture to it directly from the capture toolbar; the entry stays hidden until a compatible app is detected
 - Clipboard history (off by default): watch text and images, with a built-in ignore list for password apps
 - History search across text and image OCR, filtered by type

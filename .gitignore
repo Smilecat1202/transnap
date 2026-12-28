@@ -30,3 +30,6 @@ Thumbs.db
 
 # Design review tooling (local snapshots)
 .impeccable/
+
+# 演示录屏原始素材（本地保留，不入库）
+.demo-raw/
