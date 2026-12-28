@@ -87,6 +87,20 @@ Download the installer for your platform from [GitHub Releases](https://github.c
 | macOS (universal, Apple Silicon + Intel) | `Transnap_0.1.0_universal.dmg` | [Download](https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_universal.dmg) |
 | Windows (64-bit) | `Transnap_0.1.0_x64-setup.exe` | [Download](https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_x64-setup.exe) |
 
+### Download mirrors (faster in mainland China)
+
+If the GitHub download is slow or times out, use one of these mirrors. They serve the same files — verify them with the SHA-256 checksums below.
+
+**gh-proxy.com**
+
+- [macOS DMG](https://gh-proxy.com/https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_universal.dmg)
+- [Windows EXE](https://gh-proxy.com/https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_x64-setup.exe)
+
+**ghproxy.net**
+
+- [macOS DMG](https://ghproxy.net/https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_universal.dmg)
+- [Windows EXE](https://ghproxy.net/https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_x64-setup.exe)
+
 **Windows:** double-click the installer and approve the UAC prompt to install for all users.
 
 **macOS:** open the DMG and drag Transnap into Applications. The first releases are not signed or notarized, so Gatekeeper may block the app on first launch. To open it, right-click the app, choose **Open**, and confirm; or go to **System Settings → Privacy & Security** and click **Open Anyway**. The screen-capture feature additionally needs Screen Recording permission, granted in the same privacy settings.
