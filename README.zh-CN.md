@@ -101,6 +101,10 @@
 - [macOS DMG](https://ghproxy.net/https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_universal.dmg)
 - [Windows EXE](https://ghproxy.net/https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_x64-setup.exe)
 
+**蓝奏云**（文件夹，免登录下载，密码：`4ool`）
+
+- [打开 transnap 文件夹](https://wwash.lanzouw.com/b01jtrqa1a)
+
 **Windows**：双击安装包，在用户账户控制（UAC）弹窗点“是”，即可为所有用户安装。
 
 **macOS**：打开 dmg 后将 Transnap 拖入“应用程序”文件夹。早期版本尚未签名与公证，首次启动若 Gatekeeper 拦截，右键点应用选**打开**并确认，或进入**系统设置 → 隐私与安全性**点**仍要打开**。截屏功能还需在同一隐私设置中授予屏幕录制权限。

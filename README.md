@@ -101,6 +101,10 @@ If the GitHub download is slow or times out, use one of these mirrors. They serv
 - [macOS DMG](https://ghproxy.net/https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_universal.dmg)
 - [Windows EXE](https://ghproxy.net/https://github.com/Smilecat1202/transnap/releases/download/v0.1.0/Transnap_0.1.0_x64-setup.exe)
 
+**Lanzou Pan** (folder, no login needed to download; password: `4ool`)
+
+- [Open the transnap folder](https://wwash.lanzouw.com/b01jtrqa1a)
+
 **Windows:** double-click the installer and approve the UAC prompt to install for all users.
 
 **macOS:** open the DMG and drag Transnap into Applications. The first releases are not signed or notarized, so Gatekeeper may block the app on first launch. To open it, right-click the app, choose **Open**, and confirm; or go to **System Settings → Privacy & Security** and click **Open Anyway**. The screen-capture feature additionally needs Screen Recording permission, granted in the same privacy settings.
