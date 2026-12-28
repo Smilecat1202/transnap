@@ -1,5 +1,10 @@
 # Transnap
 
+[![CI](https://github.com/Smilecat1202/transnap/actions/workflows/ci.yml/badge.svg)](https://github.com/Smilecat1202/transnap/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-3b6cf6.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Smilecat1202/transnap?color=3b6cf6)](https://github.com/Smilecat1202/transnap/releases/latest)
+[![Platform: macOS | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-555.svg)](#installing)
+
 **English** · [简体中文](README.zh-CN.md)
 
 **Translate + Snap — press a hotkey, snip any region of your screen, and run AI actions on it: translate the text in a side-by-side panel, ask what the image means, annotate it, pin it on top, or drop it onto a screen-edge shelf. Built with Tauri 2 and Rust. Open source under the MIT license.**

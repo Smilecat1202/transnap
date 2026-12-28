@@ -1,5 +1,10 @@
 # Transnap
 
+[![CI](https://github.com/Smilecat1202/transnap/actions/workflows/ci.yml/badge.svg)](https://github.com/Smilecat1202/transnap/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-3b6cf6.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Smilecat1202/transnap?color=3b6cf6)](https://github.com/Smilecat1202/transnap/releases/latest)
+[![Platform: macOS | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-555.svg)](#安装)
+
 [English](README.md) · **简体中文**
 
 **Translate + Snap —— 按下快捷键，框选屏幕任意区域，即可对它执行 AI 操作：在并排面板里翻译文字、询问这张图的含义、标注、钉屏置顶，或丢到屏幕边缘的置物架。基于 Tauri 2 与 Rust 构建，以 MIT 协议开源。**
