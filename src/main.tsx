@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
 import SettingsPage from "./settings/SettingsPage";
 import CaptureOverlay from "./capture/CaptureOverlay";
 import PinWindow from "./pin/PinWindow";
@@ -45,6 +46,17 @@ if (isCaptureWindow) {
 // macOS; tag them so the solid Windows window background does not apply.
 if (isShelfWindow) {
   document.documentElement.classList.add("shelf-window");
+}
+
+// The native window starts hidden (visible: false) so a WebView2 cold start can
+// never flash a white screen. The branded splash in index.html is already in the
+// DOM; once it has painted, ask the backend to show the window. A timeout
+// guarantees the reveal even if an animation frame is missed. Secondary windows
+// carry a hash and control their own visibility in Rust.
+if (!hash) {
+  const reveal = () => invoke("reveal_main_window").catch(() => {});
+  requestAnimationFrame(() => requestAnimationFrame(reveal));
+  window.setTimeout(reveal, 3000);
 }
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

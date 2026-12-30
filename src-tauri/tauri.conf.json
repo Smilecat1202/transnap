@@ -17,6 +17,7 @@
         "height": 620,
         "minWidth": 760,
         "minHeight": 560,
+        "visible": false,
         "transparent": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,

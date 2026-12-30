@@ -1055,6 +1055,22 @@ fn set_eraser_cursor(_active: bool, _inside: bool) {}
 #[tauri::command]
 fn set_panel_cursor(_active: bool) {}
 
+/// Show the main window once the front end has painted its splash. The native
+/// window is created hidden so a WebView2 cold start never shows a white
+/// screen. A login launch (`--autostart`) stays hidden in the tray and is never
+/// force-shown here.
+#[tauri::command]
+fn reveal_main_window(app: AppHandle) {
+    let login_silent = std::env::args().any(|arg| arg == "--autostart");
+    if login_silent {
+        return;
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+}
+
 /// Default directory for quick saves: `<Pictures>/Transnap`, created on demand.
 fn quick_save_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let pictures = app.path().picture_dir().map_err(|e| e.to_string())?;
@@ -2850,6 +2866,15 @@ pub fn run() {
             if let Some(main) = app.get_webview_window("main") {
                 apply_window_material(&main);
                 apply_native_theme(&main, &settings.theme);
+                // The window starts hidden, but if it is shown before the first
+                // page paint, a native light-surface colour keeps it from
+                // flashing WebView2's default white. macOS leaves this alone so
+                // the transparent vibrancy glass is preserved.
+                #[cfg(target_os = "windows")]
+                {
+                    use tauri::window::Color;
+                    let _ = main.set_background_color(Some(Color(243, 244, 247, 255)));
+                }
             }
             register_accelerator(app.handle(), &settings.capture_shortcut);
             if settings.plain_text_enabled {
@@ -2902,15 +2927,30 @@ pub fn run() {
                     let _ = main.hide();
                 }
             } else {
-                // A manual launch, including the very first run, brings the main
-                // window to the front so the user immediately sees the app rather
-                // than an apparently dead menu-bar process.
-                if let Some(main) = app.get_webview_window("main") {
-                    let _ = main.show();
-                    let _ = main.set_focus();
-                }
+                // Manual launch: bring the app to the front on macOS, but keep
+                // the window hidden. It is shown by `reveal_main_window` only
+                // after the front end's splash has painted, so a slow WebView2
+                // cold start never flashes a blank white window.
                 activate_app();
             }
+
+            // Safety net: if the front end never reports ready (a crashed JS
+            // bundle or a failed IPC call), show the window after a timeout so
+            // the user is not left with a process that appears to do nothing.
+            let fallback_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(12));
+                let login_silent = std::env::args().any(|arg| arg == "--autostart");
+                if login_silent {
+                    return;
+                }
+                if let Some(main) = fallback_handle.get_webview_window("main") {
+                    if !main.is_visible().unwrap_or(false) {
+                        let _ = main.show();
+                        let _ = main.set_focus();
+                    }
+                }
+            });
 
             ensure_window_on_primary(app.handle());
 
@@ -3047,6 +3087,7 @@ pub fn run() {
             update_shelf_edge,
             set_eraser_cursor,
             set_panel_cursor,
+            reveal_main_window,
             reveal_capture,
             #[cfg(target_os = "macos")]
             login_item::enable_login_item,
