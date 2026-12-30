@@ -96,7 +96,7 @@ objc2-foundation = "0.3.2"
 objc2-core-foundation = "0.3.2"
 objc2-core-graphics = "0.3.2"
 # Modern single-shot frame grab (macOS 14+). xcap stays as the fallback path.
-screencapturekit = { version = "11", features = ["macos_26_0"] }
+screencapturekit = { version = "12", features = ["macos_26_0"] }
 # Modern launch-at-login through Service Management (SMAppService). Replaces
 # the legacy LaunchAgent plist approach used by tauri-plugin-autostart.
 smappservice-rs = "0.1.3"
