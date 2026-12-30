@@ -7,6 +7,8 @@ mod explain;
 mod feedback;
 mod hashing;
 mod http_util;
+#[cfg(target_os = "macos")]
+mod login_item;
 mod ocr;
 mod paste;
 mod pin;
@@ -2784,6 +2786,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(shortcut_plugin)
         // Serve frames to each overlay window. `/frame/{n}` returns the raw
         // RGBA frame the page paints directly (putImageData) and uses for pixel
@@ -2878,14 +2882,18 @@ pub fn run() {
             // Rebuild pins that were open before the app quit.
             pin::restore_pins(app.handle());
 
-            // Launch at login. The plugin is given an `--autostart` argument so
-            // the app can tell a login launch apart from a normal one and stay
-            // silent in the tray rather than popping the main window.
-            #[cfg(desktop)]
+            // Launch at login.
+            #[cfg(target_os = "windows")]
             app.handle().plugin(tauri_plugin_autostart::init(
                 tauri_plugin_autostart::MacosLauncher::LaunchAgent,
                 Some(vec!["--autostart"]),
             ))?;
+
+            // macOS launches at login through a modern SMAppService agent
+            // embedded in the bundle (see login_item.rs). Move away from the
+            // legacy plist the old plugin wrote under ~/Library/LaunchAgents.
+            #[cfg(target_os = "macos")]
+            login_item::migrate_legacy_agent();
 
             // A login launch starts hidden: only the tray icon is present, the
             // user brings the window up from the tray or a hotkey.
@@ -3039,7 +3047,13 @@ pub fn run() {
             update_shelf_edge,
             set_eraser_cursor,
             set_panel_cursor,
-            reveal_capture
+            reveal_capture,
+            #[cfg(target_os = "macos")]
+            login_item::enable_login_item,
+            #[cfg(target_os = "macos")]
+            login_item::disable_login_item,
+            #[cfg(target_os = "macos")]
+            login_item::login_item_is_enabled
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

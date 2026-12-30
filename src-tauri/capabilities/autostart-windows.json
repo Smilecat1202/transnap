@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "autostart-windows",
+  "platforms": ["windows"],
+  "windows": [
+    "main",
+    "capture-*",
+    "shelf",
+    "history",
+    "tool-*",
+    "pin-*",
+    "selection"
+  ],
+  "permissions": [
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled"
+  ]
+}

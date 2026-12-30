@@ -5,13 +5,19 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
-import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
+import {
+  autostartEnabled,
+  disableAutostart,
+  enableAutostart,
+} from "./autostart";
 import type { AppSettings } from "../capture/types";
 import { setThemePreference, type ThemePreference } from "../theme";
 import ShortcutRecorder from "./ShortcutRecorder";
 import { toast } from "../components/toast";
 import Switch from "../components/Switch";
 import FeedbackModal from "../components/FeedbackModal";
+import UpdateModal from "../components/UpdateModal";
+import { check as checkForUpdate, type Update } from "@tauri-apps/plugin-updater";
 import BoyenoteIntegration from "../components/BoyenoteIntegration";
 import ToolboxTab from "../tools/ToolboxTab";
 import "./settings.css";
@@ -164,7 +170,7 @@ const ABOUT_LINKS: AboutLink[] = [
     id: "update",
     label: "检查更新",
     hint: "查看最新版本与安装包",
-    url: `${REPO_URL}/releases`,
+    url: null,
   },
 ];
 
@@ -259,13 +265,15 @@ export default function SettingsPage() {
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
+  const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const firstRun = useRef(true);
 
   useEffect(() => {
     invoke<AppSettings>("get_settings")
       .then(setSettings)
       .catch((error) => toast.error(`加载设置失败：${String(error)}`));
-    isEnabled().then(setAutostart).catch(() => {});
+    autostartEnabled().then(setAutostart).catch(() => {});
     invoke<boolean>("is_clipboard_watching")
       .then(setWatching)
       .catch(() => {});
@@ -328,6 +336,36 @@ export default function SettingsPage() {
       unlistenPromise.then((unlisten) => unlisten());
     };
   }, []);
+
+  // Silent background check shortly after launch. Only surface when a newer
+  // release exists; network failures stay quiet so offline use is undisturbed.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      checkForUpdate()
+        .then((update) => {
+          if (update) setPendingUpdate(update);
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const handleCheckUpdate = useCallback(async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const update = await checkForUpdate();
+      if (update) {
+        setPendingUpdate(update);
+      } else {
+        toast.info("当前已是最新版本");
+      }
+    } catch (error) {
+      toast.error(`检查更新失败：${String(error)}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [checkingUpdate]);
 
   // Load the API key for the active provider and reset model-test state whenever
   // the provider changes, so each provider keeps its own key.
@@ -678,7 +716,7 @@ export default function SettingsPage() {
 
   const toggleAutostart = (checked: boolean) => {
     setAutostart(checked);
-    const action = checked ? enable() : disable();
+    const action = checked ? enableAutostart() : disableAutostart();
     action.catch((error) => {
       setAutostart(!checked);
       toast.error(`设置失败：${String(error)}`);
@@ -1915,9 +1953,12 @@ export default function SettingsPage() {
                   <h2>快捷入口</h2>
                   <div className="about-link-list">
                     {ABOUT_LINKS.map((link) => {
-                      // The feedback row opens an in-app form (no external URL),
-                      // so it is clickable even though its url is null.
-                      const enabled = link.url !== null || link.id === "feedback";
+                      // The feedback row opens an in-app form and the update row
+                      // runs the in-app checker, both clickable without a URL.
+                      const enabled =
+                        link.url !== null ||
+                        link.id === "feedback" ||
+                        link.id === "update";
                       return (
                         <button
                           key={link.id}
@@ -1927,6 +1968,10 @@ export default function SettingsPage() {
                           onClick={() => {
                             if (link.id === "feedback") {
                               setShowFeedback(true);
+                              return;
+                            }
+                            if (link.id === "update") {
+                              handleCheckUpdate();
                               return;
                             }
                             if (link.url) {
@@ -1941,7 +1986,11 @@ export default function SettingsPage() {
                           </span>
                           <span className="al-meta">
                             <span className="al-label">{link.label}</span>
-                            <span className="al-hint">{link.hint}</span>
+                            <span className="al-hint">
+                              {link.id === "update" && checkingUpdate
+                                ? "正在检查…"
+                                : link.hint}
+                            </span>
                           </span>
                           {enabled ? (
                             <span className="al-arrow" aria-hidden="true">
@@ -1986,6 +2035,12 @@ export default function SettingsPage() {
       </div>
       {showFeedback && (
         <FeedbackModal onClose={() => setShowFeedback(false)} />
+      )}
+      {pendingUpdate && (
+        <UpdateModal
+          update={pendingUpdate}
+          onClose={() => setPendingUpdate(null)}
+        />
       )}
     </div>
   );
