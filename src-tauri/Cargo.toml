@@ -70,7 +70,7 @@ tokio = { version = "1", features = ["time"] }
 qrcode = { version = "0.15", default-features = false }
 # QR code decoding over an embedded quirc C library (no extra image version).
 quircs = "0.10.3"
-window-vibrancy = "0.8.1"
+window-vibrancy = "0.9.0"
 # Local file hashing (pure-Rust, no C toolchain required). All share digest 0.10.
 md-5 = "0.10"
 sha1 = "0.10"
