@@ -611,6 +611,8 @@ pub async fn pin_capture(
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
     .shadow(false);
 
     #[cfg(target_os = "windows")]
@@ -877,6 +879,8 @@ pub fn restore_pins(app: &AppHandle) {
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
         .shadow(false);
 
         #[cfg(target_os = "windows")]
@@ -1502,8 +1506,11 @@ pub fn recover_offscreen_pins(app: AppHandle) -> Result<usize, String> {
 // 给它 WS_THICKFRAME/WS_MAXIMIZEBOX（Aero Snap 的必要样式），拖拽只移动、不贴边
 // 最大化，也不需要事后改样式或子类化。
 //
-// 工具栏放在图片窗之上并加 WS_EX_NOACTIVATE：点击按钮不激活、不重排，按钮（含
-// 关闭）稳定可点；工具栏空白处由前端 pin_begin_drag 拖动图片窗。
+// 工具栏加 WS_EX_NOACTIVATE：点击按钮不抢焦点。关键命中由 SetWindowRgn 保证：
+// 把图片窗顶部 44pt 的透明拖拽条从窗口区域裁掉，该区域图片窗既不绘制也不接收
+// 鼠标，事件确定落到下面的工具栏，于是按钮（含关闭）稳定可点，不再依赖两个窗口
+// 的 z-order（图片窗被激活后会自动置顶，单纯 SetWindowPos 无法把工具栏持久压在
+// 上面）。工具栏空白处由前端 pin_begin_drag 拖动图片窗。
 // ===========================================================================
 #[cfg(target_os = "windows")]
 mod win32_pin {
@@ -1512,6 +1519,42 @@ mod win32_pin {
         GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_NOACTIVATE,
         SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE, WS_EX_NOACTIVATE,
     };
+
+    /// 用窗口区域把图片窗顶部 44pt 的透明拖拽条裁掉。被裁区域既不绘制也不
+    /// 接收鼠标，于是该区域的事件确定落到下面的工具栏窗口，按钮（含关闭）
+    /// 稳定可点，不依赖两个窗口的 z-order，也不需要子类化消息循环。
+    pub fn punch_top_strip(image: &tauri::WebviewWindow) {
+        use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+
+        let Ok(raw) = image.hwnd() else {
+            return;
+        };
+        let hwnd = HWND(raw.0);
+        let scale = image.scale_factor().unwrap_or(1.0);
+        let Ok(size) = image.outer_size() else {
+            return;
+        };
+        let strip_h = (crate::PIN_TOOLBAR_H * scale).round() as i32;
+        let width = size.width as i32;
+        let height = size.height as i32;
+        unsafe {
+            let region = CreateRectRgn(0, strip_h, width, height);
+            if region.is_invalid() {
+                eprintln!("[pin-diag] CreateRectRgn failed image={}", hwnd.0 as isize);
+                return;
+            }
+            // SetWindowRgn takes ownership of the region; do not delete it.
+            let result = SetWindowRgn(hwnd, Some(region), true);
+            if result == 0 {
+                eprintln!("[pin-diag] SetWindowRgn failed image={}", hwnd.0 as isize);
+            } else {
+                eprintln!(
+                    "[pin-diag] punched top strip image={} size={width}x{height} strip_h={strip_h}",
+                    hwnd.0 as isize
+                );
+            }
+        }
+    }
 
     /// 对一对刚创建好的图片窗 + 工具栏窗应用后处理。
     pub fn apply(image: &tauri::WebviewWindow, bar: &tauri::WebviewWindow) {
@@ -1550,6 +1593,9 @@ mod win32_pin {
                 eprintln!("[pin-diag] apply SetWindowPos FAILED: {error}");
             }
         }
+
+        // Cut the top strip out of the image window so toolbar clicks land on it.
+        punch_top_strip(image);
     }
 
     /// 维持工具栏在图片窗之上。由 poller 周期调用，纠正图片窗被激活后
@@ -1656,6 +1702,17 @@ pub(crate) fn keep_toolbar_above(image: &tauri::WebviewWindow, bar: &tauri::Webv
 
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn keep_toolbar_above(_image: &tauri::WebviewWindow, _bar: &tauri::WebviewWindow) {}
+
+/// 图片窗尺寸变化（缩放/旋转）后，重新裁剪顶部拖拽条，保证工具栏仍可点
+/// （Windows 专用；其他平台 no-op）。
+#[cfg(target_os = "windows")]
+pub(crate) fn repunch_top_strip(image: &tauri::WebviewWindow) {
+    win32_pin::punch_top_strip(image);
+}
+
+#[cfg(not(target_os = "windows"))]
+#[allow(dead_code)]
+pub(crate) fn repunch_top_strip(_image: &tauri::WebviewWindow) {}
 
 /// 输出贴图窗口层级诊断（Windows 专用；其他平台 no-op）。
 #[cfg(target_os = "windows")]

@@ -3007,6 +3007,16 @@ pub fn run() {
                 raise_pin_toolbar(&bar, &image);
             }
 
+            // Windows: a pin image window resized by zoom/rotation must re-cut
+            // its top strip so the toolbar stays clickable at the new size.
+            #[cfg(windows)]
+            if label.starts_with("pin-")
+                && !label.ends_with("-bar")
+                && let tauri::WindowEvent::Resized(_) = event
+            {
+                pin::repunch_top_strip(window);
+            }
+
             if let tauri::WindowEvent::Destroyed = event
                 && label.starts_with("pin-")
                 && !label.ends_with("-bar")
