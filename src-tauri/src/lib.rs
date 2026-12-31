@@ -46,12 +46,6 @@ static APP_HANDLE: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 /// then ask Tauri to exit. Called exclusively from the tray menu.
 pub(crate) fn request_real_exit(app: &AppHandle) {
     use std::sync::atomic::Ordering;
-    // Escape hatch: never bring pins back after a real quit. Pins that could
-    // not be closed (and any pin left open) are cleared from disk here. The
-    // shelf/history data is separate and stays fully intact.
-    if let Err(error) = pin::clear_all_persisted(app) {
-        eprintln!("[transnap] failed to clear persisted pins on exit: {error}");
-    }
     REAL_EXIT.store(true, Ordering::Relaxed);
     app.exit(0);
 }
@@ -2903,7 +2897,16 @@ pub fn run() {
                 install_terminate_handler();
             }
 
-            // Rebuild pins that were open before the app quit.
+            // Pins are session-scoped and never survive a restart. Clear any
+            // data left from the previous run before restoring. Doing this at
+            // startup (not at exit) also covers a force-kill, crash, or
+            // shutdown, where an exit hook would never run. restore_pins then
+            // finds no records and rebuilds nothing. The shelf/history data
+            // (items.json and images/) lives outside the pins directory and is
+            // left fully intact.
+            if let Err(error) = pin::clear_all_persisted(app.handle()) {
+                eprintln!("[transnap] failed to clear persisted pins on startup: {error}");
+            }
             pin::restore_pins(app.handle());
 
             // Launch at login.
