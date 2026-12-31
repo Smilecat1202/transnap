@@ -3013,8 +3013,9 @@ pub fn run() {
             if label.starts_with("pin-")
                 && !label.ends_with("-bar")
                 && let tauri::WindowEvent::Resized(_) = event
+                && let Some(image_window) = window.get_webview_window(label)
             {
-                pin::repunch_top_strip(window);
+                pin::repunch_top_strip(&image_window);
             }
 
             if let tauri::WindowEvent::Destroyed = event
