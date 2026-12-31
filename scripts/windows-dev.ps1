@@ -39,12 +39,18 @@ git pull
 Write-Step 'pnpm install'
 pnpm install
 
+# pnpm/tauri write their banner and progress to stderr. Under the strict
+# ErrorActionPreference='Stop' above, PowerShell wraps those stderr lines into
+# terminating RemoteException records and kills the run before compilation.
+# Relax the preference and stringify every record so the merged stream is plain
+# text (still tee-ed to the log) instead of error records.
+$ErrorActionPreference = 'Continue'
 if ($Release) {
   Write-Step "tauri build (log: $Log)"
-  pnpm tauri build 2>&1 | Tee-Object -FilePath $Log
+  pnpm tauri build 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath $Log
 } else {
   Write-Step "tauri dev (log: $Log)"
-  pnpm tauri dev 2>&1 | Tee-Object -FilePath $Log
+  pnpm tauri dev 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath $Log
 }
 
 Write-Host "Log saved to: $Log" -ForegroundColor Green
