@@ -10,9 +10,11 @@ mod http_util;
 #[cfg(target_os = "macos")]
 mod login_item;
 #[cfg(target_os = "windows")]
+#[allow(dead_code)]
 mod native_splash;
 // On other platforms the splash is a no-op; call sites stay cfg-free.
 #[cfg(not(target_os = "windows"))]
+#[allow(dead_code)]
 mod native_splash {
     pub fn show() {}
     pub fn close() {}
@@ -936,6 +938,14 @@ fn update_pin_through_ignoring(app: &AppHandle) {
 
     // Drop hover entries for pins that no longer exist.
     hover_state.retain(|id, _| windows.contains_key(id));
+
+    // Periodically dump the real window z-order/styles so toolbar hit-testing
+    // problems can be diagnosed from the dev console (~every 1.5s while pins exist).
+    static PIN_DIAG_TICK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let tick = PIN_DIAG_TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if tick % 15 == 0 {
+        pin::log_pin_diagnostics(app);
+    }
 }
 
 /// Spawn the background polling thread once. It re-checks the pointer every
@@ -1067,17 +1077,16 @@ fn set_eraser_cursor(_active: bool, _inside: bool) {}
 #[tauri::command]
 fn set_panel_cursor(_active: bool) {}
 
-/// Show the main window once the front end has painted its splash. The native
-/// window is created hidden so a WebView2 cold start never shows a white
-/// screen. A login launch (`--autostart`) stays hidden in the tray and is never
-/// force-shown here.
+/// Show the main window once the HTML splash has painted. The native window is
+/// created hidden so a WebView2 cold start never shows a white screen. A login
+/// launch (`--autostart`) stays hidden in the tray and is never force-shown here.
 #[tauri::command]
 fn reveal_main_window(app: AppHandle) {
     let login_silent = std::env::args().any(|arg| arg == "--autostart");
     if login_silent {
         return;
     }
-    // Hand off from the native splash to the real window.
+    // No native splash is shown; this is a harmless no-op kept for completeness.
     native_splash::close();
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.show();
@@ -2763,12 +2772,11 @@ pub fn run() {
     // `--autostart`). Such a launch stays hidden in the tray.
     let launch_silent = std::env::args().any(|arg| arg == "--autostart");
 
-    // Show the native splash before Tauri builds (which includes the WebView2
-    // cold start). On a slow machine the ~10s of WebView2 init then shows the
-    // brand loading instead of a white window. A login launch stays silent.
-    if !launch_silent {
-        native_splash::show();
-    }
+    // Single branded loading: the HTML splash in index.html (the same approach as
+    // Boyenote). The main window stays hidden until that splash has painted, so a
+    // WebView2 cold start never flashes white and there is no separate native
+    // splash window. The native_splash module is kept but intentionally not shown.
+    let _ = launch_silent;
 
     // Install ring as the process-wide rustls crypto provider (reqwest is
     // configured with rustls-no-provider). Safe to call more than once.

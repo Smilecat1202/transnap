@@ -48,27 +48,18 @@ if (isShelfWindow) {
   document.documentElement.classList.add("shelf-window");
 }
 
-// The native window starts hidden (visible: false) so a WebView2 cold start can
-// never flash a white screen. The normal reveal happens from <MainWindowReady/>
-// below after React's first real commit, so the window shows the actual UI (not
-// the HTML splash). This timeout is only a safety net in case React never mounts.
-// Secondary windows carry a hash and control their own visibility in Rust.
+// The main window is created hidden. Once the HTML splash has painted its first
+// frame (two rAF, independent of React), reveal it so the first thing the user
+// sees is the branded loading instead of a white window. The timeout is only a
+// safety net. Secondary windows carry a hash and control visibility in Rust.
 if (!hash) {
-  window.setTimeout(() => invoke("reveal_main_window").catch(() => {}), 5000);
-}
-
-// Mounted only in the main window. useLayoutEffect runs after React has committed
-// the real DOM and before paint, so the backend reveals the window onto ready UI.
-function MainWindowReady() {
-  React.useLayoutEffect(() => {
-    invoke("reveal_main_window").catch(() => {});
-  }, []);
-  return null;
+  const reveal = () => invoke("reveal_main_window").catch(() => {});
+  requestAnimationFrame(() => requestAnimationFrame(reveal));
+  window.setTimeout(reveal, 5000);
 }
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {!hash && <MainWindowReady />}
     {isSelectionWindow ? (
       <SelectionWindow />
     ) : isToolWindow ? (

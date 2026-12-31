@@ -1526,14 +1526,18 @@ mod win32_pin {
 
         unsafe {
             // 工具栏不参与激活：点击它不改变前台/层级，图片窗保持交互状态。
-            let mut bar_ex =
-                WINDOW_EX_STYLE(GetWindowLongPtrW(bar_hwnd, GWL_EXSTYLE) as u32);
+            let before_ex = GetWindowLongPtrW(bar_hwnd, GWL_EXSTYLE) as u32;
+            let mut bar_ex = WINDOW_EX_STYLE(before_ex);
             bar_ex |= WS_EX_NOACTIVATE;
             let _ = SetWindowLongPtrW(bar_hwnd, GWL_EXSTYLE, bar_ex.0 as isize);
+            eprintln!(
+                "[pin-diag] apply bar={} image={} exstyle 0x{before_ex:08X} -> 0x{:08X}",
+                bar_hwnd.0 as isize, image_hwnd.0 as isize, bar_ex.0
+            );
 
             // 工具栏固定在图片窗之上（bar 以 image 为参照，排在 image 前面）。
             // 两者都不激活，z-order 一次设置后保持稳定。
-            let _ = SetWindowPos(
+            let result = SetWindowPos(
                 bar_hwnd,
                 Some(image_hwnd),
                 0,
@@ -1542,6 +1546,9 @@ mod win32_pin {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
+            if let Err(error) = result {
+                eprintln!("[pin-diag] apply SetWindowPos FAILED: {error}");
+            }
         }
     }
 
@@ -1557,7 +1564,7 @@ mod win32_pin {
         let image_hwnd = HWND(image_raw.0);
         let bar_hwnd = HWND(bar_raw.0);
         unsafe {
-            let _ = SetWindowPos(
+            let result = SetWindowPos(
                 bar_hwnd,
                 Some(image_hwnd),
                 0,
@@ -1566,6 +1573,55 @@ mod win32_pin {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
+            if let Err(error) = result {
+                eprintln!(
+                    "[pin-diag] keep_bar_above SetWindowPos FAILED bar={} image={}: {error}",
+                    bar_hwnd.0 as isize, image_hwnd.0 as isize
+                );
+            }
+        }
+    }
+
+    /// 枚举当前进程所有顶级窗口（按 z-order 从顶到底），记录每个 pin 窗口的
+    /// 标签、可见性、样式与扩展样式，用于定位工具栏为何收不到鼠标。
+    pub fn log_window_diagnostics(app: &tauri::AppHandle) {
+        use tauri::Manager;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId, GetTopWindow, IsWindowVisible,
+            GW_HWNDNEXT, GWL_EXSTYLE, GWL_STYLE,
+        };
+
+        let current_pid = std::process::id();
+        let webview_windows = app.webview_windows();
+        eprintln!("[pin-diag] ---- process top-level windows (top to bottom) ----");
+        unsafe {
+            let Ok(top) = GetTopWindow(None) else {
+                eprintln!("[pin-diag] GetTopWindow failed");
+                return;
+            };
+            let mut current: Option<HWND> = Some(top);
+            let mut order = 0;
+            while let Some(hwnd) = current {
+                let mut pid = 0u32;
+                let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                if pid == current_pid {
+                    let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+                    let exstyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+                    let visible = IsWindowVisible(hwnd).as_bool();
+                    let label = webview_windows
+                        .iter()
+                        .find(|(_, win)| win.hwnd().map(|raw| raw.0 == hwnd.0).unwrap_or(false))
+                        .map(|(l, _)| l.clone())
+                        .unwrap_or_else(|| "(non-webview)".to_string());
+                    eprintln!(
+                        "[pin-diag] #{order} hwnd={} label={label} visible={visible} style=0x{style:08X} exstyle=0x{exstyle:08X}",
+                        hwnd.0 as isize
+                    );
+                    order += 1;
+                }
+                current = GetWindow(hwnd, GW_HWNDNEXT).ok();
+            }
+            eprintln!("[pin-diag] ---- end of window list ----");
         }
     }
 
@@ -1600,6 +1656,15 @@ pub(crate) fn keep_toolbar_above(image: &tauri::WebviewWindow, bar: &tauri::Webv
 
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn keep_toolbar_above(_image: &tauri::WebviewWindow, _bar: &tauri::WebviewWindow) {}
+
+/// 输出贴图窗口层级诊断（Windows 专用；其他平台 no-op）。
+#[cfg(target_os = "windows")]
+pub(crate) fn log_pin_diagnostics(app: &tauri::AppHandle) {
+    win32_pin::log_window_diagnostics(app);
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn log_pin_diagnostics(_app: &tauri::AppHandle) {}
 
 #[cfg(test)]
 mod tests {
