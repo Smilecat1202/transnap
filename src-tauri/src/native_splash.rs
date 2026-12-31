@@ -10,13 +10,12 @@
 
 use std::sync::Mutex;
 
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    self, AlphaBlend, BeginPaint, CreateCompatibleDC, CreateDIBSection, CreateFontW,
-    CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect,
-    GetDC, GetDeviceCaps, HBITMAP, HBRUSH, HGDIOBJ, LOGPIXELSX, PAINTSTRUCT, ReleaseDC,
-    SelectObject, SetBkMode, SetTextColor, TRANSPARENT, BLENDFUNCTION, AC_SRC_ALPHA, AC_SRC_OVER,
+    self, AC_SRC_ALPHA, AC_SRC_OVER, AlphaBlend, BLENDFUNCTION, BeginPaint, CreateCompatibleDC,
+    CreateDIBSection, CreateFontW, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+    DrawTextW, EndPaint, FillRect, GetDC, GetDeviceCaps, HBITMAP, HBRUSH, HGDIOBJ, LOGPIXELSX,
+    PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapScaler, IWICFormatConverter,
@@ -24,21 +23,22 @@ use windows::Win32::Graphics::Imaging::{
     WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
-    GetDpiForSystem, SetProcessDpiAwareness, SetProcessDpiAwarenessContext,
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-    PROCESS_PER_MONITOR_DPI_AWARE,
+    GetDpiForSystem, PROCESS_PER_MONITOR_DPI_AWARE, SetProcessDpiAwareness,
+    SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, GWLP_USERDATA, LoadCursorW, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassW, SetProcessDPIAware, SetTimer, SetWindowLongPtrW, SM_CXSCREEN, SM_CYSCREEN,
-    WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_PAINT, WM_TIMER, CS_HREDRAW, CS_VREDRAW, IDC_ARROW,
+    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GWLP_USERDATA, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SetProcessDPIAware,
+    SetTimer, SetWindowLongPtrW, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_PAINT, WM_TIMER,
+    WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
+use windows::core::PCWSTR;
 
 const LOGO_BYTES: &[u8] = include_bytes!("../../public/logo.png");
 
@@ -300,8 +300,7 @@ fn load_logo_bitmap(target_size: i32) -> windows::core::Result<HBITMAP> {
 
         // 32bpp top-down DIB（负 biHeight），直接接收 PBGRA 像素。
         let mut bitmap_info = Gdi::BITMAPINFO::default();
-        bitmap_info.bmiHeader.biSize =
-            std::mem::size_of::<Gdi::BITMAPINFOHEADER>() as u32;
+        bitmap_info.bmiHeader.biSize = std::mem::size_of::<Gdi::BITMAPINFOHEADER>() as u32;
         bitmap_info.bmiHeader.biWidth = width as i32;
         bitmap_info.bmiHeader.biHeight = -(height as i32);
         bitmap_info.bmiHeader.biPlanes = 1;
@@ -309,29 +308,16 @@ fn load_logo_bitmap(target_size: i32) -> windows::core::Result<HBITMAP> {
         bitmap_info.bmiHeader.biSizeImage = stride * height;
 
         let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-        let bitmap = CreateDIBSection(
-            None,
-            &bitmap_info,
-            DIB_RGB_COLORS,
-            &mut bits,
-            None,
-            0,
-        )?;
+        let bitmap = CreateDIBSection(None, &bitmap_info, DIB_RGB_COLORS, &mut bits, None, 0)?;
 
-        let buffer =
-            std::slice::from_raw_parts_mut(bits as *mut u8, (stride * height) as usize);
+        let buffer = std::slice::from_raw_parts_mut(bits as *mut u8, (stride * height) as usize);
         scaler.CopyPixels(std::ptr::null(), stride, buffer)?;
 
         Ok(bitmap)
     }
 }
 
-unsafe extern "system" fn wndproc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         match msg {
             WM_PAINT => {
@@ -374,11 +360,7 @@ unsafe extern "system" fn wndproc(
 fn context_mut(hwnd: HWND) -> Option<&'static mut SplashContext> {
     unsafe {
         let raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut SplashContext;
-        if raw.is_null() {
-            None
-        } else {
-            Some(&mut *raw)
-        }
+        if raw.is_null() { None } else { Some(&mut *raw) }
     }
 }
 

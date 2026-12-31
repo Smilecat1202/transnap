@@ -943,7 +943,7 @@ fn update_pin_through_ignoring(app: &AppHandle) {
     // problems can be diagnosed from the dev console (~every 1.5s while pins exist).
     static PIN_DIAG_TICK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let tick = PIN_DIAG_TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    if tick % 15 == 0 {
+    if tick.is_multiple_of(15) {
         pin::log_pin_diagnostics(app);
     }
 }
@@ -2954,12 +2954,12 @@ pub fn run() {
                 if login_silent {
                     return;
                 }
-                if let Some(main) = fallback_handle.get_webview_window("main") {
-                    if !main.is_visible().unwrap_or(false) {
-                        native_splash::close();
-                        let _ = main.show();
-                        let _ = main.set_focus();
-                    }
+                if let Some(main) = fallback_handle.get_webview_window("main")
+                    && !main.is_visible().unwrap_or(false)
+                {
+                    native_splash::close();
+                    let _ = main.show();
+                    let _ = main.set_focus();
                 }
             });
 

@@ -1516,8 +1516,8 @@ pub fn recover_offscreen_pins(app: AppHandle) -> Result<usize, String> {
 mod win32_pin {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE, WS_EX_NOACTIVATE,
+        GWL_EXSTYLE, GetWindowLongPtrW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW,
+        SetWindowPos, WINDOW_EX_STYLE, WS_EX_NOACTIVATE,
     };
 
     /// 用窗口区域把图片窗顶部 44pt 的透明拖拽条裁掉。被裁区域既不绘制也不
@@ -1633,8 +1633,8 @@ mod win32_pin {
     pub fn log_window_diagnostics(app: &tauri::AppHandle) {
         use tauri::Manager;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId, GetTopWindow, IsWindowVisible,
-            GW_HWNDNEXT, GWL_EXSTYLE, GWL_STYLE,
+            GW_HWNDNEXT, GWL_EXSTYLE, GWL_STYLE, GetTopWindow, GetWindow, GetWindowLongPtrW,
+            GetWindowThreadProcessId, IsWindowVisible,
         };
 
         let current_pid = std::process::id();
@@ -1670,7 +1670,6 @@ mod win32_pin {
             eprintln!("[pin-diag] ---- end of window list ----");
         }
     }
-
 }
 
 /// 工具栏空白处发起拖拽：对图片窗（而非工具栏自己）启动原生拖拽。
@@ -1679,9 +1678,7 @@ mod win32_pin {
 #[tauri::command]
 pub fn pin_begin_drag(app: AppHandle, id: String) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(&id) {
-        window
-            .start_dragging()
-            .map_err(|error| error.to_string())?;
+        window.start_dragging().map_err(|error| error.to_string())?;
     }
     Ok(())
 }
