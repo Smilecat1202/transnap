@@ -55,6 +55,19 @@ const FORCE_CLOSE_MS: u64 = 30_000;
 // Send/Sync, which a static Mutex would require.
 static SPLASH_HWND: Mutex<Option<isize>> = Mutex::new(None);
 
+// Signals that the splash thread has torn its window down. close() waits on this
+// so the native window is guaranteed gone before the main window is shown, which
+// prevents the two loading surfaces from ever being on screen together.
+struct SplashLifecycle {
+    destroyed: std::sync::Mutex<bool>,
+    cond: std::sync::Condvar,
+}
+static SPLASH_LIFECYCLE: std::sync::LazyLock<SplashLifecycle> =
+    std::sync::LazyLock::new(|| SplashLifecycle {
+        destroyed: std::sync::Mutex::new(false),
+        cond: std::sync::Condvar::new(),
+    });
+
 struct SplashContext {
     logo: HBITMAP,
     logo_size: i32,
@@ -81,15 +94,21 @@ pub fn show() {
 }
 
 /// 关闭原生启动窗。窗口销毁有线程亲和性，这里用 PostMessage 交给 splash
-/// 线程自己处理，而不是从别的线程直接 DestroyWindow。
+/// 线程自己处理，而不是从别的线程直接 DestroyWindow。随后阻塞等待 splash
+/// 线程确认销毁（带超时兜底），保证返回时窗口已消失，不会与主窗口同时出现。
 pub fn close() {
     let raw = SPLASH_HWND.lock().unwrap().take();
-    if let Some(raw) = raw {
-        unsafe {
-            let hwnd = HWND(raw as *mut core::ffi::c_void);
-            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-        }
+    let Some(raw) = raw else {
+        return;
+    };
+    unsafe {
+        let hwnd = HWND(raw as *mut core::ffi::c_void);
+        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
     }
+    let done = SPLASH_LIFECYCLE.destroyed.lock().unwrap();
+    let _ = SPLASH_LIFECYCLE
+        .cond
+        .wait_timeout(done, std::time::Duration::from_millis(800));
 }
 
 /// 让当前进程进入 DPI 感知状态，按系统支持程度逐级回退。
@@ -128,6 +147,10 @@ fn real_system_dpi() -> u32 {
 
 fn run_splash() -> windows::core::Result<()> {
     unsafe {
+        // A new splash thread takes over the lifecycle; reset the completion flag
+        // so a later close() waits for this instance rather than seeing a stale one.
+        *SPLASH_LIFECYCLE.destroyed.lock().unwrap() = false;
+
         // STA：WIC 与窗口消息都在本线程内使用。
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
 
@@ -225,6 +248,11 @@ fn run_splash() -> windows::core::Result<()> {
         if *guard == Some(hwnd.0 as isize) {
             *guard = None;
         }
+        drop(guard);
+
+        // Tell any waiting close() that the window is fully destroyed.
+        *SPLASH_LIFECYCLE.destroyed.lock().unwrap() = true;
+        SPLASH_LIFECYCLE.cond.notify_all();
     }
     Ok(())
 }

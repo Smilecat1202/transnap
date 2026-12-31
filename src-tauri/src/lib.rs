@@ -843,10 +843,9 @@ fn update_pin_through_ignoring(app: &AppHandle) {
             continue;
         };
 
-        // Click-through now applies to the whole image window. The top strip's
-        // events still reach the toolbar: the toolbar sits below the image window
-        // and the image window's WM_NCHITTEST returns HTTRANSPARENT there, so
-        // making the whole window ignore events simply drops it through.
+        // Click-through applies to the whole image window. The toolbar sits
+        // above the image and is not transparent, so it still receives its own
+        // button hover/click while the image drops events through elsewhere.
         let ignore = through.contains(&label);
         let _ = window.set_ignore_cursor_events(ignore);
 
@@ -923,12 +922,14 @@ fn update_pin_through_ignoring(app: &AppHandle) {
                 let _ = bar.hide();
             }
         }
-        // Windows fixes the z-order once at creation and uses HTTRANSPARENT for
-        // the overlap. macOS keeps the toolbar ordered above its image window
-        // while shown so the buttons stay clickable after the image raises.
-        #[cfg(target_os = "macos")]
+        // Keep the toolbar ordered above its image window while shown so the
+        // buttons stay clickable after the image raises. On Windows the toolbar
+        // is also WS_EX_NOACTIVATE; re-asserting here corrects any foreground
+        // driven stacking change.
         if bar_visible {
+            #[cfg(target_os = "macos")]
             raise_pin_toolbar(bar, window);
+            pin::keep_toolbar_above(window, bar);
         }
         hover_state.insert(label.clone(), bar_visible);
     }
@@ -1683,9 +1684,8 @@ fn order_window(window: &tauri::WebviewWindow, visible: bool) {
 /// Stack the pin toolbar directly above its image window (macOS only).
 ///
 /// On macOS the two windows share the same window level; clicking the image
-/// window can order it in front of the toolbar, hiding the buttons. Windows does
-/// not need this: there the image window stays on top and returns HTTRANSPARENT
-/// over the overlap, so the events reach the toolbar without re-stacking.
+/// window can order it in front of the toolbar, hiding the buttons. Windows
+/// handles the same ordering through pin::keep_toolbar_above instead.
 #[cfg(target_os = "macos")]
 fn raise_pin_toolbar(above: &tauri::WebviewWindow, reference: &tauri::WebviewWindow) {
     let Ok(above_ptr) = above.ns_window() else {
@@ -2987,8 +2987,8 @@ pub fn run() {
             let label = window.label();
 
             // macOS: when the image window is focused, re-order its toolbar above
-            // it so the buttons (including close) stay reachable. Windows handles
-            // the overlap via WM_NCHITTEST HTTRANSPARENT, so no action there.
+            // it so the buttons (including close) stay reachable. Windows keeps
+            // the toolbar above through the poller's keep_toolbar_above call.
             #[cfg(target_os = "macos")]
             if label.starts_with("pin-")
                 && !label.ends_with("-bar")

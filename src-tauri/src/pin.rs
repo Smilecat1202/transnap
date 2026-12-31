@@ -581,7 +581,9 @@ pub async fn pin_capture(
     .transparent(true)
     .always_on_top(true)
     .skip_taskbar(true)
-    .resizable(true)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
     .shadow(false);
 
     // The default DWM blur-behind transparency does not composite WebView2
@@ -654,7 +656,7 @@ pub async fn pin_capture(
         }
     }
 
-    // Windows: strip Aero Snap styles and fix the overlapping hit-testing.
+    // Windows: make the toolbar non-activating and order it above the image.
     #[cfg(target_os = "windows")]
     if let (Some(image), Some(bar)) = (
         app.get_webview_window(id.as_str()),
@@ -836,7 +838,9 @@ pub fn restore_pins(app: &AppHandle) {
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
         .shadow(false);
 
         #[cfg(target_os = "windows")]
@@ -880,7 +884,7 @@ pub fn restore_pins(app: &AppHandle) {
 
         match bar_builder.build() {
             Ok(bar) => {
-                // Windows: strip Aero Snap styles and fix hit-testing.
+                // Windows: make the toolbar non-activating and order it above.
                 #[cfg(target_os = "windows")]
                 if let Some(image) = app.get_webview_window(record.id.as_str()) {
                     win32_pin::apply(&image, &bar);
@@ -1492,39 +1496,22 @@ pub fn recover_offscreen_pins(app: AppHandle) -> Result<usize, String> {
 }
 
 // ===========================================================================
-// Windows 专用：彻底取消 Aero Snap，并固定图片窗/工具栏重叠区的命中。
+// Windows 专用：固定图片窗/工具栏的层级与命中，从源头取消 Aero Snap。
 //
-// 背景：图片窗与工具栏窗顶部 44pt 重叠。旧方案靠 SetWindowPos 反复把工具栏
-// 提到上面，但图片窗一旦被点击/激活又会重新置顶，于是工具栏按钮（含关闭）
-// 收不到 hover 和点击。这里改为：
-//   1. 移除图片窗 WS_THICKFRAME | WS_MAXIMIZEBOX（Aero Snap 的必要样式），
-//      标题栏拖拽只移动窗口、不再贴边最大化；
-//   2. 子类化图片窗，WM_NCHITTEST 对顶部重叠区返回 HTTRANSPARENT，事件
-//      确定地穿透到下面的工具栏，不依赖两个窗口互相抢层级；
-//   3. 图片窗固定在工具栏之上，z-order 一次设置后不再变动。
+// 图片窗在创建时就设为 resizable/maximizable/minimizable(false)，因此 tao 不会
+// 给它 WS_THICKFRAME/WS_MAXIMIZEBOX（Aero Snap 的必要样式），拖拽只移动、不贴边
+// 最大化，也不需要事后改样式或子类化。
+//
+// 工具栏放在图片窗之上并加 WS_EX_NOACTIVATE：点击按钮不激活、不重排，按钮（含
+// 关闭）稳定可点；工具栏空白处由前端 pin_begin_drag 拖动图片窗。
 // ===========================================================================
 #[cfg(target_os = "windows")]
 mod win32_pin {
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-    use windows::Win32::Graphics::Gdi::ScreenToClient;
-    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW,
-        SetWindowPos, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, HTCAPTION, HTTRANSPARENT, SC_MAXIMIZE,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_NCHITTEST, WM_SYSCOMMAND,
-        WNDPROC, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CAPTION, WS_EX_NOACTIVATE, WS_MAXIMIZEBOX,
-        WS_MINIMIZEBOX, WS_THICKFRAME,
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE, WS_EX_NOACTIVATE,
     };
-
-    // 图片窗 hwnd -> 替换前的原窗口过程。
-    static ORIGINAL_PROCS: std::sync::LazyLock<Mutex<HashMap<isize, WNDPROC>>> =
-        std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
-    // 图片窗 hwnd -> 对应工具栏窗 hwnd。
-    static BAR_HWNDS: std::sync::LazyLock<Mutex<HashMap<isize, isize>>> =
-        std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
     /// 对一对刚创建好的图片窗 + 工具栏窗应用后处理。
     pub fn apply(image: &tauri::WebviewWindow, bar: &tauri::WebviewWindow) {
@@ -1538,47 +1525,17 @@ mod win32_pin {
         let bar_hwnd = HWND(bar_raw.0);
 
         unsafe {
-            // 工具栏也清掉 snap/最大化样式（保险）。
-            strip_snap_styles(bar_hwnd);
-            // 工具栏不参与激活：点击它不改变 z-order，图片窗始终在上面，
-            // 靠 WM_NCHITTEST 的 HTTRANSPARENT 穿透，彻底避免两个窗口抢层级。
+            // 工具栏不参与激活：点击它不改变前台/层级，图片窗保持交互状态。
             let mut bar_ex =
                 WINDOW_EX_STYLE(GetWindowLongPtrW(bar_hwnd, GWL_EXSTYLE) as u32);
             bar_ex |= WS_EX_NOACTIVATE;
             let _ = SetWindowLongPtrW(bar_hwnd, GWL_EXSTYLE, bar_ex.0 as isize);
-            // 图片窗移除 snap 必要样式。
-            strip_snap_styles(image_hwnd);
 
-            let image_key = image_hwnd.0 as isize;
-            BAR_HWNDS
-                .lock()
-                .unwrap()
-                .insert(image_key, bar_hwnd.0 as isize);
-
-            // 子类化图片窗，只安装一次。
-            if !ORIGINAL_PROCS.lock().unwrap().contains_key(&image_key) {
-                let original_addr = GetWindowLongPtrW(image_hwnd, GWLP_WNDPROC);
-                let original_proc: WNDPROC = Some(std::mem::transmute::<
-                    isize,
-                    unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
-                >(original_addr));
-                ORIGINAL_PROCS
-                    .lock()
-                    .unwrap()
-                    .insert(image_key, original_proc);
-                let wndproc_ptr = pin_wndproc
-                    as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
-                let _ = SetWindowLongPtrW(
-                    image_hwnd,
-                    GWLP_WNDPROC,
-                    wndproc_ptr as isize,
-                );
-            }
-
-            // 图片窗固定在工具栏之上。
+            // 工具栏固定在图片窗之上（bar 以 image 为参照，排在 image 前面）。
+            // 两者都不激活，z-order 一次设置后保持稳定。
             let _ = SetWindowPos(
-                image_hwnd,
-                Some(bar_hwnd),
+                bar_hwnd,
+                Some(image_hwnd),
                 0,
                 0,
                 0,
@@ -1588,100 +1545,34 @@ mod win32_pin {
         }
     }
 
-    unsafe fn strip_snap_styles(hwnd: HWND) {
+    /// 维持工具栏在图片窗之上。由 poller 周期调用，纠正图片窗被激活后
+    /// SetForegroundWindow 可能带来的层级变化。
+    pub fn keep_bar_above(image: &tauri::WebviewWindow, bar: &tauri::WebviewWindow) {
+        let Ok(image_raw) = image.hwnd() else {
+            return;
+        };
+        let Ok(bar_raw) = bar.hwnd() else {
+            return;
+        };
+        let image_hwnd = HWND(image_raw.0);
+        let bar_hwnd = HWND(bar_raw.0);
         unsafe {
-            let mut style = WINDOW_STYLE(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32);
-            style &= !WS_THICKFRAME;
-            style &= !WS_MAXIMIZEBOX;
-            style &= !WS_MINIMIZEBOX;
-            style &= !WS_CAPTION;
-            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style.0 as isize);
-            // 让非客户区按新样式重新计算。
             let _ = SetWindowPos(
-                hwnd,
-                None,
+                bar_hwnd,
+                Some(image_hwnd),
                 0,
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
     }
 
-    unsafe extern "system" fn pin_wndproc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        unsafe {
-            match msg {
-                WM_NCHITTEST => {
-                    // lParam 为屏幕物理坐标（低字 x、高字 y，需符号扩展）。
-                    let packed = lparam.0 as u32;
-                    let screen_x = (packed & 0xFFFF) as u16 as i16 as i32;
-                    let screen_y = ((packed >> 16) & 0xFFFF) as u16 as i16 as i32;
-                    let mut point = POINT {
-                        x: screen_x,
-                        y: screen_y,
-                    };
-                    let _ = ScreenToClient(hwnd, &mut point);
-
-                    let dpi = GetDpiForWindow(hwnd);
-                    let scale = if dpi > 0 { dpi as f64 / 96.0 } else { 1.0 };
-                    let strip_h = (crate::PIN_TOOLBAR_H * scale).round() as i32;
-
-                    if point.y >= 0 && point.y < strip_h {
-                        let bar_map = BAR_HWNDS.lock().unwrap();
-                        let inside_bar = if let Some(&bar_raw) = bar_map.get(&(hwnd.0 as isize)) {
-                            let bar_hwnd = HWND(bar_raw as *mut core::ffi::c_void);
-                            let mut bar_rect = RECT::default();
-                            GetWindowRect(bar_hwnd, &mut bar_rect).is_ok()
-                                && screen_x >= bar_rect.left
-                                && screen_x < bar_rect.right
-                                && screen_y >= bar_rect.top
-                                && screen_y < bar_rect.bottom
-                        } else {
-                            false
-                        };
-
-                        if inside_bar {
-                            // 工具栏覆盖区域：穿透给工具栏，按钮可 hover/点击。
-                            return LRESULT(HTTRANSPARENT as isize);
-                        }
-                        // 顶部条但工具栏未覆盖：作为标题栏原生拖拽（无
-                        // WS_THICKFRAME，不会触发 Aero Snap）。
-                        return LRESULT(HTCAPTION as isize);
-                    }
-
-                    call_original(hwnd, msg, wparam, lparam)
-                }
-                // 双保险：任何途径发来的最大化命令都直接吞掉。
-                WM_SYSCOMMAND
-                    if (wparam.0 as u32) & 0xFFF0 == SC_MAXIMIZE =>
-                {
-                    LRESULT(0)
-                }
-                _ => call_original(hwnd, msg, wparam, lparam),
-            }
-        }
-    }
-
-    unsafe fn call_original(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        unsafe {
-            let key = hwnd.0 as isize;
-            if let Some(original) = ORIGINAL_PROCS.lock().unwrap().get(&key) {
-                CallWindowProcW(*original, hwnd, msg, wparam, lparam)
-            } else {
-                DefWindowProcW(hwnd, msg, wparam, lparam)
-            }
-        }
-    }
 }
 
 /// 工具栏空白处发起拖拽：对图片窗（而非工具栏自己）启动原生拖拽。
-/// 图片窗已移除 WS_THICKFRAME，移动过程不会贴边最大化。
+/// 图片窗创建时即不可调整大小，移动过程不会贴边最大化。
 #[cfg(target_os = "windows")]
 #[tauri::command]
 pub fn pin_begin_drag(app: AppHandle, id: String) -> Result<(), String> {
@@ -1699,6 +1590,16 @@ pub fn pin_begin_drag(app: AppHandle, id: String) -> Result<(), String> {
 pub fn pin_begin_drag(_app: AppHandle, _id: String) -> Result<(), String> {
     Ok(())
 }
+
+/// 维持贴图工具栏在图片窗之上（Windows 专用）。由 poller 在工具栏可见时
+/// 调用，纠正图片窗被激活后可能出现的层级变化。
+#[cfg(target_os = "windows")]
+pub(crate) fn keep_toolbar_above(image: &tauri::WebviewWindow, bar: &tauri::WebviewWindow) {
+    win32_pin::keep_bar_above(image, bar);
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn keep_toolbar_above(_image: &tauri::WebviewWindow, _bar: &tauri::WebviewWindow) {}
 
 #[cfg(test)]
 mod tests {
