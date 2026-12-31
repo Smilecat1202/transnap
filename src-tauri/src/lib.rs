@@ -9,6 +9,14 @@ mod hashing;
 mod http_util;
 #[cfg(target_os = "macos")]
 mod login_item;
+#[cfg(target_os = "windows")]
+mod native_splash;
+// On other platforms the splash is a no-op; call sites stay cfg-free.
+#[cfg(not(target_os = "windows"))]
+mod native_splash {
+    pub fn show() {}
+    pub fn close() {}
+}
 mod ocr;
 mod paste;
 mod pin;
@@ -1065,6 +1073,8 @@ fn reveal_main_window(app: AppHandle) {
     if login_silent {
         return;
     }
+    // Hand off from the native splash to the real window.
+    native_splash::close();
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.show();
         let _ = main.set_focus();
@@ -2777,6 +2787,13 @@ pub fn run() {
     // `--autostart`). Such a launch stays hidden in the tray.
     let launch_silent = std::env::args().any(|arg| arg == "--autostart");
 
+    // Show the native splash before Tauri builds (which includes the WebView2
+    // cold start). On a slow machine the ~10s of WebView2 init then shows the
+    // brand loading instead of a white window. A login launch stays silent.
+    if !launch_silent {
+        native_splash::show();
+    }
+
     // Install ring as the process-wide rustls crypto provider (reqwest is
     // configured with rustls-no-provider). Safe to call more than once.
     // ring lacks post-quantum support, which this tool does not need.
@@ -2946,6 +2963,7 @@ pub fn run() {
                 }
                 if let Some(main) = fallback_handle.get_webview_window("main") {
                     if !main.is_visible().unwrap_or(false) {
+                        native_splash::close();
                         let _ = main.show();
                         let _ = main.set_focus();
                     }
@@ -2982,6 +3000,22 @@ pub fn run() {
             // close its paired toolbar window. The toolbar window itself
             // (label ending in "-bar") owns no image.
             let label = window.label();
+
+            // The image window and its toolbar overlap on the top 44pt. When the
+            // image window is clicked/focused, Windows raises it above the
+            // toolbar, which would then miss hover and clicks (the close button
+            // looked dead). Re-stack the toolbar above it immediately on focus.
+            if label.starts_with("pin-")
+                && !label.ends_with("-bar")
+                && let tauri::WindowEvent::Focused(true) = event
+            {
+                if let Some(bar) = window.get_webview_window(&pin_bar_label(label))
+                    && let Some(image) = window.get_webview_window(label)
+                {
+                    raise_window_above(&bar, &image);
+                }
+            }
+
             if let tauri::WindowEvent::Destroyed = event
                 && label.starts_with("pin-")
                 && !label.ends_with("-bar")

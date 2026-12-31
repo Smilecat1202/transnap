@@ -6422,7 +6422,7 @@ dependencies = [
 
 [[package]]
 name = "transnap"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "active-win-pos-rs",
  "aes-gcm",

@@ -1,19 +1,19 @@
 {
-  "version": "0.1.0",
-  "notes": "首个公开版本：快捷键框选屏幕即可完成原生离线 OCR 与 AI 翻译，支持钉屏、标注、置物架与七个离线工具。支持应用内自动更新，修复 macOS 开机自启失效问题，并优化 Windows 首次打开的启动速度，新增品牌启动页，启动时不再白屏。",
-  "pub_date": "2026-12-30T09:34:32.950Z",
+  "version": "0.1.1",
+  "notes": "- 修复 Windows 部分设备首次打开白屏数秒的问题，启动时显示品牌加载动画\n- 修复贴图窗口双击会全屏化的问题\n- 修复贴图工具栏关闭按钮点击失效的问题",
+  "pub_date": "2026-12-31T05:20:26.338Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUdG1aLzFIM0xuM1VadWJ4Z0llQmdrSTlwbGRGWUdyTHdzNGNVMHBLVlpqUlAxV2RnaFY5cFJVcjd5Y29ud2JoSnl3ZWxxaDVGUi9qQmhFV3E4QTBSbndpbTYxR3BMVkE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjIzMTk3CWZpbGU6VHJhbnNuYXBfMC4xLjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS4wCjlCU2F1eWVzaFNIbUMzaGJYZkxOM0tRZEVXekhpd1o2MUM3M05PTC9Xbnh2cXNCYllBUjE4MXlzZmx5OTdXVUlTSFFNTTRldnBBYVBhS1czcEdsSkF3PT0K",
-      "url": "https://gitee.com/guozhiyu/transnap/releases/download/v0.1.0/Transnap_0.1.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUdG1aLzFIM0xuM1Y5UGFjWVNVa285VU9BVlZheHFjU0k4N2lkNXVpRStzTTVrZ3lUeVNaOWxPU29yUTdsOVVJeWlvcWo0VlhYOHI1N3NheU1Rcjd0bkFnNTZzSXpMOFFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjkzODU5CWZpbGU6VHJhbnNuYXBfMC4xLjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS4xCktxQ3gwSy9SMmRIbU5UbTJpWHMySWltak1Gam9hTm8zVm1PekZ3NVgyV1ZnSUdaWDNvUmFzUHVXMnFUbFZ3OGhjQzVDaGNtNHYwS2ZXZWhpRXNsQUFRPT0K",
+      "url": "https://gitee.com/guozhiyu/transnap/releases/download/v0.1.1/Transnap_0.1.1_x64-setup.exe"
     },
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUdG1aLzFIM0xuM1I2S042NWVRNm84bWl6SE12dDVzN2Y2dG5oM3c1V1VlQ0llOThDS1Mva1plVVRuaHlhKzEvWkxpNitZRWgwWE5tdk8xZjlOQmdoRVd1SFFSN1JBdEFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjIxODczCWZpbGU6VHJhbnNuYXAuYXBwLnRhci5negpIY1FlajNaUzFsWXZVc1JlWEdVN1hjOGwwV2hpSkZoNHluNmVkRlo1eHB2UmRySm1DRnRmUHZIcWdqQmFTMTR6bC9kellqZCsrYzBVL2RISExwTGJCQT09Cg==",
-      "url": "https://gitee.com/guozhiyu/transnap/releases/download/v0.1.0/Transnap.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUdG1aLzFIM0xuM1kzM2FFK3NXcDlQckVFYXJLWi9YU2hFSDRiTWNDdkNGYTlxSm1DeCtmbHkzeWlOSlBxM2NWY0YxU1pFMmxzSW04d2VVdTlKNnFmcmZReG1lUHJyVEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Njk0NDAzCWZpbGU6VHJhbnNuYXAuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4xCi83Mkp4N1F0VStTY0NvZ0YrSEtlVG9DaUlMcFhvRkZ0Kzc2UHZSaXZPUTV4cHdPa0EzVkszQ0k3RnE0TW9idFJCNnFWMUhSR0xzUHV0U29sU2lLbUFBPT0K",
+      "url": "https://gitee.com/guozhiyu/transnap/releases/download/v0.1.1/Transnap.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUdG1aLzFIM0xuM1I2S042NWVRNm84bWl6SE12dDVzN2Y2dG5oM3c1V1VlQ0llOThDS1Mva1plVVRuaHlhKzEvWkxpNitZRWgwWE5tdk8xZjlOQmdoRVd1SFFSN1JBdEFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjIxODczCWZpbGU6VHJhbnNuYXAuYXBwLnRhci5negpIY1FlajNaUzFsWXZVc1JlWEdVN1hjOGwwV2hpSkZoNHluNmVkRlo1eHB2UmRySm1DRnRmUHZIcWdqQmFTMTR6bC9kellqZCsrYzBVL2RISExwTGJCQT09Cg==",
-      "url": "https://gitee.com/guozhiyu/transnap/releases/download/v0.1.0/Transnap.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUdG1aLzFIM0xuM1kzM2FFK3NXcDlQckVFYXJLWi9YU2hFSDRiTWNDdkNGYTlxSm1DeCtmbHkzeWlOSlBxM2NWY0YxU1pFMmxzSW04d2VVdTlKNnFmcmZReG1lUHJyVEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Njk0NDAzCWZpbGU6VHJhbnNuYXAuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4xCi83Mkp4N1F0VStTY0NvZ0YrSEtlVG9DaUlMcFhvRkZ0Kzc2UHZSaXZPUTV4cHdPa0EzVkszQ0k3RnE0TW9idFJCNnFWMUhSR0xzUHV0U29sU2lLbUFBPT0K",
+      "url": "https://gitee.com/guozhiyu/transnap/releases/download/v0.1.1/Transnap.app.tar.gz"
     }
   }
 }
