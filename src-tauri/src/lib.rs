@@ -839,14 +839,15 @@ fn update_pin_through_ignoring(app: &AppHandle) {
         let Some(window) = windows.get(&label) else {
             continue;
         };
-        let Some((in_window, in_toolbar)) = pin_pointer_state(window) else {
+        let Some((in_window, _in_toolbar)) = pin_pointer_state(window) else {
             continue;
         };
-        let is_through = through.contains(&label);
 
-        // While click-through, only the top strip accepts events; otherwise the
-        // whole window stays interactive.
-        let ignore = if is_through { !in_toolbar } else { false };
+        // Click-through now applies to the whole image window. The top strip's
+        // events still reach the toolbar: the toolbar sits below the image window
+        // and the image window's WM_NCHITTEST returns HTTRANSPARENT there, so
+        // making the whole window ignore events simply drops it through.
+        let ignore = through.contains(&label);
         let _ = window.set_ignore_cursor_events(ignore);
 
         // The paired toolbar window: fixed width, centered over the image
@@ -922,10 +923,12 @@ fn update_pin_through_ignoring(app: &AppHandle) {
                 let _ = bar.hide();
             }
         }
-        // While shown, keep the toolbar stacked just above its image window so
-        // their overlap stays clickable after the image window moves or raises.
+        // Windows fixes the z-order once at creation and uses HTTRANSPARENT for
+        // the overlap. macOS keeps the toolbar ordered above its image window
+        // while shown so the buttons stay clickable after the image raises.
+        #[cfg(target_os = "macos")]
         if bar_visible {
-            raise_window_above(bar, window);
+            raise_pin_toolbar(bar, window);
         }
         hover_state.insert(label.clone(), bar_visible);
     }
@@ -1677,56 +1680,29 @@ fn order_window(window: &tauri::WebviewWindow, visible: bool) {
     }
 }
 
-/// Stack `above` (a pin toolbar) directly over `reference` (its image window).
-/// The transparent, always-on-top image window otherwise sits above the toolbar
-/// in the same level and swallows real clicks on their overlap; keeping the
-/// toolbar just above its own window makes every button reachable without
-/// raising it above other apps.
-fn raise_window_above(above: &tauri::WebviewWindow, reference: &tauri::WebviewWindow) {
-    #[cfg(target_os = "macos")]
-    {
-        let Ok(above_ptr) = above.ns_window() else {
-            return;
-        };
-        let Ok(ref_ptr) = reference.ns_window() else {
-            return;
-        };
-        let above_ns = above_ptr as *mut objc2_app_kit::NSWindow;
-        let ref_ns = ref_ptr as *mut objc2_app_kit::NSWindow;
-        unsafe {
-            if let (Some(above_win), Some(ref_win)) = (above_ns.as_ref(), ref_ns.as_ref()) {
-                above_win.orderWindow_relativeTo(
-                    objc2_app_kit::NSWindowOrderingMode::Above,
-                    ref_win.windowNumber(),
-                );
-            }
+/// Stack the pin toolbar directly above its image window (macOS only).
+///
+/// On macOS the two windows share the same window level; clicking the image
+/// window can order it in front of the toolbar, hiding the buttons. Windows does
+/// not need this: there the image window stays on top and returns HTTRANSPARENT
+/// over the overlap, so the events reach the toolbar without re-stacking.
+#[cfg(target_os = "macos")]
+fn raise_pin_toolbar(above: &tauri::WebviewWindow, reference: &tauri::WebviewWindow) {
+    let Ok(above_ptr) = above.ns_window() else {
+        return;
+    };
+    let Ok(ref_ptr) = reference.ns_window() else {
+        return;
+    };
+    let above_ns = above_ptr as *mut objc2_app_kit::NSWindow;
+    let ref_ns = ref_ptr as *mut objc2_app_kit::NSWindow;
+    unsafe {
+        if let (Some(above_win), Some(ref_win)) = (above_ns.as_ref(), ref_ns.as_ref()) {
+            above_win.orderWindow_relativeTo(
+                objc2_app_kit::NSWindowOrderingMode::Above,
+                ref_win.windowNumber(),
+            );
         }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
-        };
-
-        let Ok(raw_above) = above.hwnd() else {
-            return;
-        };
-        let Ok(raw_ref) = reference.hwnd() else {
-            return;
-        };
-        let _ = unsafe {
-            SetWindowPos(
-                HWND(raw_above.0),
-                Some(HWND(raw_ref.0)),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            )
-        };
     }
 }
 
@@ -3001,19 +2977,17 @@ pub fn run() {
             // (label ending in "-bar") owns no image.
             let label = window.label();
 
-            // The image window and its toolbar overlap on the top 44pt. When the
-            // image window is clicked/focused, Windows raises it above the
-            // toolbar, which would then miss hover and clicks (the close button
-            // looked dead). Re-stack the toolbar above it immediately on focus.
+            // macOS: when the image window is focused, re-order its toolbar above
+            // it so the buttons (including close) stay reachable. Windows handles
+            // the overlap via WM_NCHITTEST HTTRANSPARENT, so no action there.
+            #[cfg(target_os = "macos")]
             if label.starts_with("pin-")
                 && !label.ends_with("-bar")
                 && let tauri::WindowEvent::Focused(true) = event
+                && let Some(bar) = window.get_webview_window(&pin_bar_label(label))
+                && let Some(image) = window.get_webview_window(label)
             {
-                if let Some(bar) = window.get_webview_window(&pin_bar_label(label))
-                    && let Some(image) = window.get_webview_window(label)
-                {
-                    raise_window_above(&bar, &image);
-                }
+                raise_pin_toolbar(&bar, &image);
             }
 
             if let tauri::WindowEvent::Destroyed = event
@@ -3072,6 +3046,7 @@ pub fn run() {
             pin::pin_action,
             pin::pin_bar_notify,
             pin::pin_native_drag,
+            pin::pin_begin_drag,
             pin::recover_offscreen_pins,
             pin::pin_resize,
             pin::pin_rotate,

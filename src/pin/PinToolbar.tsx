@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -48,6 +48,14 @@ export default function PinToolbar() {
     void invoke("pin_action", { id: id.current, action }).catch(() => undefined);
   };
 
+  // Pressing the toolbar's empty background drags the paired image window (not
+  // this toolbar window). The image window has no WS_THICKFRAME, so the move
+  // never Aero-Snaps. Clicks on buttons are left to the buttons themselves.
+  const onBarMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest("button")) return;
+    void invoke("pin_begin_drag", { id: id.current }).catch(() => undefined);
+  };
+
   useEffect(() => {
     const unlistenState = listen<BarState>("pin-bar-state", (event) => {
       setState(event.payload);
@@ -66,7 +74,7 @@ export default function PinToolbar() {
 
   return (
     <div className="pin-bar-root" style={{ width: BAR_W }}>
-      <div className="pin-toolbar visible">
+      <div className="pin-toolbar visible" onMouseDown={onBarMouseDown}>
         <button type="button" title="缩小" onClick={() => send("zoom-out")}>
           <span className="pin-toolbar-glyph">−</span>
         </button>

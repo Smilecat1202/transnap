@@ -378,18 +378,6 @@ export default function SettingsPage() {
     setModelOptions([]);
   }, [activeProviderId]);
 
-  // First run with no provider configured: route straight into the AI provider
-  // setup (and open the editor) rather than showing a preset nobody chose.
-  const setupRouted = useRef(false);
-  useEffect(() => {
-    if (!settings || setupRouted.current) return;
-    setupRouted.current = true;
-    if (isProviderUnconfigured(settings.provider)) {
-      setTab("ai");
-      setEditing(true);
-    }
-  }, [settings, isProviderUnconfigured]);
-
   // Persist settings with a short debounce.
   useEffect(() => {
     if (!settings || firstRun.current) {

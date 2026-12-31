@@ -626,6 +626,15 @@ pub async fn pin_capture(
         }
     }
 
+    // Windows: strip Aero Snap styles and fix the overlapping hit-testing.
+    #[cfg(target_os = "windows")]
+    if let (Some(image), Some(bar)) = (
+        app.get_webview_window(id.as_str()),
+        app.get_webview_window(&crate::pin_bar_label(&id)),
+    ) {
+        win32_pin::apply(&image, &bar);
+    }
+
     // Start the shared poller that drives toolbar visibility and click-through,
     // and make sure the long-lived drag monitor is installed.
     crate::ensure_pin_poller(&app);
@@ -841,11 +850,19 @@ pub fn restore_pins(app: &AppHandle) {
         #[cfg(target_os = "windows")]
         let bar_builder = bar_builder.no_redirection_bitmap(true);
 
-        if let Err(error) = bar_builder.build() {
-            eprintln!(
+        match bar_builder.build() {
+            Ok(bar) => {
+                // Windows: strip Aero Snap styles and fix hit-testing.
+                #[cfg(target_os = "windows")]
+                if let Some(image) = app.get_webview_window(record.id.as_str()) {
+                    win32_pin::apply(&image, &bar);
+                }
+                let _ = bar;
+            }
+            Err(error) => eprintln!(
                 "[transnap] failed to restore pin bar {}: {error}",
                 record.id
-            );
+            ),
         }
     }
 
@@ -1444,6 +1461,215 @@ pub fn recover_offscreen_pins(app: AppHandle) -> Result<usize, String> {
     }
 
     Ok(recovered)
+}
+
+// ===========================================================================
+// Windows 专用：彻底取消 Aero Snap，并固定图片窗/工具栏重叠区的命中。
+//
+// 背景：图片窗与工具栏窗顶部 44pt 重叠。旧方案靠 SetWindowPos 反复把工具栏
+// 提到上面，但图片窗一旦被点击/激活又会重新置顶，于是工具栏按钮（含关闭）
+// 收不到 hover 和点击。这里改为：
+//   1. 移除图片窗 WS_THICKFRAME | WS_MAXIMIZEBOX（Aero Snap 的必要样式），
+//      标题栏拖拽只移动窗口、不再贴边最大化；
+//   2. 子类化图片窗，WM_NCHITTEST 对顶部重叠区返回 HTTRANSPARENT，事件
+//      确定地穿透到下面的工具栏，不依赖两个窗口互相抢层级；
+//   3. 图片窗固定在工具栏之上，z-order 一次设置后不再变动。
+// ===========================================================================
+#[cfg(target_os = "windows")]
+mod win32_pin {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, DefWindowProcW, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW,
+        SetWindowPos, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, HTCAPTION, HTTRANSPARENT, SC_MAXIMIZE,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_NCHITTEST, WM_SYSCOMMAND,
+        WNDPROC, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CAPTION, WS_EX_NOACTIVATE, WS_MAXIMIZEBOX,
+        WS_MINIMIZEBOX, WS_THICKFRAME,
+    };
+
+    // 图片窗 hwnd -> 替换前的原窗口过程。
+    static ORIGINAL_PROCS: std::sync::LazyLock<Mutex<HashMap<isize, WNDPROC>>> =
+        std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+    // 图片窗 hwnd -> 对应工具栏窗 hwnd。
+    static BAR_HWNDS: std::sync::LazyLock<Mutex<HashMap<isize, isize>>> =
+        std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+    /// 对一对刚创建好的图片窗 + 工具栏窗应用后处理。
+    pub fn apply(image: &tauri::WebviewWindow, bar: &tauri::WebviewWindow) {
+        let Ok(image_raw) = image.hwnd() else {
+            return;
+        };
+        let Ok(bar_raw) = bar.hwnd() else {
+            return;
+        };
+        let image_hwnd = HWND(image_raw.0);
+        let bar_hwnd = HWND(bar_raw.0);
+
+        unsafe {
+            // 工具栏也清掉 snap/最大化样式（保险）。
+            strip_snap_styles(bar_hwnd);
+            // 工具栏不参与激活：点击它不改变 z-order，图片窗始终在上面，
+            // 靠 WM_NCHITTEST 的 HTTRANSPARENT 穿透，彻底避免两个窗口抢层级。
+            let mut bar_ex =
+                WINDOW_EX_STYLE(GetWindowLongPtrW(bar_hwnd, GWL_EXSTYLE) as u32);
+            bar_ex |= WS_EX_NOACTIVATE;
+            let _ = SetWindowLongPtrW(bar_hwnd, GWL_EXSTYLE, bar_ex.0 as isize);
+            // 图片窗移除 snap 必要样式。
+            strip_snap_styles(image_hwnd);
+
+            let image_key = image_hwnd.0 as isize;
+            BAR_HWNDS
+                .lock()
+                .unwrap()
+                .insert(image_key, bar_hwnd.0 as isize);
+
+            // 子类化图片窗，只安装一次。
+            if !ORIGINAL_PROCS.lock().unwrap().contains_key(&image_key) {
+                let original_addr = GetWindowLongPtrW(image_hwnd, GWLP_WNDPROC);
+                let original_proc: WNDPROC = Some(std::mem::transmute::<
+                    isize,
+                    unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+                >(original_addr));
+                ORIGINAL_PROCS
+                    .lock()
+                    .unwrap()
+                    .insert(image_key, original_proc);
+                let wndproc_ptr = pin_wndproc
+                    as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+                let _ = SetWindowLongPtrW(
+                    image_hwnd,
+                    GWLP_WNDPROC,
+                    wndproc_ptr as isize,
+                );
+            }
+
+            // 图片窗固定在工具栏之上。
+            let _ = SetWindowPos(
+                image_hwnd,
+                Some(bar_hwnd),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    unsafe fn strip_snap_styles(hwnd: HWND) {
+        unsafe {
+            let mut style = WINDOW_STYLE(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32);
+            style &= !WS_THICKFRAME;
+            style &= !WS_MAXIMIZEBOX;
+            style &= !WS_MINIMIZEBOX;
+            style &= !WS_CAPTION;
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style.0 as isize);
+            // 让非客户区按新样式重新计算。
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
+    unsafe extern "system" fn pin_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        unsafe {
+            match msg {
+                WM_NCHITTEST => {
+                    // lParam 为屏幕物理坐标（低字 x、高字 y，需符号扩展）。
+                    let packed = lparam.0 as u32;
+                    let screen_x = (packed & 0xFFFF) as u16 as i16 as i32;
+                    let screen_y = ((packed >> 16) & 0xFFFF) as u16 as i16 as i32;
+                    let mut point = POINT {
+                        x: screen_x,
+                        y: screen_y,
+                    };
+                    let _ = ScreenToClient(hwnd, &mut point);
+
+                    let dpi = GetDpiForWindow(hwnd);
+                    let scale = if dpi > 0 { dpi as f64 / 96.0 } else { 1.0 };
+                    let strip_h = (crate::PIN_TOOLBAR_H * scale).round() as i32;
+
+                    if point.y >= 0 && point.y < strip_h {
+                        let bar_map = BAR_HWNDS.lock().unwrap();
+                        let inside_bar = if let Some(&bar_raw) = bar_map.get(&(hwnd.0 as isize)) {
+                            let bar_hwnd = HWND(bar_raw as *mut core::ffi::c_void);
+                            let mut bar_rect = RECT::default();
+                            GetWindowRect(bar_hwnd, &mut bar_rect).is_ok()
+                                && screen_x >= bar_rect.left
+                                && screen_x < bar_rect.right
+                                && screen_y >= bar_rect.top
+                                && screen_y < bar_rect.bottom
+                        } else {
+                            false
+                        };
+
+                        if inside_bar {
+                            // 工具栏覆盖区域：穿透给工具栏，按钮可 hover/点击。
+                            return LRESULT(HTTRANSPARENT as isize);
+                        }
+                        // 顶部条但工具栏未覆盖：作为标题栏原生拖拽（无
+                        // WS_THICKFRAME，不会触发 Aero Snap）。
+                        return LRESULT(HTCAPTION as isize);
+                    }
+
+                    call_original(hwnd, msg, wparam, lparam)
+                }
+                // 双保险：任何途径发来的最大化命令都直接吞掉。
+                WM_SYSCOMMAND
+                    if (wparam.0 as u32) & 0xFFF0 == SC_MAXIMIZE =>
+                {
+                    LRESULT(0)
+                }
+                _ => call_original(hwnd, msg, wparam, lparam),
+            }
+        }
+    }
+
+    unsafe fn call_original(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        unsafe {
+            let key = hwnd.0 as isize;
+            if let Some(original) = ORIGINAL_PROCS.lock().unwrap().get(&key) {
+                CallWindowProcW(*original, hwnd, msg, wparam, lparam)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
+    }
+}
+
+/// 工具栏空白处发起拖拽：对图片窗（而非工具栏自己）启动原生拖拽。
+/// 图片窗已移除 WS_THICKFRAME，移动过程不会贴边最大化。
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub fn pin_begin_drag(app: AppHandle, id: String) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(&id) {
+        window
+            .start_dragging()
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// 非 Windows 平台无需该命令，保持 no-op，前端调用无副作用。
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+pub fn pin_begin_drag(_app: AppHandle, _id: String) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(test)]

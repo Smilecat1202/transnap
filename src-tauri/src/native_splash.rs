@@ -27,12 +27,17 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    GetDpiForSystem, SetProcessDpiAwareness, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    PROCESS_PER_MONITOR_DPI_AWARE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
     GetWindowLongPtrW, GWLP_USERDATA, LoadCursorW, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassW, SetTimer, SetWindowLongPtrW, SM_CXSCREEN, SM_CYSCREEN, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND,
-    WM_PAINT, WM_TIMER, CS_HREDRAW, CS_VREDRAW, IDC_ARROW,
+    RegisterClassW, SetProcessDPIAware, SetTimer, SetWindowLongPtrW, SM_CXSCREEN, SM_CYSCREEN,
+    WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE, WM_CLOSE, WM_DESTROY,
+    WM_ERASEBKGND, WM_PAINT, WM_TIMER, CS_HREDRAW, CS_VREDRAW, IDC_ARROW,
 };
 
 const LOGO_BYTES: &[u8] = include_bytes!("../../public/logo.png");
@@ -87,22 +92,54 @@ pub fn close() {
     }
 }
 
+/// 让当前进程进入 DPI 感知状态，按系统支持程度逐级回退。
+/// 必须在读取任何 DPI / 创建窗口之前调用。
+fn become_dpi_aware() {
+    unsafe {
+        // Windows 10 1607+：Per-Monitor V2，失败则回退 V1。
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_ok() {
+            return;
+        }
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE).is_ok() {
+            return;
+        }
+        // Windows 8.1：shcore 的 Per-Monitor。
+        if SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE).is_ok() {
+            return;
+        }
+        // 更老系统：系统级 DPI 感知。
+        let _ = SetProcessDPIAware();
+    }
+}
+
+/// 读取真实系统 DPI。优先用不依赖 DC 的 GetDpiForSystem，回退到 GetDeviceCaps。
+fn real_system_dpi() -> u32 {
+    unsafe {
+        let dpi = GetDpiForSystem();
+        if dpi > 0 {
+            return dpi;
+        }
+        let dc = GetDC(None);
+        let dpi = GetDeviceCaps(Some(dc), LOGPIXELSX);
+        ReleaseDC(None, dc);
+        dpi as u32
+    }
+}
+
 fn run_splash() -> windows::core::Result<()> {
     unsafe {
         // STA：WIC 与窗口消息都在本线程内使用。
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
 
-        // 系统 DPI（Tauri 进程本身是 DPI 感知的）。
-        let scale = {
-            let dc = GetDC(None);
-            let dpi = GetDeviceCaps(Some(dc), LOGPIXELSX);
-            ReleaseDC(None, dc);
-            if dpi <= 0 {
-                1.0
-            } else {
-                dpi as f32 / 96.0
-            }
-        };
+        // 本窗口在 Tauri/tao 建立 DPI 感知之前就创建，而 exe 的内嵌清单没有
+        // 声明 dpiAware。若不先让进程 DPI 感知，GetDeviceCaps 在 DPI 虚拟化下
+        // 恒返回 96，窗口会按 100% 创建；随后 tao 把进程切成 PerMonitorV2，
+        // 高 DPI 屏上这个窗口就显得过小、内容像被压缩。这里先主动建立 DPI
+        // 感知（tao 之后再设置会因已感知而安全失败，不冲突），再读取真实 DPI。
+        become_dpi_aware();
+
+        let dpi = real_system_dpi();
+        let scale = if dpi <= 0 { 1.0 } else { dpi as f32 / 96.0 };
 
         let win_w = (WIN_W_LOGICAL as f32 * scale).round() as i32;
         let win_h = (WIN_H_LOGICAL as f32 * scale).round() as i32;
