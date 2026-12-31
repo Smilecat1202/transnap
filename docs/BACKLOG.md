@@ -257,6 +257,7 @@
 | G107 | 首次启动默认进「通用」页而非「AI 模型」页 | 🔧 待 Windows dev 实测 | P1 | 根因：设置页默认 tab 本就是 general，但一段「首次运行引导」useEffect 在 provider 未配置（全新安装必然未配置）时强制 setTab("ai") 并进入编辑。修复：整段移除该引导，默认落地保持通用页；侧边栏导航与「去配置」按钮的主动跳转保留。文件 `SettingsPage.tsx` |
 | G108 | 彻底取消贴图窗口 Aero Snap 贴边最大化（含拖拽到屏幕顶端，双击此前已挡） | 🔧 待 Windows dev 实测 | **P0** | 根因：resizable(true) 使 tao 给窗口 WS_THICKFRAME/WS_MAXIMIZEBOX，start_dragging 经 WM_NCLBUTTONDOWN HTCAPTION 由 DWM 在贴边时触发 Snap，capability 只拦内部 internal_toggle_maximize、拦不住 Snap。修复：新增 `win32_pin` 模块，对图片窗与工具栏移除 WS_THICKFRAME/WS_MAXIMIZEBOX/WS_MINIMIZEBOX/WS_CAPTION 并 SWP_FRAMECHANGED 刷新；子类化图片窗，WM_NCHITTEST 顶部 44px 之外返回 HTCAPTION 走原生移动（无 thickframe 不 Snap），并拦截 WM_SYSCOMMAND 的 SC_MAXIMIZE 双保险。文件 `pin.rs` |
 | G109 | 修复贴图工具栏关闭按钮 hover/点击无效 | 🔧 待 Windows dev 实测 | **P0** | 根因：图片窗与工具栏两个透明窗顶部 44px 重叠，旧 SetWindowPos 动态抬升在图片窗被激活后又被覆盖，按钮实际被图片窗挡住、无 hover 无点击。修复：工具栏加 WS_EX_NOACTIVATE（点击不激活、不改 z-order），SetWindowPos 把图片窗固定在工具栏之上且不再动态调整；子类化 WM_NCHITTEST 在顶部工具栏矩形内返回 HTTRANSPARENT 把事件穿透到工具栏，其余顶部区域返回 HTCAPTION；新增 `pin_begin_drag` 命令供工具栏空白处发起不贴边拖拽。文件 `pin.rs`、`PinToolbar.tsx`，Mac 路径改用 `#[cfg(macos)]` 独立抬升不受影响 |
+| G110 | 退出兜底：真正退出后重启不再恢复任何贴图（关不掉的贴图退出即清） | 🔧 待 Windows dev 实测 | P1 | 新增 `clear_all_persisted`/`clear_dir`，在 `request_real_exit`（托盘「退出」，Mac/Windows 统一真实退出入口）调用 `app.exit` 前把 `pins.json` 写为空数组并删除所有 `pin-*.png`，下次启动 `restore_pins` 读空、不重建窗口。能正常关闭的贴图本就由 `close_pin` 删了记录，退出时残留的都是没关掉的，正好清掉。置物架的 `items.json` 与 `images/` 在 `pins/` 目录之外，完全不受影响、开关多少次都保留。补 `clear_dir` 单元测试。文件 `pin.rs`、`lib.rs` |
 
 ---
 

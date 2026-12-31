@@ -134,6 +134,34 @@ fn delete_persisted(app: &AppHandle, id: &str) -> Result<(), String> {
     delete_from_dir(&dir, id)
 }
 
+/// Remove every persisted pin (empty metadata plus deleting all pin PNGs) so
+/// the next launch rebuilds no pinned windows. This is the escape hatch: a pin
+/// that cannot be closed, or any pin left open at quit, is gone after a real
+/// restart. The shelf/history data (items.json and the images/ directory) lives
+/// outside the pins directory and is intentionally left untouched.
+pub fn clear_all_persisted(app: &AppHandle) -> Result<(), String> {
+    let dir = pins_dir(app)?;
+    clear_dir(&dir)
+}
+
+/// Directory-level core of clearing all pins, free of AppHandle so it can be
+/// unit-tested with a plain temporary directory.
+fn clear_dir(dir: &Path) -> Result<(), String> {
+    write_to_dir(dir, &[])?;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+            {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Holds PNG bytes for pinned windows in memory. Pinned images never touch the
 /// disk; entries are removed when the pin window closes.
 pub struct PinStore {
@@ -1678,7 +1706,7 @@ mod tests {
 
     use super::{
         MonitorRect, PersistedPin, PinStore, clamp_full_origin_to_monitor,
-        clamp_window_size_to_monitor, delete_from_dir, load_from_dir, upsert_to_dir,
+        clamp_window_size_to_monitor, clear_dir, delete_from_dir, load_from_dir, upsert_to_dir,
     };
 
     fn monitor(left: f64, top: f64, width: f64, height: f64) -> MonitorRect {
@@ -1795,6 +1823,23 @@ mod tests {
         delete_from_dir(&dir, "pin-1").unwrap();
         assert!(load_from_dir(&dir).is_empty());
         assert!(!dir.join("pin-1.png").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_drops_every_pin_metadata_and_png() {
+        let dir = temp_pins_dir();
+        upsert_to_dir(&dir, sample_pin("pin-1", 1.0, 1.0)).unwrap();
+        upsert_to_dir(&dir, sample_pin("pin-2", 2.0, 2.0)).unwrap();
+        std::fs::write(dir.join("pin-1.png"), [1u8, 2]).unwrap();
+        std::fs::write(dir.join("pin-2.png"), [3u8, 4]).unwrap();
+        assert_eq!(load_from_dir(&dir).len(), 2);
+
+        clear_dir(&dir).unwrap();
+        assert!(load_from_dir(&dir).is_empty());
+        assert!(!dir.join("pin-1.png").exists());
+        assert!(!dir.join("pin-2.png").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
